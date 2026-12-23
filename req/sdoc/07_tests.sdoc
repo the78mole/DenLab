@@ -117,6 +117,36 @@ RELATIONS:
   VALUE: UR-003
 
 [REQUIREMENT]
+MID: ccdcb6a1bb114653a6868c6b46f0e467
+UID: TST-005
+STATUS: Proposed
+STAGE: Later
+TITLE: Record a manual session
+STATEMENT: >>>
+The user must be able to record a session of manual operation and save it as test steps. The recording must contain the actions with their set values and times and the measurements. The user must be able to change the test steps afterwards and use them in a test.
+<<<
+RATIONALE: >>>
+A sequence that was tried by hand does not have to be entered again. The test steps have the same format as tests written by hand and describe signals according to [LINK: TST-001].
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Manuelle Session aufzeichnen
+
+Aussage: Der Nutzer muss eine Session der Handbedienung aufzeichnen und als Testschritte speichern können. Die Aufzeichnung muss die Aktionen mit ihren Sollwerten und Zeiten sowie die Messwerte enthalten. Der Nutzer muss die Testschritte danach anpassen und in einem Test verwenden können.
+
+Begründung: Ein von Hand erprobter Ablauf muss nicht noch einmal eingegeben werden. Die Testschritte haben dasselbe Format wie von Hand geschriebene Tests und beschreiben Signale nach [LINK: TST-001].
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
 MID: ba6ef2a387444d239ea248af5b38da80
 UID: TST-010
 STATUS: Proposed
