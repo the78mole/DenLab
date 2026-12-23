@@ -21,6 +21,11 @@ DenLab is a modular lab workbench. It models test setups graphically, controls l
 This document describes what the user wants to achieve. The system requirements derive the behaviour of DenLab from it:
 
 - [LINK: DL-SYS-ARCH]
+- [LINK: DL-SYS-MOD]
+- [LINK: DL-SYS-INS]
+- [LINK: DL-SYS-TST]
+- [LINK: DL-SYS-OPS]
+- [LINK: DL-SYS-SAF]
 - [LINK: DL-SYS-DEL]
 - [LINK: DL-SYS-PROP]
 <<<
@@ -34,7 +39,7 @@ Dieses Dokument beschreibt, was der Nutzer erreichen will. Die Systemanforderung
 MID: 7f912411e6a44f44b3a632460fea43ef
 UID: UR-001
 STATUS: Proposed
-STAGE: Base
+STAGE: Later
 TITLE: Model test setups graphically
 STATEMENT: >>>
 The user must be able to model a test setup graphically from instruments, virtual instruments and the device under test.
@@ -74,7 +79,7 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abg
 MID: 9a5a71c73796402db0ba8c199c669d78
 UID: UR-003
 STATUS: Proposed
-STAGE: Base
+STAGE: Later
 TITLE: Automate tests
 STATEMENT: >>>
 The user must be able to run a test on a modelled test setup automatically.
@@ -114,7 +119,7 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abg
 MID: 8dd31aa6941c44dba934a395fea9ce92
 UID: UR-005
 STATUS: Proposed
-STAGE: Base
+STAGE: Later
 TITLE: Virtual instruments
 STATEMENT: >>>
 The user must be able to use virtual instruments to enter and to run test setups.
@@ -168,4 +173,170 @@ COMMENT: >>>
 Aussage: Der Nutzer muss sehen können, welche Anforderungen umgesetzt sind und welche Tests bestanden wurden.
 
 Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+
+[REQUIREMENT]
+MID: 36aa544203514f7abbd379d0f184678f
+UID: UR-008
+STATUS: Proposed
+STAGE: Base
+TITLE: Describe test setups as text
+STATEMENT: >>>
+The user must be able to describe a test setup in text files that can be read, compared and versioned with Git.
+<<<
+ORIGIN: Brainstorming BS-01, BS-15
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Testaufbauten als Text beschreiben
+
+Aussage: Der Nutzer muss einen Testaufbau in Textdateien beschreiben können, die sich lesen, vergleichen und mit Git versionieren lassen.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+
+[REQUIREMENT]
+MID: 99b3c3fd1ecc47b4ade351dd512e5bfe
+UID: UR-009
+STATUS: Proposed
+STAGE: Later
+TITLE: Run tests simulated and on hardware
+STATEMENT: >>>
+The user must be able to run the same test in a simulation and on real hardware.
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Tests simuliert und mit Hardware ausführen
+
+Aussage: Der Nutzer muss denselben Test in einer Simulation und mit echter Hardware ausführen können.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+
+[REQUIREMENT]
+MID: bf0997ef382b4383afb75233edfcf5f6
+UID: UR-010
+STATUS: Proposed
+STAGE: Later
+TITLE: Export as STD/ATML
+STATEMENT: >>>
+The user must be able to export a test setup and single tests as STD (IEEE 1641) and ATML (IEEE 1671).
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Export als STD/ATML
+
+Aussage: Der Nutzer muss einen Testaufbau und einzelne Tests als STD (IEEE 1641) und ATML (IEEE 1671) exportieren können.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+
+[REQUIREMENT]
+MID: 853bd38065ed45bda872686b08b37a0d
+UID: UR-011
+STATUS: Proposed
+STAGE: Base
+TITLE: Record measurements
+STATEMENT: >>>
+The user must be able to record measurements and to process them in other programs.
+<<<
+ORIGIN: Brainstorming BS-08
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Messwerte aufzeichnen
+
+Aussage: Der Nutzer muss Messwerte aufzeichnen und in anderen Programmen weiterverarbeiten können.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+
+[REQUIREMENT]
+MID: 6289291698934a1fbef865fa98642986
+UID: UR-012
+STATUS: Proposed
+STAGE: Base
+TITLE: Protection against wrong outputs
+STATEMENT: >>>
+DenLab must protect the user, the device under test and the instruments against outputs that are set too high or stay on after an error.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Schutz vor falschen Ausgängen
+
+Aussage: DenLab muss den Nutzer, den Prüfling (DUT) und die Geräte vor Ausgängen schützen, die zu hoch eingestellt sind oder nach einem Fehler eingeschaltet bleiben.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+
+[REQUIREMENT]
+MID: c8d92d97c97c47aaae6ebeccff4590db
+UID: UR-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Operate from another computer
+STATEMENT: >>>
+The user must be able to operate a test setup in the browser of another computer in the local network or over a VPN.
+<<<
+ORIGIN: Brainstorming BS-12
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Von einem anderen Rechner bedienen
+
+Aussage: Der Nutzer muss einen Testaufbau im Browser eines anderen Rechners im lokalen Netz oder über ein VPN bedienen können.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+
+[REQUIREMENT]
+MID: 7a9bb86d10354ebf9a2a64d182fc4fdb
+UID: UR-014
+STATUS: Proposed
+STAGE: Base
+TITLE: Independent of vendors and clouds
+STATEMENT: >>>
+The user must be able to run DenLab completely on their own hardware, without a cloud service and without proprietary software.
+<<<
+ORIGIN: Brainstorming BS-14, BS-17
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Unabhängig von Herstellern und Clouds
+
+Aussage: Der Nutzer muss DenLab vollständig auf eigener Hardware betreiben können, ohne Cloud-Dienst und ohne proprietäre Software.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+
+[REQUIREMENT]
+MID: d914c6287f6d48be9191389ef69d1d29
+UID: UR-015
+STATUS: Proposed
+STAGE: Base
+TITLE: Add own drivers
+STATEMENT: >>>
+The user must be able to add a driver for an instrument without changing the core.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Eigene Treiber ergänzen
+
+Aussage: Der Nutzer muss einen Treiber für ein Gerät ergänzen können, ohne den Kern zu ändern.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
 <<<

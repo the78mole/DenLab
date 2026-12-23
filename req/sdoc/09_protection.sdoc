@@ -1,0 +1,370 @@
+[DOCUMENT]
+MID: 5ca9bd51a31c497daeba7d7a429d4c8c
+TITLE: DenLab: Protection and access
+UID: DL-SYS-SAF
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: SAF-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 225a21c4f46f49319af9179c33a7aef4
+STATEMENT: >>>
+This document describes how DenLab limits and switches off outputs and who may operate a setup. These functions are no emergency stop and do not replace protection in hardware.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie DenLab Ausgänge begrenzt und abschaltet und wer einen Aufbau bedienen darf. Diese Funktionen sind kein Not-Halt und ersetzen keinen Schutz in Hardware.
+<<<
+
+[REQUIREMENT]
+MID: ec87a07a19f24048ba3abc14107a6c37
+UID: SAF-001
+STATUS: Proposed
+STAGE: Base
+TITLE: Limits for outputs
+STATEMENT: >>>
+The user must be able to set limits for voltage, current and power of every output in the setup. The service must reject every set value above a limit.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Limits für Ausgänge
+
+Aussage: Der Nutzer muss für jeden Ausgang im Aufbau Limits für Spannung, Strom und Leistung festlegen können. Der Dienst muss jeden Sollwert über einem Limit ablehnen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 2ea6fb79def742d4a3d0e06f05cd9931
+UID: SAF-002
+STATUS: Proposed
+STAGE: Base
+TITLE: Default limit of 60 V
+STATEMENT: >>>
+If the setup does not state a limit for the voltage, DenLab must limit an output to 60 V DC.
+<<<
+RATIONALE: >>>
+The first target instrument delivers up to 84 V. 60 V DC is a common guide value here, not the result of an assessment according to a standard.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Vorgabe von 60 V
+
+Aussage: Nennt der Aufbau kein Limit für die Spannung, muss DenLab einen Ausgang auf 60 V DC begrenzen.
+
+Begründung: Das erste Zielgerät liefert bis zu 84 V. 60 V DC ist hier ein gängiger Richtwert, nicht das Ergebnis einer Normprüfung.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: cd1b18e8a382483e97fedf1f6308c2b7
+UID: SAF-003
+STATUS: Proposed
+STAGE: Base
+TITLE: Use the protection of the instrument
+STATEMENT: >>>
+If an instrument has thresholds of its own, such as OVP and OCP, the driver must set them according to the limits in the setup.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Schutz des Geräts nutzen
+
+Aussage: Hat ein Gerät eigene Schwellen wie OVP und OCP, muss der Treiber sie nach den Limits im Aufbau einstellen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: dd4105e0396047729d794a21063807d9
+UID: SAF-004
+STATUS: Proposed
+STAGE: Base
+TITLE: All Outputs Off
+STATEMENT: >>>
+The command line and the web UI must offer "All Outputs Off". It must switch off all outputs of the setup.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] All Outputs Off
+
+Aussage: Die Kommandozeile und die Weboberfläche müssen „All Outputs Off“ anbieten. Es muss alle Ausgänge des Aufbaus abschalten.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: df1d3ccd681d4340bf6abb1a17e8e2c9
+UID: SAF-005
+STATUS: Proposed
+STAGE: Base
+TITLE: All Outputs Off always works
+STATEMENT: >>>
+"All Outputs Off" must work even if a write lock is active or a test is running. It must abort a running test.
+<<<
+ORIGIN: Brainstorming BS-09, BS-13
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] All Outputs Off wirkt immer
+
+Aussage: „All Outputs Off“ muss auch bei aktiver Schreibsperre und während eines Tests wirken. Einen laufenden Test muss es abbrechen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 740528cb3fa747d9bc7c3fbe548f98d4
+UID: SAF-006
+STATUS: Proposed
+STAGE: Base
+TITLE: No emergency stop
+STATEMENT: >>>
+The web UI and the documentation must state that "All Outputs Off" is no emergency stop and does not replace protection in hardware.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Kein Not-Halt
+
+Aussage: Die Weboberfläche und die Dokumentation müssen darauf hinweisen, dass „All Outputs Off“ kein Not-Halt ist und keinen Schutz in Hardware ersetzt.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 5ff9ea0416364ed4a21cbb9263a242ed
+UID: SAF-007
+STATUS: Proposed
+STAGE: Base
+TITLE: Switch off after an error
+STATEMENT: >>>
+If a test ends with an error or a driver fails, the service must switch off the outputs involved.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Abschalten nach einem Fehler
+
+Aussage: Endet ein Test mit einem Fehler oder fällt ein Treiber aus, muss der Dienst die betroffenen Ausgänge abschalten.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 1e8f7352e2a2431eac561ad5c8fa1742
+UID: SAF-008
+STATUS: Proposed
+STAGE: Base
+TITLE: Lost connection to an instrument
+STATEMENT: >>>
+If the connection to an instrument is lost, DenLab must show its state as unknown and switch off the other outputs of the setup.
+<<<
+RATIONALE: >>>
+Without a connection, no software can reach the instrument any more. Its output may still be on.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Verbindung zum Gerät verloren
+
+Aussage: Geht die Verbindung zu einem Gerät verloren, muss DenLab dessen Zustand als unbekannt zeigen und die übrigen Ausgänge des Aufbaus abschalten.
+
+Begründung: Ohne Verbindung erreicht keine Software das Gerät mehr. Sein Ausgang kann noch eingeschaltet sein.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 7c51229074c54beeb7eefecda99045b8
+UID: SAF-009
+STATUS: Proposed
+STAGE: Base
+TITLE: Sign of life of the service
+STATEMENT: >>>
+The service must send a sign of life to every driver. If it is missing for a set time, the driver must switch off its outputs by itself.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Lebenszeichen des Dienstes
+
+Aussage: Der Dienst muss jedem Treiber ein Lebenszeichen senden. Bleibt es für eine festgelegte Zeit aus, muss der Treiber seine Ausgänge selbst abschalten.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: b87ec4246742415dac57cf3cbb65487f
+UID: SAF-010
+STATUS: Proposed
+STAGE: Base
+TITLE: Switch-off function of a driver
+STATEMENT: >>>
+Every driver must contain a separate switch-off function. If a driver does not respond, the service must end it and start this function.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Abschaltfunktion eines Treibers
+
+Aussage: Jeder Treiber muss eine eigene Abschaltfunktion enthalten. Antwortet ein Treiber nicht, muss der Dienst ihn beenden und diese Funktion starten.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 2eaa24861ba941059a0177f7a6d7caf4
+UID: SAF-011
+STATUS: Proposed
+STAGE: Base
+TITLE: Connecting changes nothing
+STATEMENT: >>>
+When DenLab connects to an instrument, it must not switch on an output and must not change a set value.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Verbinden ändert nichts
+
+Aussage: Beim Verbinden mit einem Gerät darf DenLab keinen Ausgang einschalten und keinen Sollwert ändern.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 95c244dd177e4209a9bf3e978cff35f1
+UID: SAF-020
+STATUS: Proposed
+STAGE: Base
+TITLE: Local access by default
+STATEMENT: >>>
+Without a different setting, the service must only accept connections from its own computer.
+<<<
+ORIGIN: Brainstorming BS-12, BS-13
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Zugriff ab Werk nur lokal
+
+Aussage: Ohne andere Einstellung darf der Dienst nur Verbindungen vom eigenen Rechner annehmen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
+MID: e116aa0e3cdd43b0b9fa95e55c9e3149
+UID: SAF-021
+STATUS: Proposed
+STAGE: Later
+TITLE: Access from the network
+STATEMENT: >>>
+The service must only accept connections from the network if they are encrypted and authenticated. This also applies to drivers and instruments in the network.
+<<<
+ORIGIN: Brainstorming BS-12, BS-13
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Zugriff aus dem Netz
+
+Aussage: Der Dienst darf Verbindungen aus dem Netz nur annehmen, wenn sie verschlüsselt und angemeldet sind. Das gilt auch für Treiber und Geräte im Netz.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-013
+
+[REQUIREMENT]
+MID: 6490d27f820f452fa6ba34d95c7673d2
+UID: SAF-022
+STATUS: Proposed
+STAGE: Later
+TITLE: Write locks
+STATEMENT: >>>
+The user and a test must be able to lock an instrument or a setup for writing by others. Reading must remain possible for everyone.
+<<<
+ORIGIN: Brainstorming BS-13
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Schreibsperren
+
+Aussage: Der Nutzer und ein Test müssen ein Gerät oder einen Aufbau für Schreibzugriffe anderer sperren können. Lesen muss für alle möglich bleiben.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-013

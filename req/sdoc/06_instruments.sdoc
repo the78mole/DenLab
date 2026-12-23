@@ -1,0 +1,315 @@
+[DOCUMENT]
+MID: edee1d9fceb14663885636f418f569f2
+TITLE: DenLab: Instruments and drivers
+UID: DL-SYS-INS
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: INS-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 64e4866de2e441f79d59b58e4e0960c5
+STATEMENT: >>>
+This document describes how the core manages instruments and what a driver has to do.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie der Kern Geräte verwaltet und was ein Treiber leisten muss.
+<<<
+
+[REQUIREMENT]
+MID: 92ad3bb6d2bb4eb4936e13e1ffdfbe8e
+UID: INS-001
+STATUS: Proposed
+STAGE: Base
+TITLE: Instrument classes
+STATEMENT: >>>
+DenLab must operate instruments of the same kind through a common instrument class. The first class must be ``PowerSupply``.
+<<<
+ORIGIN: Brainstorming BS-03
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Geräteklassen
+
+Aussage: DenLab muss gleichartige Geräte über eine gemeinsame Geräteklasse bedienen. Die erste Klasse muss ``PowerSupply`` sein.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 039dfd4afe224d04954f8ba4417f53ec
+UID: INS-002
+STATUS: Proposed
+STAGE: Base
+TITLE: One owner for every instrument
+STATEMENT: >>>
+The command line, the web UI and tests must reach an instrument only through the service. All of them must see the same state of the instrument.
+<<<
+RATIONALE: >>>
+A second way to the instrument leads to port conflicts and bypasses the limits.
+<<<
+ORIGIN: Brainstorming BS-06
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ein Besitzer je Gerät
+
+Aussage: Kommandozeile, Weboberfläche und Tests dürfen ein Gerät nur über den Dienst erreichen. Alle müssen denselben Zustand des Geräts sehen.
+
+Begründung: Ein zweiter Weg zum Gerät führt zu Port-Konflikten und umgeht die Limits.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 3beb99da89b04c0893cc67a61a1fd64f
+UID: INS-003
+STATUS: Proposed
+STAGE: Base
+TITLE: Drivers as separate processes
+STATEMENT: >>>
+Every driver must run as a process of its own. If a driver crashes, the core and the other drivers must keep running.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Treiber als eigene Prozesse
+
+Aussage: Jeder Treiber muss als eigener Prozess laufen. Stürzt ein Treiber ab, müssen der Kern und die anderen Treiber weiterlaufen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: f214f1730a6043a487878db96772bbde
+UID: INS-004
+STATUS: Proposed
+STAGE: Base
+TITLE: Drivers in any language
+STATEMENT: >>>
+A driver must work in any programming language as long as it follows the driver protocol.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Treiber in jeder Sprache
+
+Aussage: Ein Treiber muss in jeder Programmiersprache funktionieren, solange er das Treiberprotokoll einhält.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: ed878d7a579349cca38024a2b3a2f7ad
+UID: INS-005
+STATUS: Proposed
+STAGE: Base
+TITLE: Templates for drivers
+STATEMENT: >>>
+DenLab must provide a template for a driver in Python and one in Rust.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Vorlagen für Treiber
+
+Aussage: DenLab muss eine Vorlage für einen Treiber in Python und eine in Rust bereitstellen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: 5782bbcf26cf4392978890f977763213
+UID: INS-006
+STATUS: Proposed
+STAGE: Base
+TITLE: Serial interface
+STATEMENT: >>>
+DenLab must support instruments with a serial interface, also over USB (CDC).
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Serielle Schnittstelle
+
+Aussage: DenLab muss Geräte mit serieller Schnittstelle unterstützen, auch über USB (CDC).
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: bbf27115d86d4bb092e4a83d139b6a89
+UID: INS-007
+STATUS: Proposed
+STAGE: Later
+TITLE: USB-TMC, LAN and SCPI
+STATEMENT: >>>
+DenLab must support instruments with USB-TMC, LXI and raw TCP. It must support SCPI on all of these interfaces.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] USB-TMC, LAN und SCPI
+
+Aussage: DenLab muss Geräte mit USB-TMC, LXI und Raw-TCP unterstützen. SCPI muss es auf allen diesen Schnittstellen unterstützen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 62d59372465742a5a0665a1e306882a6
+UID: INS-008
+STATUS: Proposed
+STAGE: Later
+TITLE: Instruments with their own programming
+STATEMENT: >>>
+An instrument with its own programming must be able to use the driver protocol itself, without a driver on the computer of the core.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Geräte mit eigener Programmierung
+
+Aussage: Ein Gerät mit eigener Programmierung muss das Treiberprotokoll selbst sprechen können, ohne Treiber auf dem Rechner des Kerns.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 94239196daf444b58261f096f107c372
+UID: INS-009
+STATUS: Proposed
+STAGE: Later
+TITLE: Bridge for microcontrollers
+STATEMENT: >>>
+DenLab must provide a driver that connects instruments over TCP or a serial interface if they use the messages from [LINK: ARCH-008] but not ZeroMQ.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Brücke für Mikrocontroller
+
+Aussage: DenLab muss einen Treiber bereitstellen, der Geräte über TCP oder eine serielle Schnittstelle anbindet, wenn sie die Nachrichten aus [LINK: ARCH-008] nutzen, aber kein ZeroMQ.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 4e6d84f362ce423186c8dc40404a5123
+UID: INS-010
+STATUS: Proposed
+STAGE: Base
+TITLE: Driver for EA-PS 2084-10B
+STATEMENT: >>>
+DenLab must contain a driver for the power supply EA-PS 2084-10B. It must set voltage and current, switch the output and read measurements and status.
+<<<
+ORIGIN: Brainstorming BS-10
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Treiber für EA-PS 2084-10B
+
+Aussage: DenLab muss einen Treiber für das Netzteil EA-PS 2084-10B enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: f3f7bf1125ff4282918fb0593b3d38d1
+UID: INS-011
+STATUS: Proposed
+STAGE: Base
+TITLE: Mock drivers
+STATEMENT: >>>
+DenLab must contain a mock driver for every instrument class. The automatic tests must run without real instruments.
+<<<
+ORIGIN: Brainstorming BS-11
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Mock-Treiber
+
+Aussage: DenLab muss für jede Geräteklasse einen Mock-Treiber enthalten. Die automatischen Tests müssen ohne echte Geräte laufen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 0285935a1967431dbf51ce7910c0c98c
+UID: INS-012
+STATUS: Proposed
+STAGE: Base
+TITLE: Show and release remote control
+STATEMENT: >>>
+DenLab must show when it has locked the controls on an instrument by remote control. The user must be able to release them.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Fernsteuerung zeigen und freigeben
+
+Aussage: DenLab muss zeigen, wenn es die Bedienung am Gerät durch die Fernsteuerung gesperrt hat. Der Nutzer muss sie wieder freigeben können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
