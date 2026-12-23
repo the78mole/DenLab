@@ -73,15 +73,24 @@ impl Drop for Service {
     }
 }
 
-/// Every driver has a queue of its own, so a driver that stops reading does not
-/// hold up messages to the others.
+/// Sends to one driver without waiting in the library: while `send` waits for a
+/// full queue, it holds a lock that other drivers may need too. So it is only
+/// polled once and tried again later. A cancelled `send` has sent nothing.
 async fn send(mut sender: RouterSendHalf, driver: String, message: pb::ToDriver) -> Result<()> {
     let mut frames = ZmqMessage::from(driver.into_bytes());
     frames.push_back(message.encode_to_vec().into());
-    timeout(SEND_TIMEOUT, sender.send(frames))
-        .await
-        .map_err(|_| "driver does not read its messages")??;
-    Ok(())
+    let deadline = Instant::now() + SEND_TIMEOUT;
+    loop {
+        tokio::select! {
+            biased;
+            result = sender.send(frames.clone()) => return Ok(result?),
+            _ = std::future::ready(()) => {}
+        }
+        if Instant::now() > deadline {
+            return Err("driver does not read its messages".into());
+        }
+        sleep(Duration::from_millis(1)).await;
+    }
 }
 
 impl Service {
