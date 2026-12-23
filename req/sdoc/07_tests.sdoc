@@ -376,3 +376,31 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernomm
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-011
+
+[REQUIREMENT]
+MID: 8d4549f079ae4b34be19b1c45a2f6c01
+UID: TST-022
+STATUS: Proposed
+STAGE: Later
+TITLE: Evaluate recordings afterwards
+STATEMENT: >>>
+A test must be able to evaluate a recording according to [LINK: OPS-008] after it has been read completely, and decide from it whether the test step has passed.
+<<<
+RATIONALE: >>>
+Such measurements normally do not control the setup directly. They only decide on pass or fail.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Aufzeichnungen nachgelagert auswerten
+
+Aussage: Ein Test muss eine Aufzeichnung nach [LINK: OPS-008] auswerten können, nachdem sie vollständig gelesen ist, und daraus bestimmen, ob der Testschritt bestanden ist.
+
+Begründung: Solche Messungen steuern den Aufbau normalerweise nicht direkt. Sie entscheiden nur über bestanden oder nicht bestanden.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-011

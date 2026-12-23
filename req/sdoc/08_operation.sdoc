@@ -169,30 +169,58 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2c14cec4db0047d9aac33d3d2ccc2da9
 UID: OPS-007
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Measuring rate
 STATEMENT: >>>
 DenLab must read the measurements of a connected instrument at least 5 times per second, unless the instrument itself is slower.
 <<<
 RATIONALE: >>>
-Start value. It still has to be checked with the EA-PS 2084-10B.
+This rate serves the display and the control of the setup. [LINK: OPS-008] applies to instruments that sample much faster. It still has to be checked with the EA-PS 2084-10B.
 <<<
 ORIGIN: Brainstorming BS-05
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026 for the normal case.
 <<<
 COMMENT: >>>
 [DE] Messrate
 
 Aussage: DenLab muss die Messwerte eines verbundenen Geräts mindestens 5 Mal pro Sekunde lesen, sofern das Gerät selbst nicht langsamer ist.
 
-Begründung: Startwert. Er ist noch am EA-PS 2084-10B zu prüfen.
+Begründung: Diese Rate dient der Anzeige und der Steuerung des Aufbaus. Für Geräte, die viel schneller abtasten, gilt [LINK: OPS-008]. Sie ist noch am EA-PS 2084-10B zu prüfen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 für den Normalfall bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-011
+
+[REQUIREMENT]
+MID: cbd2a7aed47a4b16892b1f2c455aba67
+UID: OPS-008
+STATUS: Proposed
+STAGE: Later
+TITLE: Recordings of fast instruments
+STATEMENT: >>>
+DenLab must be able to read the recording of an instrument that samples much faster than in [LINK: OPS-007], for example an oscilloscope. It must store all samples with the start time and the sampling rate.
+<<<
+RATIONALE: >>>
+The principle of some instruments requires a high sampling rate. The instrument samples by itself, and DenLab reads the finished recording.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Aufzeichnungen schneller Geräte
+
+Aussage: DenLab muss die Aufzeichnung eines Geräts lesen können, das viel schneller als in [LINK: OPS-007] abtastet, zum Beispiel eines Oszilloskops. Es muss alle Abtastwerte mit Startzeit und Abtastrate speichern.
+
+Begründung: Bei manchen Geräten ist prinzipbedingt eine hohe Abtastrate nötig. Das Gerät tastet selbst ab, und DenLab liest die fertige Aufzeichnung.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
 - TYPE: Parent
   VALUE: UR-011
