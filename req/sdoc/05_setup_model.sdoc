@@ -29,7 +29,7 @@ STATUS: Proposed
 STAGE: Base
 TITLE: YAML and JSON
 STATEMENT: >>>
-DenLab must store all definitions as YAML or JSON. It must not use the XML structures of STD and ATML internally.
+DenLab must store all definitions as YAML or JSON. The only exception are tests in Python according to [LINK: TST-004]. DenLab must not use the XML structures of STD and ATML internally.
 <<<
 ORIGIN: Brainstorming BS-01, BS-15
 COMMENT: >>>
@@ -38,7 +38,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] YAML und JSON
 
-Aussage: DenLab muss alle Definitionen als YAML oder JSON speichern. Die XML-Strukturen von STD und ATML darf es intern nicht verwenden.
+Aussage: DenLab muss alle Definitionen als YAML oder JSON speichern. Die einzige Ausnahme sind Tests in Python nach [LINK: TST-004]. Die XML-Strukturen von STD und ATML darf DenLab intern nicht verwenden.
 
 Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
 <<<
