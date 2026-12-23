@@ -165,3 +165,34 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernomm
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-011
+
+[REQUIREMENT]
+MID: 2c14cec4db0047d9aac33d3d2ccc2da9
+UID: OPS-007
+STATUS: Proposed
+STAGE: Base
+TITLE: Measuring rate
+STATEMENT: >>>
+DenLab must read the measurements of a connected instrument at least 5 times per second, unless the instrument itself is slower.
+<<<
+RATIONALE: >>>
+Start value. It still has to be checked with the EA-PS 2084-10B.
+<<<
+ORIGIN: Brainstorming BS-05
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Messrate
+
+Aussage: DenLab muss die Messwerte eines verbundenen Geräts mindestens 5 Mal pro Sekunde lesen, sofern das Gerät selbst nicht langsamer ist.
+
+Begründung: Startwert. Er ist noch am EA-PS 2084-10B zu prüfen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-011

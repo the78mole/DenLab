@@ -296,6 +296,35 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: 3b6c7ce2829d4582acc7926e05c14a96
+UID: SAF-012
+STATUS: Proposed
+STAGE: Base
+TITLE: Reaction time of All Outputs Off
+STATEMENT: >>>
+After "All Outputs Off", all outputs of drivers on the computer of the service must be switched off within 500 ms. This also applies if a driver does not respond.
+<<<
+RATIONALE: >>>
+Start value. It still has to be checked with the EA-PS 2084-10B.
+<<<
+ORIGIN: Brainstorming BS-09
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Reaktionszeit von All Outputs Off
+
+Aussage: Nach „All Outputs Off“ müssen alle Ausgänge von Treibern auf dem Rechner des Dienstes innerhalb von 500 ms abgeschaltet sein. Das gilt auch, wenn ein Treiber nicht antwortet.
+
+Begründung: Startwert. Er ist noch am EA-PS 2084-10B zu prüfen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 95c244dd177e4209a9bf3e978cff35f1
 UID: SAF-020
 STATUS: Proposed
