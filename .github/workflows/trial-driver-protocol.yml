@@ -1,0 +1,53 @@
+name: Trial driver protocol
+
+# Runs the trial in trials/driver-protocol on all platforms of the core. The
+# results are in the summary of the run. It is not part of the release.
+
+on:
+  pull_request:
+    paths:
+      - trials/driver-protocol/**
+      - .github/workflows/trial-driver-protocol.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: Trial (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: trials/driver-protocol
+    env:
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+      - name: Install Python packages
+        run: pip install --only-binary :all: -r driver/requirements.txt
+      - name: Generate Python code from the schema
+        run: |
+          mkdir -p driver/generated
+          python -m grpc_tools.protoc -Iproto --python_out=driver/generated \
+            proto/denlab/driver/v1/driver.proto
+      - name: Build
+        run: cargo build --release --locked
+      - name: ZeroMQ over TCP
+        run: |
+          set -o pipefail
+          target/release/driver-protocol-trial tcp | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: ZeroMQ over IPC
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          python -c "import zmq; print('libzmq', zmq.zmq_version(), 'ipc:', zmq.has('ipc'))"
+          target/release/driver-protocol-trial ipc | tee -a "$GITHUB_STEP_SUMMARY"

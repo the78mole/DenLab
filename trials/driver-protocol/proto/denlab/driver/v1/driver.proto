@@ -1,0 +1,68 @@
+// Trial of the driver protocol. Not stable, not used by the core yet.
+syntax = "proto3";
+
+package denlab.driver.v1;
+
+// Every message from the service to a driver.
+message ToDriver {
+  // Number of the request, repeated in ToService.reply_to. 0: no answer expected.
+  uint64 id = 1;
+  // Clock of the service in nanoseconds. The driver uses it for all timestamps.
+  uint64 service_time_ns = 2;
+  oneof body {
+    Welcome welcome = 10;
+    Reject reject = 11;
+    Heartbeat heartbeat = 12;
+    SetOutput set_output = 13;
+    ReadMeasurement read_measurement = 14;
+    StreamRaw stream_raw = 15;
+    // Only for the trial: the driver stops responding.
+    Hang hang = 16;
+  }
+}
+
+// Every message from a driver to the service. A second ZeroMQ frame carries
+// raw data (see RawChunk), so that large data is not encoded again.
+message ToService {
+  uint64 reply_to = 1;
+  // Time of the measurement or event on the clock of the service.
+  uint64 service_time_ns = 2;
+  oneof body {
+    Hello hello = 10;
+    Done done = 11;
+    Measurement measurement = 12;
+    RawChunk raw_chunk = 13;
+  }
+}
+
+message Hello {
+  uint32 protocol_version = 1;
+  string driver = 2;
+}
+message Welcome {
+  // The driver switches off its outputs if no message arrives for this time.
+  uint32 heartbeat_timeout_ms = 1;
+}
+message Reject { string reason = 1; }
+message Heartbeat {}
+message SetOutput {
+  bool on = 1;
+  double volt = 2;
+}
+message ReadMeasurement {}
+message StreamRaw {
+  uint32 chunks = 1;
+  uint32 chunk_bytes = 2;
+}
+message Hang {}
+
+message Done {}
+message Measurement {
+  bool output_on = 1;
+  double volt = 2;
+  double ampere = 3;
+}
+message RawChunk {
+  uint32 index = 1;
+  bool last = 2;
+}
