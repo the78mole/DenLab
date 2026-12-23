@@ -33,8 +33,11 @@ const REPLY_TIMEOUT: Duration = Duration::from_millis(250);
 const SEND_TIMEOUT: Duration = Duration::from_millis(50);
 /// OPS-007: at least 5 measurements per second.
 const MEASURING_LIMIT: Duration = Duration::from_millis(200);
-/// SAF-012: time until all outputs are off.
-const OFF_LIMIT: Duration = Duration::from_millis(500);
+/// SAF-012: time until the outputs of a driver are off. A driver that has not
+/// confirmed by then counts as not responding.
+const OFF_LIMIT: Duration = Duration::from_millis(200);
+/// SAF-012: the same for a driver that does not respond.
+const OFF_LIMIT_SILENT: Duration = Duration::from_millis(500);
 /// Received messages waiting for the service. Drivers have to wait beyond that.
 const RECEIVE_QUEUE: usize = 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -210,7 +213,7 @@ impl Service {
     /// driver that does not confirm in time and starts its switch-off function
     /// (SAF-010). Returns the names of these drivers.
     async fn all_outputs_off(&mut self, drivers: &mut [LocalDriver]) -> Result<Vec<String>> {
-        let deadline = tokio::time::Instant::now() + REPLY_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + OFF_LIMIT;
         let mut waiting = HashMap::new();
         let mut sending = JoinSet::new();
         for driver in drivers.iter() {
@@ -456,15 +459,15 @@ async fn off_behind_raw_data(trial: &mut Trial) -> Result<()> {
     let start = Instant::now();
     let silent = service.all_outputs_off(&mut drivers).await?;
     let off = time_until_off(&instrument, start).await?;
-    let how = if silent.is_empty() {
-        "by the driver"
+    let (how, limit) = if silent.is_empty() {
+        ("by the driver", OFF_LIMIT)
     } else {
-        "by the switch-off function"
+        ("by the switch-off function", OFF_LIMIT_SILENT)
     };
     trial.report(
         "Switch off behind 500 MiB of raw data",
         format!("off after {} {how}", ms(off)),
-        was_on && off <= OFF_LIMIT,
+        was_on && off <= limit,
     );
     Ok(())
 }
@@ -519,21 +522,33 @@ async fn hang(trial: &mut Trial) -> Result<()> {
     let were_on = instruments.iter().all(|i| is_on(i));
 
     let start = Instant::now();
+    let mut watching = Vec::new();
+    for instrument in instruments {
+        watching.push(tokio::spawn(async move {
+            time_until_off(&instrument, start).await
+        }));
+    }
     let mut silent = service.all_outputs_off(&mut drivers).await?;
-    let mut off = Duration::ZERO;
-    for instrument in &instruments {
-        off = off.max(time_until_off(instrument, start).await?);
+    let mut off = Vec::new();
+    for watch in watching {
+        off.push(watch.await??);
     }
     silent.sort();
+    let (working, hanging) = (off[0], off[1].max(off[2]));
     let value = format!(
-        "all off after {}, of which {} waiting for an answer; queue full: {full}",
-        ms(off),
-        ms(REPLY_TIMEOUT)
+        "working driver off after {}, hanging ones after {}, of which {} waiting for an answer; queue full: {full}",
+        ms(working),
+        ms(hanging),
+        ms(OFF_LIMIT)
     );
     trial.report(
         "All off, 2 of 3 drivers hang",
         value,
-        were_on && full && silent == ["full", "hanging"] && off <= OFF_LIMIT,
+        were_on
+            && full
+            && silent == ["full", "hanging"]
+            && working <= OFF_LIMIT
+            && hanging <= OFF_LIMIT_SILENT,
     );
     Ok(())
 }
@@ -556,7 +571,7 @@ async fn service_lost(trial: &mut Trial) -> Result<()> {
     trial.report(
         "Service is gone",
         value,
-        was_on && status.success() && off <= OFF_LIMIT,
+        was_on && status.success() && off <= OFF_LIMIT_SILENT,
     );
     Ok(())
 }

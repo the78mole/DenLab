@@ -298,27 +298,27 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3b6c7ce2829d4582acc7926e05c14a96
 UID: SAF-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Reaction time of All Outputs Off
 STATEMENT: >>>
-After "All Outputs Off", all outputs of drivers on the computer of the service must be switched off within 500 ms. This also applies if a driver does not respond.
+After "All Outputs Off", the outputs of every driver on the computer of the service must be switched off within 200 ms. If a driver does not respond, its outputs must be switched off within 500 ms.
 <<<
 RATIONALE: >>>
-Start value. It still has to be checked with the EA-PS 2084-10B.
+"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. Both still have to be measured with the EA-PS 2084-10B.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Reaktionszeit von All Outputs Off
 
-Aussage: Nach „All Outputs Off“ müssen alle Ausgänge von Treibern auf dem Rechner des Dienstes innerhalb von 500 ms abgeschaltet sein. Das gilt auch, wenn ein Treiber nicht antwortet.
+Aussage: Nach „All Outputs Off“ müssen die Ausgänge jedes Treibers auf dem Rechner des Dienstes innerhalb von 200 ms abgeschaltet sein. Antwortet ein Treiber nicht, müssen seine Ausgänge innerhalb von 500 ms abgeschaltet sein.
 
-Begründung: Startwert. Er ist noch am EA-PS 2084-10B zu prüfen.
+Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch am EA-PS 2084-10B zu messen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
