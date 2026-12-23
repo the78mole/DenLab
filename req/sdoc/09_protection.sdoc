@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2ea6fb79def742d4a3d0e06f05cd9931
 UID: SAF-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Default limit of 60 V
 STATEMENT: >>>
@@ -60,7 +60,7 @@ The first target instrument delivers up to 84 V. 60 V DC is a common guide value
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vorgabe von 60 V
@@ -69,7 +69,7 @@ Aussage: Nennt der Aufbau kein Limit für die Spannung, muss DenLab einen Ausgan
 
 Begründung: Das erste Zielgerät liefert bis zu 84 V. 60 V DC ist hier ein gängiger Richtwert, nicht das Ergebnis einer Normprüfung.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -198,7 +198,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1e8f7352e2a2431eac561ad5c8fa1742
 UID: SAF-008
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Lost connection to an instrument
 STATEMENT: >>>
@@ -209,7 +209,7 @@ Without a connection, no software can reach the instrument any more. Its output 
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Verbindung zum Gerät verloren
@@ -218,7 +218,7 @@ Aussage: Geht die Verbindung zu einem Gerät verloren, muss DenLab dessen Zustan
 
 Begründung: Ohne Verbindung erreicht keine Software das Gerät mehr. Sein Ausgang kann noch eingeschaltet sein.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

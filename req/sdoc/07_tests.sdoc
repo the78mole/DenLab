@@ -605,7 +605,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Test bench view
 STATEMENT: >>>
-The editor for test steps must show the setup as a test bench: the device under test in the middle, signal sources on the left, sinks such as measuring instruments on the right, test interfaces such as a JTAG adapter above or below it, and the timeline at the bottom.
+The editor for test steps must show the setup as a test bench: the device under test in the middle, signal sources on the left, sinks such as measuring instruments on the right, test interfaces such as a JTAG adapter and switching instruments such as a relay card above or below it, and the timeline at the bottom.
 <<<
 RATIONALE: >>>
 The user recognises the real setup and sees at once what feeds the device under test and what measures it.
@@ -616,7 +616,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Ansicht als Prüfplatz
 
-Aussage: Der Editor für Testschritte muss den Aufbau als Prüfplatz zeigen: den Prüfling (DUT) in der Mitte, Signalquellen links, Senken wie Messgeräte rechts, Prüfinterfaces wie einen JTAG-Adapter ober- oder unterhalb des Prüflings und die Zeitleiste unten.
+Aussage: Der Editor für Testschritte muss den Aufbau als Prüfplatz zeigen: den Prüfling (DUT) in der Mitte, Signalquellen links, Senken wie Messgeräte rechts, Prüfinterfaces wie einen JTAG-Adapter und Schaltgeräte wie eine Relaiskarte ober- oder unterhalb des Prüflings und die Zeitleiste unten.
 
 Begründung: Der Nutzer erkennt den realen Aufbau wieder und sieht sofort, was den Prüfling speist und was ihn misst.
 
