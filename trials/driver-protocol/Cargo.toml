@@ -1,0 +1,20 @@
+[package]
+name = "driver-protocol-trial"
+version = "0.0.0"
+edition = "2021"
+description = "Trial: ZeroMQ and Protobuf between the core and its drivers"
+license = "MIT"
+publish = false
+
+# A workspace of its own: the core does not depend on the trial.
+[workspace]
+
+[dependencies]
+prost = "0.14"
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+zeromq = "0.7"
+
+[build-dependencies]
+prost-build = "0.14"
+# Compiles the schema in Rust, so that no protoc has to be installed.
+protox = "0.10"
