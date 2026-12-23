@@ -1,0 +1,7 @@
+# Coverage of the Python tests (tools), see README.md.
+[run]
+source =
+    tools
+
+[html]
+title = DenLab: Test-Coverage Python

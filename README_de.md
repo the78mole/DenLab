@@ -1,0 +1,101 @@
+# DenLab
+
+> 🇬🇧 English version: [README.md](README.md)
+
+[![Build](https://github.com/the78mole/DenLab/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/the78mole/DenLab/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/the78mole/DenLab?label=release)](https://github.com/the78mole/DenLab/releases/latest)
+[![GitHub Pages](https://img.shields.io/github/deployments/the78mole/DenLab/github-pages?label=pages)](https://the78mole.github.io/DenLab/)
+[![License: MIT](https://img.shields.io/github/license/the78mole/DenLab)](LICENSE)
+[![Renovate](https://img.shields.io/badge/renovate-enabled-brightgreen.svg)](https://renovatebot.com)
+
+Modulare Laborwerkbank, um Testaufbauten grafisch zu modellieren, Geräte von
+Hand über Kommandozeile oder Weboberfläche zu steuern und Tests zu
+automatisieren. Der Kern läuft auf Hardware nahe am Prüfling (DUT) und an den
+Geräten, die Oberfläche läuft im Browser.
+
+**Stand:** Gerüst. Der Kern meldet nur seine Version, die Weboberfläche zeigt
+nur eine leere Startseite, und beide sind noch nicht verbunden. Was DenLab
+können soll, beschreiben die
+[Anforderungen](https://the78mole.github.io/DenLab/requirements/). Sie sind
+ein erster Entwurf.
+
+## Aufbau
+
+| Pfad | Inhalt |
+| --- | --- |
+| [`core`](core) | Kern `denlab-core` in Rust |
+| [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
+| [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
+| [`req`](req) | Anforderungen als StrictDoc-Dokumente |
+| [`tests`](tests) | Python-Tests für die Werkzeuge |
+
+## Lokal bauen
+
+Du brauchst Rust (stable), Node.js 24 und Python 3.
+
+```sh
+# Kern
+cargo test
+cargo run -- --version
+
+# Weboberfläche
+cd web
+npm ci
+npm test
+npm run dev
+cd ..
+
+# Werkzeuge
+pip install -r requirements-dev.txt
+pytest tests
+```
+
+## Versionen und Releases
+
+Jeder Push auf `main` ergibt eine neue Version. Der Workflow
+[`Build`](.github/workflows/build.yml) berechnet sie mit
+[`paulhatch/semantic-version`](https://github.com/PaulHatch/semantic-version)
+aus den Commit-Nachrichten seit dem letzten Tag:
+
+| Commit-Nachricht | Wirkung | Beispiel |
+| --- | --- | --- |
+| enthält `!:` oder `BREAKING CHANGE:` | erste Stelle | aus 1.4.2 wird 2.0.0 |
+| enthält `feat:` oder `feat(bereich):` | mittlere Stelle | aus 1.4.2 wird 1.5.0 |
+| alles andere | letzte Stelle | aus 1.4.2 wird 1.4.3 |
+
+Der Workflow setzt den Tag `v<version>`, erstellt ein Release und
+veröffentlicht GitHub Pages neu:
+
+- **Release:** `denlab-core-<version>-<plattform>` für Linux (x86_64,
+  aarch64), Windows (x86_64) und macOS (Intel und Apple Silicon) sowie
+  `DenLab-Requirements-v<version>.html` (Anforderungen in einer Datei).
+- **GitHub Pages:** die [Übersichtsseite](https://the78mole.github.io/DenLab/)
+  mit Anforderungen, Testbericht und Coverage.
+
+Bei einem Pull Request baut der Workflow alles, veröffentlicht aber nichts.
+Die Übersichtsseite hängt als Artefakt `site` am Lauf.
+
+### Übersichtsseite
+
+Die Startseite auf GitHub Pages zeigt Kennzahlen auf Kacheln: Stand der
+Umsetzung der Anforderungen, Verknüpfung mit dem Code, Tests und
+Testabdeckung für Rust, die Weboberfläche und Python. Jede Kachel führt zu den
+Details. Die Kennzahlen gibt es auch in `/metrics.json`.
+
+## Anforderungen
+
+Die Anforderungen stehen als StrictDoc-Dokumente in [`req/sdoc`](req/sdoc).
+[`req/README_de.md`](req/README_de.md) beschreibt den Export und das Ändern im
+Browser. Der aktuelle Stand von `main` steht unter
+<https://the78mole.github.io/DenLab/requirements/>.
+
+## Mitmachen
+
+Fehlerberichte, Wünsche und Pull Requests sind willkommen.
+[CONTRIBUTING_de.md](CONTRIBUTING_de.md) beschreibt den Ablauf, die
+Entwicklungsumgebung und die Checkliste für Pull Requests. Melde
+Sicherheitslücken bitte wie in [SECURITY_de.md](SECURITY_de.md) beschrieben.
+
+## Lizenz
+
+DenLab steht unter der [MIT-Lizenz](LICENSE).

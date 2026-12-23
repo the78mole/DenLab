@@ -1,0 +1,19 @@
+[package]
+name = "denlab-core"
+# The published version comes from DENLAB_VERSION at build time (see build.rs).
+version = "0.0.0"
+edition = "2021"
+description = "Core of DenLab"
+license = "MIT"
+publish = false
+
+[lib]
+name = "denlab_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "denlab-core"
+path = "src/main.rs"
+
+[dev-dependencies]
+serde_json = "1"

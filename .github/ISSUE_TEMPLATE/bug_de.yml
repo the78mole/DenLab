@@ -1,0 +1,49 @@
+name: Fehler melden (Deutsch)
+description: Etwas funktioniert nicht oder nicht wie beschrieben.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Was ist passiert?
+      description: Was hast du getan, was hast du erwartet, was ist stattdessen geschehen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Schritte zum Nachstellen
+      description: >-
+        Issues und Anhänge sind öffentlich. Hänge nichts Vertrauliches an.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version von DenLab
+      description: Der Befehl denlab-core --version zeigt sie an.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Betriebssystem des Kerns
+      options:
+        - Linux (x86_64)
+        - Linux (aarch64)
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: instruments
+    attributes:
+      label: Beteiligte Geräte
+      description: Hersteller, Modell und Schnittstelle, falls das Problem ein Gerät betrifft.
+  - type: textarea
+    id: messages
+    attributes:
+      label: Meldungen
+      description: Ausgabe des Kerns oder der Browser-Konsole. Bei Fehlern im Aussehen ein Screenshot.
+      render: text

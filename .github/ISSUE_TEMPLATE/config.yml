@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea / Frage oder Idee
+    url: https://github.com/the78mole/DenLab/discussions
+    about: Questions about usage and ideas that are not mature yet fit better into a discussion.
+  - name: Security vulnerability / Sicherheitslücke
+    url: https://github.com/the78mole/DenLab/security/advisories/new
+    about: Please do not report publicly, but privately via GitHub.

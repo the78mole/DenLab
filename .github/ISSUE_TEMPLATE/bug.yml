@@ -1,0 +1,49 @@
+name: Report a bug
+description: Something does not work or not as described.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: >-
+        Issues and attachments are public: do not attach anything confidential.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DenLab version
+      description: The command denlab-core --version shows it.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system of the core
+      options:
+        - Linux (x86_64)
+        - Linux (aarch64)
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: instruments
+    attributes:
+      label: Instruments involved
+      description: Manufacturer, model and interface, if the problem concerns an instrument.
+  - type: textarea
+    id: messages
+    attributes:
+      label: Messages
+      description: Output of the core or of the browser console. For visual problems a screenshot.
+      render: text

@@ -1,0 +1,171 @@
+[DOCUMENT]
+MID: cf529b2ba7b74dc49832f895bb4022d2
+TITLE: DenLab: User requirements
+UID: DL-USER
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: UR-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 95b03024bdcd457a8dab06cabd9f4f1a
+STATEMENT: >>>
+DenLab is a modular lab workbench. It models test setups graphically, controls laboratory and test equipment by hand and automates tests.
+
+This document describes what the user wants to achieve. The system requirements derive the behaviour of DenLab from it:
+
+- [LINK: DL-SYS-ARCH]
+- [LINK: DL-SYS-DEL]
+- [LINK: DL-SYS-PROP]
+<<<
+COMMENT: >>>
+[DE] DenLab ist eine modulare Laborwerkbank. Sie modelliert Testaufbauten grafisch, steuert Labor- und Messgeräte von Hand und automatisiert Tests.
+
+Dieses Dokument beschreibt, was der Nutzer erreichen will. Die Systemanforderungen leiten daraus das Verhalten von DenLab ab.
+<<<
+
+[REQUIREMENT]
+MID: 7f912411e6a44f44b3a632460fea43ef
+UID: UR-001
+STATUS: Proposed
+STAGE: Base
+TITLE: Model test setups graphically
+STATEMENT: >>>
+The user must be able to model a test setup graphically from instruments, virtual instruments and the device under test.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Testaufbauten grafisch modellieren
+
+Aussage: Der Nutzer muss einen Testaufbau grafisch aus Geräten, virtuellen Instrumenten und dem Prüfling (DUT) modellieren können.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+
+[REQUIREMENT]
+MID: 2c9a4e507a9645bd9e3882b4acc9ee1c
+UID: UR-002
+STATUS: Proposed
+STAGE: Base
+TITLE: Control instruments by hand
+STATEMENT: >>>
+The user must be able to control the instruments of a test setup by hand, on the command line and in the web UI.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Geräte von Hand steuern
+
+Aussage: Der Nutzer muss die Geräte eines Testaufbaus von Hand steuern können, über die Kommandozeile und in der Weboberfläche.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+
+[REQUIREMENT]
+MID: 9a5a71c73796402db0ba8c199c669d78
+UID: UR-003
+STATUS: Proposed
+STAGE: Base
+TITLE: Automate tests
+STATEMENT: >>>
+The user must be able to run a test on a modelled test setup automatically.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Tests automatisieren
+
+Aussage: Der Nutzer muss einen Test auf einem modellierten Testaufbau automatisch ausführen können.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+
+[REQUIREMENT]
+MID: 10d82a7f1fd94f51aae3222a8b554e6a
+UID: UR-004
+STATUS: Proposed
+STAGE: Base
+TITLE: Connect different hardware
+STATEMENT: >>>
+The user must be able to connect laboratory and test equipment with different interfaces through local services.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Unterschiedliche Hardware anbinden
+
+Aussage: Der Nutzer muss Labor- und Messgeräte mit unterschiedlichen Schnittstellen über lokale Dienste anbinden können.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+
+[REQUIREMENT]
+MID: 8dd31aa6941c44dba934a395fea9ce92
+UID: UR-005
+STATUS: Proposed
+STAGE: Base
+TITLE: Virtual instruments
+STATEMENT: >>>
+The user must be able to use virtual instruments to enter and to run test setups.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Virtuelle Instrumente
+
+Aussage: Der Nutzer muss virtuelle Instrumente nutzen können, um Testaufbauten einzugeben und auszuführen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+
+[REQUIREMENT]
+MID: 502d50e73f95458989e480bbc90aed9e
+UID: UR-006
+STATUS: Proposed
+STAGE: Base
+TITLE: Install without building
+STATEMENT: >>>
+The user must be able to install DenLab without building it from source.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Installation ohne eigenen Build
+
+Aussage: Der Nutzer muss DenLab installieren können, ohne es selbst aus dem Quelltext zu bauen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+
+[REQUIREMENT]
+MID: 582b57d65f3641adb1db3cc2206f15f4
+UID: UR-007
+STATUS: Proposed
+STAGE: Base
+TITLE: See the state of the project
+STATEMENT: >>>
+The user must be able to see which requirements are implemented and which tests have passed.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Stand des Projekts sehen
+
+Aussage: Der Nutzer muss sehen können, welche Anforderungen umgesetzt sind und welche Tests bestanden wurden.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<

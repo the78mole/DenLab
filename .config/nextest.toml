@@ -1,0 +1,8 @@
+# Profile for the workflow: writes the results as a JUnit file to
+# <target>/nextest/ci/junit.xml. The test report on GitHub Pages
+# (tools/build_site.py) is built from it.
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
