@@ -255,7 +255,7 @@ STATUS: Proposed
 STAGE: Base
 TITLE: Switch-off function of a driver
 STATEMENT: >>>
-Every driver must provide a switch-off function that runs as a process of its own and opens the connection to the instrument itself. If a driver does not respond, the service must end it and then start this function.
+Every driver on the computer of the service must provide a switch-off function that runs as a process of its own and opens the connection to the instrument itself. If a driver does not respond, the service must end it and then start this function. The service cannot end an external driver according to [LINK: INS-008], so [LINK: SAF-009] applies to it.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
@@ -264,7 +264,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Abschaltfunktion eines Treibers
 
-Aussage: Jeder Treiber muss eine Abschaltfunktion mitbringen, die als eigener Prozess läuft und die Verbindung zum Gerät selbst öffnet. Antwortet ein Treiber nicht, muss der Dienst ihn beenden und danach diese Funktion starten.
+Aussage: Jeder Treiber auf dem Rechner des Dienstes muss eine Abschaltfunktion mitbringen, die als eigener Prozess läuft und die Verbindung zum Gerät selbst öffnet. Antwortet ein Treiber nicht, muss der Dienst ihn beenden und danach diese Funktion starten. Einen externen Treiber nach [LINK: INS-008] kann der Dienst nicht beenden, für ihn gilt [LINK: SAF-009].
 
 Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
 <<<
@@ -398,9 +398,9 @@ MID: e8e7c221332440f6aca8fc5aed119722
 UID: SAF-024
 STATUS: Proposed
 STAGE: Base
-TITLE: Only code installed on the service computer
+TITLE: No program code over the network
 STATEMENT: >>>
-The service must only run drivers and Python tests that are installed on its own computer. It must not accept them over the network. The documentation must state that they run with the rights of the service.
+The service must only start drivers and Python tests that are installed on its own computer. It must not accept program code over the network. The documentation must state that this code runs with the rights of the service. The service must only connect to an external driver according to [LINK: INS-008] if the user has entered it in the setup.
 <<<
 RATIONALE: >>>
 Drivers and tests need access to hardware. A sandbox would restrict them without making foreign code trustworthy.
@@ -409,9 +409,9 @@ COMMENT: >>>
 [Claude] Proposal by Claude of 23.12.2026, not agreed yet.
 <<<
 COMMENT: >>>
-[DE] Nur auf dem Dienst-Rechner installierter Code
+[DE] Kein Programmcode über das Netz
 
-Aussage: Der Dienst darf nur Treiber und Python-Tests ausführen, die auf seinem eigenen Rechner installiert sind. Über das Netz darf er sie nicht annehmen. Die Dokumentation muss darauf hinweisen, dass sie mit den Rechten des Dienstes laufen.
+Aussage: Der Dienst darf nur Treiber und Python-Tests starten, die auf seinem eigenen Rechner installiert sind. Programmcode darf er über das Netz nicht annehmen. Die Dokumentation muss darauf hinweisen, dass dieser Code mit den Rechten des Dienstes läuft. Mit einem externen Treiber nach [LINK: INS-008] darf sich der Dienst nur verbinden, wenn der Nutzer ihn im Aufbau eingetragen hat.
 
 Begründung: Treiber und Tests brauchen Zugriff auf Hardware. Eine Sandbox würde sie einschränken, ohne fremden Code vertrauenswürdig zu machen.
 

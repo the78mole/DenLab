@@ -82,7 +82,7 @@ STATUS: Proposed
 STAGE: Base
 TITLE: Drivers as separate processes
 STATEMENT: >>>
-Every driver must run as a process of its own. If a driver crashes, the core and the other drivers must keep running.
+Every driver on the computer of the service must run as a process of its own. If a driver crashes, the core and the other drivers must keep running.
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
@@ -91,7 +91,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Treiber als eigene Prozesse
 
-Aussage: Jeder Treiber muss als eigener Prozess laufen. Stürzt ein Treiber ab, müssen der Kern und die anderen Treiber weiterlaufen.
+Aussage: Jeder Treiber auf dem Rechner des Dienstes muss als eigener Prozess laufen. Stürzt ein Treiber ab, müssen der Kern und die anderen Treiber weiterlaufen.
 
 Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
 <<<
@@ -200,17 +200,17 @@ MID: 62d59372465742a5a0665a1e306882a6
 UID: INS-008
 STATUS: Proposed
 STAGE: Later
-TITLE: Instruments with their own programming
+TITLE: External drivers
 STATEMENT: >>>
-An instrument with its own programming must be able to use the driver protocol itself, without a driver on the computer of the core.
+A driver must be able to run outside the computer of the service, for example integrated into an instrument or on another computer. It must use the same driver protocol as a driver on the computer of the service.
 <<<
 COMMENT: >>>
 [Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
 <<<
 COMMENT: >>>
-[DE] Geräte mit eigener Programmierung
+[DE] Externe Treiber
 
-Aussage: Ein Gerät mit eigener Programmierung muss das Treiberprotokoll selbst sprechen können, ohne Treiber auf dem Rechner des Kerns.
+Aussage: Ein Treiber muss außerhalb des Rechners laufen können, auf dem der Dienst läuft, zum Beispiel in ein Gerät integriert oder auf einem anderen Rechner. Er muss dasselbe Treiberprotokoll verwenden wie ein Treiber auf dem Rechner des Dienstes.
 
 Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
 <<<
