@@ -1,0 +1,419 @@
+[DOCUMENT]
+MID: 3b293969224d4e0c91a2c2f6739a1822
+TITLE: DenLab: Setup model
+UID: DL-SYS-MOD
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: MOD-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: d1a161f7d8c244ffa0c5fac063521e11
+STATEMENT: >>>
+This document describes how DenLab stores a test setup, how the web UI shows it and how it is exported as ATML.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie DenLab einen Testaufbau speichert, wie die Weboberfläche ihn zeigt und wie er als ATML exportiert wird.
+<<<
+
+[REQUIREMENT]
+MID: 59ab440e359a402296fcd2bc4233c933
+UID: MOD-001
+STATUS: Proposed
+STAGE: Base
+TITLE: YAML and JSON
+STATEMENT: >>>
+DenLab must store all definitions as YAML or JSON. The only exception are tests in Python according to [LINK: TST-004]. DenLab must not use the XML structures of STD and ATML internally.
+<<<
+ORIGIN: Brainstorming BS-01, BS-15
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] YAML und JSON
+
+Aussage: DenLab muss alle Definitionen als YAML oder JSON speichern. Die einzige Ausnahme sind Tests in Python nach [LINK: TST-004]. Die XML-Strukturen von STD und ATML darf DenLab intern nicht verwenden.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 21c98d67e7c1436e8ccfd20ce5152207
+UID: MOD-002
+STATUS: Proposed
+STAGE: Base
+TITLE: Check against a schema
+STATEMENT: >>>
+DenLab must check every definition against a published schema. An error message must name the file, the line and the reason.
+<<<
+ORIGIN: Brainstorming BS-01
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Prüfung gegen ein Schema
+
+Aussage: DenLab muss jede Definition gegen ein veröffentlichtes Schema prüfen. Eine Fehlermeldung muss die Datei, die Zeile und den Grund nennen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 7ba6ce75088b4df3bafcadf020583fef
+UID: MOD-003
+STATUS: Proposed
+STAGE: Base
+TITLE: Parts as in ATML
+STATEMENT: >>>
+The model must separate the parts that ATML separates: instruments, test station, test adapter, device under test, test configuration and test description.
+<<<
+ORIGIN: Brainstorming BS-01
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Teile wie in ATML
+
+Aussage: Das Modell muss die Teile trennen, die auch ATML trennt: Geräte, Prüfplatz, Adapter, Prüfling (DUT), Testkonfiguration und Testbeschreibung.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: 91c4f1f833bd4551a75cfef55743fbdc
+UID: MOD-004
+STATUS: Proposed
+STAGE: Base
+TITLE: Small setups stay small
+STATEMENT: >>>
+A test station with one instrument must be a valid definition. The other parts must only be required when a test uses them. The user must be able to write all parts in one file.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Kleine Aufbauten bleiben klein
+
+Aussage: Ein Prüfplatz mit einem Gerät muss eine gültige Definition sein. Die übrigen Teile dürfen erst Pflicht sein, wenn ein Test sie verwendet. Der Nutzer muss alle Teile in eine Datei schreiben können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 10005aba8c4e430389d62095e3987dda
+UID: MOD-005
+STATUS: Proposed
+STAGE: Base
+TITLE: Values with units
+STATEMENT: >>>
+Every physical value in a definition must have a unit. DenLab must reject a value without a unit.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Werte mit Einheiten
+
+Aussage: Jeder physikalische Wert in einer Definition muss eine Einheit haben. DenLab muss einen Wert ohne Einheit ablehnen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: eb210dda963f466f8a8bd51bd9c985fe
+UID: MOD-006
+STATUS: Proposed
+STAGE: Base
+TITLE: Identify an instrument by its serial number
+STATEMENT: >>>
+The user must be able to identify an instrument in the setup by its serial number. DenLab must find it regardless of the port it is connected to.
+<<<
+ORIGIN: Brainstorming BS-06
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Gerät über die Seriennummer erkennen
+
+Aussage: Der Nutzer muss ein Gerät im Aufbau über seine Seriennummer angeben können. DenLab muss es unabhängig vom Anschluss finden, an dem es steckt.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 8f20802433fe469fa3e8b4c4341221bf
+UID: MOD-007
+STATUS: Proposed
+STAGE: Later
+TITLE: Connections as nets
+STATEMENT: >>>
+The model must store connections as nets that join any number of terminals.
+<<<
+RATIONALE: >>>
+A ground line often joins many terminals. An edge in React Flow joins exactly two.
+<<<
+ORIGIN: Brainstorming BS-01
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Verbindungen als Netze
+
+Aussage: Das Modell muss Verbindungen als Netze speichern, die beliebig viele Anschlüsse verbinden.
+
+Begründung: Eine Masseleitung verbindet oft viele Anschlüsse. Eine Kante in React Flow verbindet genau zwei.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: f3126b505177457d9fcdba5a95ff7501
+UID: MOD-008
+STATUS: Proposed
+STAGE: Later
+TITLE: Capabilities of an instrument
+STATEMENT: >>>
+The description of an instrument must state which signals it can generate and measure, with their ranges.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Fähigkeiten eines Geräts
+
+Aussage: Die Beschreibung eines Geräts muss angeben, welche Signale es in welchen Bereichen erzeugen und messen kann.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: e6f738e6bc244a80bf4524a3b27b0d22
+UID: MOD-010
+STATUS: Proposed
+STAGE: Later
+TITLE: View of a setup
+STATEMENT: >>>
+The web UI must show a setup from its files as a diagram.
+<<<
+ORIGIN: Brainstorming BS-02
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ansicht eines Aufbaus
+
+Aussage: Die Weboberfläche muss einen Aufbau aus seinen Dateien als Diagramm zeigen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: 4d6b4e8dcd844177b4e4721a287a2e5c
+UID: MOD-011
+STATUS: Proposed
+STAGE: Later
+TITLE: Edit a setup graphically
+STATEMENT: >>>
+The user must be able to add, connect and remove the parts of a setup in the diagram. The web UI must save the result as a valid definition.
+<<<
+ORIGIN: Brainstorming BS-02
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Aufbau grafisch bearbeiten
+
+Aussage: Der Nutzer muss die Teile eines Aufbaus im Diagramm hinzufügen, verbinden und entfernen können. Die Weboberfläche muss das Ergebnis als gültige Definition speichern.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: 2a9c4469641e47e38f95f6c5f085b910
+UID: MOD-012
+STATUS: Proposed
+STAGE: Later
+TITLE: Keep the content of a file
+STATEMENT: >>>
+When the web UI saves a file, comments and the order of all unchanged entries must be kept.
+<<<
+ORIGIN: Brainstorming BS-02, BS-15
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Inhalt einer Datei erhalten
+
+Aussage: Speichert die Weboberfläche eine Datei, müssen Kommentare und die Reihenfolge aller unveränderten Einträge erhalten bleiben.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: b6b493493a634c2c926fa4029120fa02
+UID: MOD-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Positions in a separate file
+STATEMENT: >>>
+The positions of the parts in the diagram must be stored in a separate file.
+<<<
+RATIONALE: >>>
+Moving a box does not change the setup and should not show up as a change of it in Git.
+<<<
+ORIGIN: Brainstorming BS-15
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Positionen in eigener Datei
+
+Aussage: Die Positionen der Teile im Diagramm müssen in einer eigenen Datei gespeichert werden.
+
+Begründung: Das Verschieben eines Kastens ändert den Aufbau nicht und soll in Git nicht als dessen Änderung erscheinen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: 618dc26e6c584a2a85de3fc3485a30d0
+UID: MOD-020
+STATUS: Proposed
+STAGE: Later
+TITLE: Export a setup as ATML
+STATEMENT: >>>
+DenLab must export a setup as ATML: instruments (IEEE 1671.2), device under test (IEEE 1671.3), test configuration (IEEE 1671.4), test adapter (IEEE 1671.5) and test station (IEEE 1671.6).
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Aufbau als ATML exportieren
+
+Aussage: DenLab muss einen Aufbau als ATML exportieren: Geräte (IEEE 1671.2), Prüfling (IEEE 1671.3), Testkonfiguration (IEEE 1671.4), Adapter (IEEE 1671.5) und Prüfplatz (IEEE 1671.6).
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: c5a552107c0b47dc9b0abfb97612d04c
+UID: MOD-021
+STATUS: Proposed
+STAGE: Later
+TITLE: Edition of the standards
+STATEMENT: >>>
+The export must follow the latest edition of each standard and must name the edition in the documentation.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgabe der Normen
+
+Aussage: Der Export muss der jeweils neuesten Ausgabe jeder Norm folgen. Die Dokumentation muss die Ausgabe nennen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: 913fa46344d444fe85c1323087e66e6d
+UID: MOD-022
+STATUS: Proposed
+STAGE: Later
+TITLE: Report what cannot be exported
+STATEMENT: >>>
+If a part of a definition cannot be represented in STD or ATML, the export must report this part instead of omitting it silently.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nicht Exportierbares melden
+
+Aussage: Lässt sich ein Teil einer Definition in STD oder ATML nicht abbilden, muss der Export diesen Teil melden, statt ihn stillschweigend wegzulassen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: e59be149253043a39bc39df79c465ed6
+UID: MOD-023
+STATUS: Proposed
+STAGE: Later
+TITLE: Check of the export
+STATEMENT: >>>
+DenLab must be able to check an export against the XML schemas of the IEEE that the user provides. The repository must not contain these schemas.
+<<<
+RATIONALE: >>>
+The IEEE offers the schemas for personal use only. Passing them on needs a written permission.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Prüfung des Exports
+
+Aussage: DenLab muss einen Export gegen die XML-Schemas der IEEE prüfen können, die der Nutzer bereitstellt. Das Repository darf diese Schemas nicht enthalten.
+
+Begründung: Die IEEE bietet die Schemas nur zum persönlichen Gebrauch an. Eine Weitergabe braucht eine schriftliche Erlaubnis.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010

@@ -1,0 +1,378 @@
+[DOCUMENT]
+MID: 1cdc929c76eb4d7aa0993354a81a1f2c
+TITLE: DenLab: Tests and simulation
+UID: DL-SYS-TST
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: TST-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 3a5ce952e3df4b48b3194d1527e74a02
+STATEMENT: >>>
+This document describes how tests are defined, how they run on real hardware and in a simulation, and how they are exported.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie Tests definiert sind, wie sie mit echter Hardware und in einer Simulation laufen und wie sie exportiert werden.
+<<<
+
+[REQUIREMENT]
+MID: 5d0a4200a887447d88d2903d265e1033
+UID: TST-001
+STATUS: Proposed
+STAGE: Later
+TITLE: Tests describe signals
+STATEMENT: >>>
+A test must describe its stimuli and expected values as signals according to STD at the terminals of the device under test.
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Tests beschreiben Signale
+
+Aussage: Ein Test muss seine Stimuli und Erwartungswerte als Signale nach STD an den Anschlüssen des Prüflings (DUT) beschreiben.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 72f5f4c5d58e4bd286441fbc61e0a364
+UID: TST-002
+STATUS: Proposed
+STAGE: Later
+TITLE: Assign instruments to signals
+STATEMENT: >>>
+A test must not need commands for a particular instrument. DenLab must choose the instrument for every signal of a test from the capabilities and connections in the setup. The user must be able to specify the instrument.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Geräte den Signalen zuordnen
+
+Aussage: Ein Test darf keine Befehle für ein bestimmtes Gerät brauchen. DenLab muss das Gerät für jedes Signal eines Tests aus den Fähigkeiten und Verbindungen im Aufbau wählen. Der Nutzer muss das Gerät vorgeben können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: e7ba18996e6e45968d5278af6876a33a
+UID: TST-003
+STATUS: Proposed
+STAGE: Later
+TITLE: Same path as manual operation
+STATEMENT: >>>
+Tests must control instruments through the same instrument classes and limits as manual operation.
+<<<
+ORIGIN: Brainstorming BS-07
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Gleicher Weg wie die Handbedienung
+
+Aussage: Tests müssen Geräte über dieselben Geräteklassen und Limits steuern wie die Handbedienung.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: c443cab3d83144e49952aa9c7986698b
+UID: TST-004
+STATUS: Proposed
+STAGE: Later
+TITLE: Python for special cases
+STATEMENT: >>>
+The user must be able to write a test in Python if it cannot be described in YAML or JSON. DenLab must mark such a test as not exportable.
+<<<
+ORIGIN: Brainstorming BS-07
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Python für Sonderfälle
+
+Aussage: Der Nutzer muss einen Test in Python schreiben können, wenn er sich nicht in YAML oder JSON beschreiben lässt. DenLab muss einen solchen Test als nicht exportierbar kennzeichnen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: ba6ef2a387444d239ea248af5b38da80
+UID: TST-010
+STATUS: Proposed
+STAGE: Later
+TITLE: Same test file in every mode
+STATEMENT: >>>
+A test must run in a simulation and on real hardware without a change to its file.
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Dieselbe Testdatei in jedem Modus
+
+Aussage: Ein Test muss ohne Änderung an seiner Datei in einer Simulation und mit echter Hardware laufen.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 692feb7c0b8b4da0a744d9a20ed2fc01
+UID: TST-011
+STATUS: Proposed
+STAGE: Later
+TITLE: Model for every test step
+STATEMENT: >>>
+The model of the device under test must be defined for every test step as signals according to STD.
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Modell für jeden Testschritt
+
+Aussage: Das Modell des Prüflings (DUT) muss für jeden Testschritt als Signale nach STD definiert sein.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 8f0e4252281746218681cd44d7f1ff7b
+UID: TST-012
+STATUS: Proposed
+STAGE: Later
+TITLE: Model separate from expected value
+STATEMENT: >>>
+The model of a test step must be separate from its expected values. DenLab must not derive one from the other.
+<<<
+RATIONALE: >>>
+Otherwise every simulation would pass automatically.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Modell getrennt vom Erwartungswert
+
+Aussage: Das Modell eines Testschritts muss von seinen Erwartungswerten getrennt sein. DenLab darf das eine nicht aus dem anderen ableiten.
+
+Begründung: Sonst wäre jede Simulation automatisch bestanden.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 831f6bf16c5b43548d227f2ea085b8ba
+UID: TST-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Models of faults
+STATEMENT: >>>
+A test step must be able to have several models, for example for a faulty device under test. For every model, the user must be able to state whether the test has to pass or fail.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Modelle für Fehlerfälle
+
+Aussage: Ein Testschritt muss mehrere Modelle haben können, zum Beispiel für einen defekten Prüfling (DUT). Der Nutzer muss je Modell angeben können, ob der Test bestehen oder fehlschlagen muss.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: e9dd9922f86f49f9839ca6fa82eb5fc8
+UID: TST-014
+STATUS: Proposed
+STAGE: Later
+TITLE: Dry run without a model
+STATEMENT: >>>
+The user must be able to run a test without a model to check its sequence, connections and limits. DenLab must not evaluate expected values in this mode.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Trockenlauf ohne Modell
+
+Aussage: Der Nutzer muss einen Test ohne Modell laufen lassen können, um Ablauf, Verbindungen und Limits zu prüfen. Erwartungswerte darf DenLab in diesem Modus nicht bewerten.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 9961846b68d247f7ac26f5fef3dce938
+UID: TST-015
+STATUS: Proposed
+STAGE: Later
+TITLE: Mode in the result
+STATEMENT: >>>
+Every test result must state whether it comes from a dry run, a simulation or real hardware.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Modus im Ergebnis
+
+Aussage: Jedes Testergebnis muss angeben, ob es aus einem Trockenlauf, einer Simulation oder von echter Hardware stammt.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+- TYPE: Parent
+  VALUE: UR-011
+
+[REQUIREMENT]
+MID: 0d2f9d0c09b0408092bf7a3533279bfa
+UID: TST-016
+STATUS: Proposed
+STAGE: Later
+TITLE: Simulator behind the driver protocol
+STATEMENT: >>>
+A simulator must be connected through the driver protocol, like an instrument.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Simulator hinter dem Treiberprotokoll
+
+Aussage: Ein Simulator muss wie ein Gerät über das Treiberprotokoll angebunden sein.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 06ed656434d44875b23bb0fb3de11cee
+UID: TST-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Hybrid simulation core
+STATEMENT: >>>
+DenLab must be able to combine event-based models and models for equation solvers in one simulation.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Hybrider Simulationskern
+
+Aussage: DenLab muss ereignisbasierte Modelle und Modelle für Gleichungssystem-Löser in einer Simulation verbinden können.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: a5a9c04fbc22408a816f0cb3210c2690
+UID: TST-018
+STATUS: Proposed
+STAGE: Later
+TITLE: Models from other tools
+STATEMENT: >>>
+DenLab must be able to use models from other tools through the open standard FMI.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Modelle aus anderen Werkzeugen
+
+Aussage: DenLab muss Modelle aus anderen Werkzeugen über den offenen Standard FMI nutzen können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: e3df9b1932464093ae0f0438efa74842
+UID: TST-020
+STATUS: Proposed
+STAGE: Later
+TITLE: Export a test as STD and ATML
+STATEMENT: >>>
+DenLab must export a single test with its stimuli and expected values as ATML test description (IEEE 1671.1) with signals according to STD (IEEE 1641).
+<<<
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Test als STD und ATML exportieren
+
+Aussage: DenLab muss einen einzelnen Test mit seinen Stimuli und Erwartungswerten als ATML-Testbeschreibung (IEEE 1671.1) mit Signalen nach STD (IEEE 1641) exportieren.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: b94a45bacfd84e93b819946b9958a02f
+UID: TST-021
+STATUS: Proposed
+STAGE: Later
+TITLE: Test reports
+STATEMENT: >>>
+DenLab must output the result of a test as JUnit XML and as HTML report, with limits, measured values and pass or fail.
+<<<
+ORIGIN: Brainstorming BS-08
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Testberichte
+
+Aussage: DenLab muss das Ergebnis eines Tests als JUnit-XML und als HTML-Bericht ausgeben, mit Grenzwerten, Messwerten und bestanden oder nicht bestanden.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-011

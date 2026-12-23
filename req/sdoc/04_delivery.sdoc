@@ -69,6 +69,30 @@ RELATIONS:
   VALUE: UR-006
 
 [REQUIREMENT]
+MID: d64007bac8244c7eb56b18c88687188b
+UID: DEL-003
+STATUS: Proposed
+STAGE: Base
+TITLE: Python package
+STATEMENT: >>>
+DenLab must offer the Python parts as a package with ``pyproject.toml`` that can be installed with ``uv``.
+<<<
+ORIGIN: Brainstorming BS-16
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Python-Paket
+
+Aussage: DenLab muss die Python-Teile als Paket mit ``pyproject.toml`` anbieten, das sich mit ``uv`` installieren lässt.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
 MID: 25dcbfe000e1474b9bf917aea10c12a9
 UID: DEL-010
 STATUS: Proposed

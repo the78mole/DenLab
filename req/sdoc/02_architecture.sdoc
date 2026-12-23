@@ -141,3 +141,301 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-006
+
+[REQUIREMENT]
+MID: e3f3b056f7de45beb088ac7fb53b1909
+UID: ARCH-006
+STATUS: Proposed
+STAGE: Base
+TITLE: Rust for performance, Python for contributions
+STATEMENT: >>>
+Parts in which performance is decisive must be written in Rust. Parts for which many contributions from users are expected must be written in Python. Device drivers are not tied to a language (see [LINK: INS-004]).
+<<<
+ORIGIN: Brainstorming BS-16
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Rust für Performance, Python für Beiträge
+
+Aussage: Teile, in denen die Performance entscheidend ist, müssen in Rust geschrieben sein. Teile, für die viele Beiträge von Nutzern erwartet werden, müssen in Python geschrieben sein. Gerätetreiber sind nicht an eine Sprache gebunden (siehe [LINK: INS-004]).
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: 0db91e43d1d54e7bb411d5c714b884e3
+UID: ARCH-007
+STATUS: Proposed
+STAGE: Later
+TITLE: React Flow for graphical input
+STATEMENT: >>>
+The graphical input in the web UI must use React Flow (``@xyflow/react``).
+<<<
+ORIGIN: Brainstorming BS-02
+COMMENT: >>>
+[Claude] Decided by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] React Flow für die grafische Eingabe
+
+Aussage: Die grafische Eingabe in der Weboberfläche muss React Flow (``@xyflow/react``) verwenden.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: 050543fa26794be49499217fa3e76223
+UID: ARCH-008
+STATUS: Proposed
+STAGE: Base
+TITLE: Messages in Protobuf
+STATEMENT: >>>
+The messages between the core and the drivers must be defined in a Protobuf schema. The schema must not depend on the transport.
+<<<
+RATIONALE: >>>
+The schema is the contract between the core and the drivers. Instruments that cannot use ZeroMQ can still use the same messages.
+<<<
+COMMENT: >>>
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nachrichten in Protobuf
+
+Aussage: Die Nachrichten zwischen Kern und Treibern müssen in einem Protobuf-Schema definiert sein. Das Schema darf nicht vom Transport abhängen.
+
+Begründung: Das Schema ist der Vertrag zwischen Kern und Treibern. Geräte, die kein ZeroMQ können, nutzen trotzdem dieselben Nachrichten.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: d3a1712ad8bf42d883de56b166c1038f
+UID: ARCH-009
+STATUS: Proposed
+STAGE: Base
+TITLE: ZeroMQ between core and drivers
+STATEMENT: >>>
+The core and the drivers must exchange their messages over ZeroMQ.
+<<<
+COMMENT: >>>
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] ZeroMQ zwischen Kern und Treibern
+
+Aussage: Der Kern und die Treiber müssen ihre Nachrichten über ZeroMQ austauschen.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 1972f7893d204afcbd8888e44efd6fe4
+UID: ARCH-010
+STATUS: Proposed
+STAGE: Base
+TITLE: REST and WebSocket for the clients
+STATEMENT: >>>
+The core must offer a REST interface for the command line and the web UI. It must send live values to the web UI over WebSocket.
+<<<
+ORIGIN: Brainstorming BS-12
+COMMENT: >>>
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] REST und WebSocket für die Clients
+
+Aussage: Der Kern muss der Kommandozeile und der Weboberfläche eine REST-Schnittstelle anbieten. Live-Werte muss er über WebSocket an die Weboberfläche senden.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 53f6e4c8b4274c02a38804ad5d09a293
+UID: ARCH-011
+STATUS: Proposed
+STAGE: Base
+TITLE: One clock for tests and drivers
+STATEMENT: >>>
+The core must provide the time for tests and drivers. Every message with a measurement or an event must carry a timestamp of this clock.
+<<<
+RATIONALE: >>>
+In a simulation the clock runs in simulated time. This is hard to add to an existing protocol later.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Eine Uhr für Tests und Treiber
+
+Aussage: Der Kern muss die Zeit für Tests und Treiber vorgeben. Jede Nachricht mit einem Messwert oder einem Ereignis muss einen Zeitstempel dieser Uhr tragen.
+
+Begründung: In einer Simulation läuft die Uhr in simulierter Zeit. In ein bestehendes Protokoll lässt sich das später nur schwer einbauen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: 357fec66c79140d8947e92ab663db59e
+UID: ARCH-012
+STATUS: Proposed
+STAGE: Base
+TITLE: Version of the driver protocol
+STATEMENT: >>>
+The core and a driver must exchange the version of the protocol when they connect. If the versions do not match, the core must reject the driver with a message that names both versions.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Version des Treiberprotokolls
+
+Aussage: Der Kern und ein Treiber müssen beim Verbinden die Version des Protokolls austauschen. Passen die Versionen nicht zusammen, muss der Kern den Treiber mit einer Meldung ablehnen, die beide Versionen nennt.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: 4e9a280c45954a41978a96156cb4f622
+UID: ARCH-013
+STATUS: Proposed
+STAGE: Base
+TITLE: One program for service and command line
+STATEMENT: >>>
+The core must be one program ``denlab`` that works as command line and, with ``denlab serve``, as service.
+<<<
+ORIGIN: Brainstorming BS-06, BS-16
+COMMENT: >>>
+[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ein Programm für Dienst und Kommandozeile
+
+Aussage: Der Kern muss ein Programm ``denlab`` sein, das als Kommandozeile und mit ``denlab serve`` als Dienst arbeitet.
+
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: e10806b66a274cf58fb602d2b7185a70
+UID: ARCH-014
+STATUS: Proposed
+STAGE: Base
+TITLE: Only open source components
+STATEMENT: >>>
+DenLab must only use components under an open source license. The build must fail if a dependency has a license that is not allowed.
+<<<
+ORIGIN: Brainstorming BS-17
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nur Open-Source-Komponenten
+
+Aussage: DenLab darf nur Komponenten unter einer Open-Source-Lizenz verwenden. Der Build muss fehlschlagen, wenn eine Abhängigkeit eine nicht erlaubte Lizenz hat.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
+MID: 953c3b4b1a2845c19166019ea98d093c
+UID: ARCH-015
+STATUS: Proposed
+STAGE: Base
+TITLE: Operation without screen and internet
+STATEMENT: >>>
+The core must run without a screen and without a connection to the internet.
+<<<
+ORIGIN: Brainstorming BS-14
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Betrieb ohne Bildschirm und Internet
+
+Aussage: Der Kern muss ohne Bildschirm und ohne Verbindung zum Internet laufen.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
+MID: 4017e91b53cc4768b506a9006bd527b9
+UID: ARCH-016
+STATUS: Proposed
+STAGE: Base
+TITLE: Linux first
+STATEMENT: >>>
+Every driver must be checked with its real instrument on Linux. On Windows and macOS, a check with the mock drivers is sufficient.
+<<<
+ORIGIN: Brainstorming BS-14
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Linux zuerst
+
+Aussage: Jeder Treiber muss unter Linux mit seinem echten Gerät geprüft werden. Unter Windows und macOS reicht eine Prüfung mit den Mock-Treibern.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
+MID: b468745a1c094cf289c0aff366f10578
+UID: ARCH-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Operation in a container
+STATEMENT: >>>
+The core must be able to run in a container that is started with Docker Compose.
+<<<
+ORIGIN: Brainstorming BS-14
+COMMENT: >>>
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Betrieb im Container
+
+Aussage: Der Kern muss in einem Container laufen können, der mit Docker Compose gestartet wird.
+
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014

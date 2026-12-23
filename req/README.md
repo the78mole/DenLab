@@ -11,6 +11,11 @@ documents in `req/sdoc`.
 | `02_architecture.sdoc` | Parts of DenLab, languages, platforms | `ARCH-` |
 | `03_proposals.sdoc` | Proposals without a topic document, not yet confirmed (currently empty) | `PROP-` |
 | `04_delivery.sdoc` | Releases, project page on GitHub Pages | `DEL-` |
+| `05_setup_model.sdoc` | Format of a test setup, graphical view and editing, export as ATML | `MOD-` |
+| `06_instruments.sdoc` | Instrument classes, drivers, interfaces | `INS-` |
+| `07_tests.sdoc` | Definition of tests, simulation, export as STD and ATML | `TST-` |
+| `08_operation.sdoc` | Command line, panels in the web UI, recording | `OPS-` |
+| `09_protection.sdoc` | Limits, switching off, access | `SAF-` |
 | `grammar.sgra` | Grammar shared by all documents | |
 
 Every system requirement references the user requirement it follows from with
