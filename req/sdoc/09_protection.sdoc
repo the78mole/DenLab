@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2ea6fb79def742d4a3d0e06f05cd9931
 UID: SAF-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Default limit of 60 V
 STATEMENT: >>>
@@ -60,7 +60,7 @@ The first target instrument delivers up to 84 V. 60 V DC is a common guide value
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vorgabe von 60 V
@@ -69,7 +69,7 @@ Aussage: Nennt der Aufbau kein Limit für die Spannung, muss DenLab einen Ausgan
 
 Begründung: Das erste Zielgerät liefert bis zu 84 V. 60 V DC ist hier ein gängiger Richtwert, nicht das Ergebnis einer Normprüfung.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -78,22 +78,22 @@ RELATIONS:
 [REQUIREMENT]
 MID: cd1b18e8a382483e97fedf1f6308c2b7
 UID: SAF-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Use the protection of the instrument
 STATEMENT: >>>
-If an instrument has thresholds of its own, such as OVP and OCP, the driver must set them according to the limits in the setup.
+If an instrument has thresholds of its own, such as OVP and OCP, the driver must set them according to the limits in the setup. It must do so directly before it switches on an output for the first time, not when connecting (see [LINK: SAF-011]).
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Schutz des Geräts nutzen
 
-Aussage: Hat ein Gerät eigene Schwellen wie OVP und OCP, muss der Treiber sie nach den Limits im Aufbau einstellen.
+Aussage: Hat ein Gerät eigene Schwellen wie OVP und OCP, muss der Treiber sie nach den Limits im Aufbau einstellen. Das muss er direkt vor dem ersten Einschalten eines Ausgangs tun, nicht beim Verbinden (siehe [LINK: SAF-011]).
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -198,7 +198,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1e8f7352e2a2431eac561ad5c8fa1742
 UID: SAF-008
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Lost connection to an instrument
 STATEMENT: >>>
@@ -209,7 +209,7 @@ Without a connection, no software can reach the instrument any more. Its output 
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Verbindung zum Gerät verloren
@@ -218,7 +218,7 @@ Aussage: Geht die Verbindung zu einem Gerät verloren, muss DenLab dessen Zustan
 
 Begründung: Ohne Verbindung erreicht keine Software das Gerät mehr. Sein Ausgang kann noch eingeschaltet sein.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -227,22 +227,22 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7c51229074c54beeb7eefecda99045b8
 UID: SAF-009
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Sign of life of the service
 STATEMENT: >>>
-The service must send a sign of life to every driver. If it is missing for a set time, the driver must switch off its outputs by itself.
+The service must send a sign of life to every driver. If it is missing for 1 second, the driver must switch off its outputs by itself.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Lebenszeichen des Dienstes
 
-Aussage: Der Dienst muss jedem Treiber ein Lebenszeichen senden. Bleibt es für eine festgelegte Zeit aus, muss der Treiber seine Ausgänge selbst abschalten.
+Aussage: Der Dienst muss jedem Treiber ein Lebenszeichen senden. Bleibt es 1 Sekunde lang aus, muss der Treiber seine Ausgänge selbst abschalten.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -275,21 +275,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2eaa24861ba941059a0177f7a6d7caf4
 UID: SAF-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Connecting changes nothing
 STATEMENT: >>>
-When DenLab connects to an instrument, it must not switch on an output and must not change a set value.
+When DenLab connects to an instrument, it must not switch an output on or off and must not change a set value.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Verbinden ändert nichts
 
-Aussage: Beim Verbinden mit einem Gerät darf DenLab keinen Ausgang einschalten und keinen Sollwert ändern.
+Aussage: Beim Verbinden mit einem Gerät darf DenLab keinen Ausgang ein- oder ausschalten und keinen Sollwert ändern.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -317,6 +317,34 @@ COMMENT: >>>
 Aussage: Nach „All Outputs Off“ müssen die Ausgänge jedes Treibers auf dem Rechner des Dienstes innerhalb von 200 ms abgeschaltet sein. Antwortet ein Treiber nicht, müssen seine Ausgänge innerhalb von 500 ms abgeschaltet sein.
 
 Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch am EA-PS 2084-10B zu messen.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: cda757ba63f846f683bc0a1d1a13ff44
+UID: SAF-013
+STATUS: Agreed
+STAGE: Base
+TITLE: Switch off when the service stops
+STATEMENT: >>>
+When the user stops the service, it must switch off all outputs of the setup before it ends.
+<<<
+RATIONALE: >>>
+Without the service, nobody supervises the limits and the outputs.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Abschalten beim Beenden des Dienstes
+
+Aussage: Beendet der Nutzer den Dienst, muss dieser vorher alle Ausgänge des Aufbaus abschalten.
+
+Begründung: Ohne den Dienst überwacht niemand die Limits und die Ausgänge.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<

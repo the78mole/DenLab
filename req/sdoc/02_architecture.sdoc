@@ -193,7 +193,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 050543fa26794be49499217fa3e76223
 UID: ARCH-008
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Messages in Protobuf
 STATEMENT: >>>
@@ -203,7 +203,7 @@ RATIONALE: >>>
 The schema is the contract between the core and the drivers. Instruments that cannot use ZeroMQ can still use the same messages.
 <<<
 COMMENT: >>>
-[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Nachrichten in Protobuf
@@ -212,7 +212,7 @@ Aussage: Die Nachrichten zwischen Kern und Treibern müssen in einem Protobuf-Sc
 
 Begründung: Das Schema ist der Vertrag zwischen Kern und Treibern. Geräte, die kein ZeroMQ können, nutzen trotzdem dieselben Nachrichten.
 
-Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -223,21 +223,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: d3a1712ad8bf42d883de56b166c1038f
 UID: ARCH-009
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: ZeroMQ between core and drivers
 STATEMENT: >>>
 The core and the drivers must exchange their messages over ZeroMQ.
 <<<
 COMMENT: >>>
-[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] ZeroMQ zwischen Kern und Treibern
 
 Aussage: Der Kern und die Treiber müssen ihre Nachrichten über ZeroMQ austauschen.
 
-Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -248,7 +248,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1972f7893d204afcbd8888e44efd6fe4
 UID: ARCH-010
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: REST and WebSocket for the clients
 STATEMENT: >>>
@@ -256,14 +256,14 @@ The core must offer a REST interface for the command line and the web UI. It mus
 <<<
 ORIGIN: Brainstorming BS-12
 COMMENT: >>>
-[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, not agreed yet.
+[Claude] Suggested as a question by the78mole on 23.12.2026 and recommended by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] REST und WebSocket für die Clients
 
 Aussage: Der Kern muss der Kommandozeile und der Weboberfläche eine REST-Schnittstelle anbieten. Live-Werte muss er über WebSocket an die Weboberfläche senden.
 
-Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, noch nicht abgestimmt.
+Kommentar: [Claude] Von the78mole am 23.12.2026 als Frage eingebracht und von Claude empfohlen, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
