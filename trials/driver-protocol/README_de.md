@@ -20,42 +20,53 @@ PYTHON=python cargo run --release --locked -- tcp   # oder: ipc
 ## Ergebnisse
 
 GitHub-Runner, 23. Dezember 2026, je ein Lauf. Ein echtes Gerät ist nicht
-beteiligt: Dessen Reaktionszeit kommt hinzu.
+beteiligt: Dessen Reaktionszeit kommt hinzu. Der Versuch schlägt fehl, wenn eine
+Messung länger als 200 ms dauert (OPS-007) oder eine Grenze aus SAF-012
+überschritten wird.
 
-| Plattform | Transport | Messwert, Median / 99 % | Rohdaten in MB/s | Abschalten, Maximum aus 200 | Abschalten hinter 500 MiB Rohdaten | Treiber hängt: aus nach | Dienst ist weg: aus nach |
+| Plattform | Transport | Messwert, Median / 99 % | Rohdaten in MB/s | Aus hinter 500 MiB Rohdaten | Alles aus: funktionierender Treiber | Alles aus: hängende Treiber | Dienst ist weg: aus nach |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux x86_64 | tcp | 103 µs / 148 µs | 4819 | 68,4 ms | 105 ms | 286 ms | 224 ms |
-| linux x86_64 | ipc | 88 µs / 137 µs | 6721 | 15,6 ms | 71 ms | 286 ms | 222 ms |
-| linux aarch64 | tcp | 137 µs / 197 µs | 5846 | 0,6 ms | 82 ms | 282 ms | 223 ms |
-| linux aarch64 | ipc | 100 µs / 148 µs | 6028 | 0,6 ms | 89 ms | 283 ms | 225 ms |
-| macos aarch64 | tcp | 268 µs / 1154 µs | 2587 | 3,5 ms | 126 ms | 356 ms | 238 ms |
-| macos aarch64 | ipc | 169 µs / 1203 µs | 247 | 19,9 ms | **2063 ms** | 346 ms | 228 ms |
-| windows x86_64 | tcp | 226 µs / 301 µs | 2659 | 1,1 ms | 188 ms | 308 ms | 208 ms |
+| linux x86_64 | tcp | 72 µs / 133 µs | 7362 | 69 ms | 2 ms | 233 ms | 221 ms |
+| linux x86_64 | ipc | 65 µs / 124 µs | 5624 | 92 ms | 2 ms | 236 ms | 222 ms |
+| linux aarch64 | tcp | 124 µs / 186 µs | 6316 | 81 ms | 2 ms | 231 ms | 223 ms |
+| linux aarch64 | ipc | 96 µs / 139 µs | 5651 | 85 ms | 3 ms | 229 ms | 226 ms |
+| macos aarch64 | tcp | 192 µs / 509 µs | 5387 | 107 ms | 2 ms | 266 ms | 240 ms |
+| macos aarch64 | ipc | 152 µs / 1012 µs | 354 | 246 ms (*) | 2 ms | 252 ms | 240 ms |
+| windows x86_64 | tcp | 229 µs / 310 µs | 2575 | 265 ms (*) | 15 ms | 269 ms | 240 ms |
 
-Überall blieb der andere Treiber vom Absturz eines Treibers unberührt, der
-abgestürzte Treiber ließ sich neu starten, und ein Treiber mit einer anderen
-Protokollversion wurde abgelehnt. „Treiber hängt“ enthält 250 ms Warten auf eine
-Antwort.
+(*) Der Treiber hat nicht innerhalb von 200 ms bestätigt. Der Dienst hat ihn
+deshalb beendet und seine Abschaltfunktion gestartet.
+
+„Alles aus“ läuft mit drei Treibern. Einer funktioniert, einer hängt, und einer
+hängt mit voller Warteschlange. Die Zeit der hängenden enthält 200 ms Warten auf
+eine Antwort. Auf allen Plattformen blieb der andere Treiber vom Absturz eines
+Treibers unberührt, der abgestürzte ließ sich neu starten, und ein Treiber mit
+einer anderen Protokollversion wurde abgelehnt.
 
 ## Folgerungen
 
 - **ZeroMQ und Protobuf sind schnell genug.** Bei 5 Messungen pro Sekunde
   bleiben je Messung 200 ms; das Protokoll braucht im Median deutlich unter 1 ms.
 - **TCP auf localhost ist der Transport, der überall geht.** Das pyzmq-Paket für
-  Windows enthält kein ipc, Python-Treiber konnten sich dort also nicht
-  verbinden. Unter Linux bringt ipc wenig. TCP steht allen Benutzern des
-  Rechners offen, der Dienst muss seine Treiber also erkennen können.
-- **Rohdaten dürfen Befehle nicht aufhalten.** Unter macOS mit ipc dauerte das
-  Abschalten hinter Rohdaten 2063 ms, mehr als die 500 ms aus SAF-012. Der
-  Versuch meldet diese Zeit nur, er schlägt deshalb nicht fehl. Rohdaten sollten
+  Windows enthält kein ipc, Python-Treiber können sich dort also nicht verbinden.
+  Unter Linux bringt ipc wenig.
+- **Der Dienst muss seine Treiber erkennen.** Jeder Benutzer des Rechners kann
+  eine TCP-Verbindung zu ihm öffnen. Der Versuch prüft nicht, wer sich verbindet.
+  Das ist zu lösen, bevor echte Geräte angeschlossen werden.
+- **Rohdaten können Befehle aufhalten.** Unter macOS mit ipc brauchte ein Treiber
+  bis zu 2063 ms, um hinter Rohdaten abzuschalten. Die Abschaltfunktion hält die
+  Grenze ein, kostet aber den Treiber und den Rest seiner Daten. Rohdaten sollten
   eine eigene Verbindung bekommen, oder der Treiber darf nur eine begrenzte Menge
   vorausschicken. Das ist noch nicht erprobt.
-- **SAF-009 und SAF-010 funktionieren mit der Nachbildung.** Ein hängender
-  Treiber wird beendet und sein Ausgang innerhalb von 356 ms abgeschaltet. Von
-  den 500 ms bleiben damit rund 140 ms für ein echtes Gerät.
+- **SAF-009 und SAF-010 funktionieren mit der Nachbildung.** Höchstens 269 der
+  500 ms wurden gebraucht, für ein echtes Gerät bleiben also rund 230 ms.
 - **Ein Treiber muss das Lebenszeichen unabhängig von seinem Gerät überwachen.**
   Wartet er im selben Thread auf ein langsames Gerät, merkt er zu spät, dass der
   Dienst weg ist.
-- **Die Rust-Bibliothek `zeromq` hat ausgereicht.** Ihr fehlt die
-  Verschlüsselung (CURVE), was wichtig wird, sobald Treiber über das Netzwerk
-  kommen.
+- **Die Rust-Bibliothek `zeromq` hat ausgereicht, braucht aber Vorsicht.** Während
+  ihr `send` auf eine volle Warteschlange wartet, hält es eine Sperre, die auch
+  andere Treiber brauchen können. In 4 von 60 lokalen Läufen wurde deshalb ein
+  funktionierender Treiber zu spät abgeschaltet. Der Dienst darf nicht in `send`
+  warten; damit trat es in 400 lokalen Läufen nicht mehr auf. Die Bibliothek hält
+  je Treiber bis zu 100.000 Nachrichten vor, und ihr fehlt die Verschlüsselung
+  (CURVE), was wichtig wird, sobald Treiber über das Netzwerk kommen.

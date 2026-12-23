@@ -19,39 +19,51 @@ PYTHON=python cargo run --release --locked -- tcp   # or: ipc
 ## Results
 
 GitHub runners, 23 December 2026, one run each. No real instrument is involved:
-its reaction time comes on top.
+its reaction time comes on top. The trial fails if a measurement takes longer
+than 200 ms (OPS-007) or a limit of SAF-012 is exceeded.
 
-| Platform | Transport | Measurement, median / 99 % | Raw data in MB/s | Switch off, maximum of 200 | Switch off behind 500 MiB of raw data | Driver hangs: off after | Service is gone: off after |
+| Platform | Transport | Measurement, median / 99 % | Raw data in MB/s | Off behind 500 MiB of raw data | All off: working driver | All off: hanging drivers | Service is gone: off after |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| linux x86_64 | tcp | 103 µs / 148 µs | 4819 | 68.4 ms | 105 ms | 286 ms | 224 ms |
-| linux x86_64 | ipc | 88 µs / 137 µs | 6721 | 15.6 ms | 71 ms | 286 ms | 222 ms |
-| linux aarch64 | tcp | 137 µs / 197 µs | 5846 | 0.6 ms | 82 ms | 282 ms | 223 ms |
-| linux aarch64 | ipc | 100 µs / 148 µs | 6028 | 0.6 ms | 89 ms | 283 ms | 225 ms |
-| macos aarch64 | tcp | 268 µs / 1154 µs | 2587 | 3.5 ms | 126 ms | 356 ms | 238 ms |
-| macos aarch64 | ipc | 169 µs / 1203 µs | 247 | 19.9 ms | **2063 ms** | 346 ms | 228 ms |
-| windows x86_64 | tcp | 226 µs / 301 µs | 2659 | 1.1 ms | 188 ms | 308 ms | 208 ms |
+| linux x86_64 | tcp | 72 µs / 133 µs | 7362 | 69 ms | 2 ms | 233 ms | 221 ms |
+| linux x86_64 | ipc | 65 µs / 124 µs | 5624 | 92 ms | 2 ms | 236 ms | 222 ms |
+| linux aarch64 | tcp | 124 µs / 186 µs | 6316 | 81 ms | 2 ms | 231 ms | 223 ms |
+| linux aarch64 | ipc | 96 µs / 139 µs | 5651 | 85 ms | 3 ms | 229 ms | 226 ms |
+| macos aarch64 | tcp | 192 µs / 509 µs | 5387 | 107 ms | 2 ms | 266 ms | 240 ms |
+| macos aarch64 | ipc | 152 µs / 1012 µs | 354 | 246 ms (*) | 2 ms | 252 ms | 240 ms |
+| windows x86_64 | tcp | 229 µs / 310 µs | 2575 | 265 ms (*) | 15 ms | 269 ms | 240 ms |
 
-On all of them, a crash of one driver did not affect the other one, the crashed
-driver could be started again, and a driver with another protocol version was
-rejected. "Driver hangs" includes 250 ms of waiting for an answer.
+(*) The driver did not confirm within 200 ms, so the service ended it and
+started its switch-off function.
+
+"All off" runs with three drivers. One works, one hangs, and one hangs with a
+full queue. The time of the hanging ones includes 200 ms of waiting for an
+answer. On all platforms, the crash of one driver did not affect the other one,
+the crashed driver could be started again, and a driver with another protocol
+version was rejected.
 
 ## Conclusions
 
 - **ZeroMQ and Protobuf are fast enough.** 5 measurements per second leave
   200 ms for each one; the protocol needs well under 1 ms at the median.
 - **TCP on localhost is the transport that works everywhere.** The pyzmq wheel
-  for Windows has no ipc, so Python drivers could not connect there. On Linux,
-  ipc brings little. TCP is open to every user of the computer, so the service
-  needs a way to recognise its drivers.
-- **Raw data must not hold up commands.** On macOS with ipc, switching off
-  behind raw data took 2063 ms, more than the 500 ms of SAF-012. The trial only
-  reports this time, it does not fail. Raw data should get a connection of its
-  own, or the driver may only send a limited amount ahead. This is not tried yet.
-- **SAF-009 and SAF-010 work with a mock.** A driver that hangs is ended and its
-  output switched off within 356 ms. That leaves about 140 ms of the 500 ms for
-  a real instrument.
+  for Windows has no ipc, so Python drivers cannot connect there. On Linux, ipc
+  brings little.
+- **The service must recognise its drivers.** Every user of the computer can
+  open a TCP connection to it. The trial does not check who connects. This has
+  to be solved before real instruments are connected.
+- **Raw data can hold up commands.** On macOS with ipc, a driver needed up to
+  2063 ms to switch off behind raw data. The switch-off function keeps the limit,
+  but it costs the driver and the rest of its data. Raw data should get a
+  connection of its own, or the driver may only send a limited amount ahead.
+  This is not tried yet.
+- **SAF-009 and SAF-010 work with a mock.** At most 269 of the 500 ms were used,
+  so about 230 ms are left for a real instrument.
 - **A driver must watch the sign of life independently of its instrument.** If
   it waits for a slow instrument in the same thread, it notices too late that
   the service is gone.
-- **The Rust crate `zeromq` was sufficient.** It has no encryption (CURVE),
-  which matters as soon as drivers connect over the network.
+- **The Rust crate `zeromq` was sufficient, with care.** While its `send` waits
+  for a full queue, it holds a lock that other drivers may need too. In 4 of 60
+  local runs, a working driver was therefore switched off too late. The service
+  must not wait in `send`; with that, it did not happen in 400 local runs. The
+  crate keeps up to 100,000 messages for each driver and has no encryption
+  (CURVE), which matters as soon as drivers connect over the network.
