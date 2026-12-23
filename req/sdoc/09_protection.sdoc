@@ -372,7 +372,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: fe9a1536aa6c4374becb68f88eb0e694
 UID: SAF-023
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Rights of users
 STATEMENT: >>>
@@ -380,14 +380,14 @@ For access from the network, the user must be able to define who may only read a
 <<<
 ORIGIN: Brainstorming BS-13
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Rechte der Nutzer
 
 Aussage: Für den Zugriff aus dem Netz muss der Nutzer festlegen können, wer nur lesen und wer Geräte bedienen und Aufbauten ändern darf. „All Outputs Off“ muss jedem angemeldeten Nutzer erlaubt sein.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 zugestimmt.
 <<<
 RELATIONS:
 - TYPE: Parent
