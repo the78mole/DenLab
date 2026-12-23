@@ -46,8 +46,9 @@ jobs:
         run: |
           set -o pipefail
           target/release/driver-protocol-trial tcp | tee -a "$GITHUB_STEP_SUMMARY"
+      # The pyzmq wheels for Windows are built without ipc.
       - name: ZeroMQ over IPC
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: |
           set -o pipefail
           python -c "import zmq; print('libzmq', zmq.zmq_version(), 'ipc:', zmq.has('ipc'))"
