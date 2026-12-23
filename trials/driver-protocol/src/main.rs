@@ -4,16 +4,17 @@
 //! service and drivers behave after errors. It prints a Markdown table and ends
 //! with an error if a check fails.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use prost::Message;
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, Mutex};
-use tokio::time::{sleep, timeout};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, timeout, timeout_at};
 use zeromq::{RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend, ZmqMessage};
 
 pub mod pb {
@@ -28,6 +29,14 @@ const PROTOCOL_VERSION: u32 = 1;
 const HEARTBEAT: Duration = Duration::from_millis(50);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_millis(250);
 const REPLY_TIMEOUT: Duration = Duration::from_millis(250);
+/// A driver that stops reading fills its queue. Sending must not wait for it.
+const SEND_TIMEOUT: Duration = Duration::from_millis(50);
+/// OPS-007: at least 5 measurements per second.
+const MEASURING_LIMIT: Duration = Duration::from_millis(200);
+/// SAF-012: time until all outputs are off.
+const OFF_LIMIT: Duration = Duration::from_millis(500);
+/// Received messages waiting for the service. Drivers have to wait beyond that.
+const RECEIVE_QUEUE: usize = 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Received {
@@ -36,10 +45,18 @@ struct Received {
     raw_bytes: usize,
 }
 
+/// A driver that the service has started on its own computer.
+struct LocalDriver {
+    name: String,
+    process: Child,
+    /// Runs the switch-off function of the driver (SAF-010).
+    switch_off: Command,
+}
+
 struct Service {
     endpoint: String,
-    sender: Arc<Mutex<RouterSendHalf>>,
-    received: mpsc::UnboundedReceiver<Received>,
+    sender: RouterSendHalf,
+    received: mpsc::Receiver<Received>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
     started: Instant,
     next_id: AtomicU64,
@@ -53,10 +70,15 @@ impl Drop for Service {
     }
 }
 
-async fn send(sender: &Mutex<RouterSendHalf>, driver: &[u8], message: pb::ToDriver) -> Result<()> {
-    let mut frames = ZmqMessage::from(driver.to_vec());
+/// Every driver has a queue of its own, so a driver that stops reading does not
+/// hold up messages to the others.
+async fn send(mut sender: RouterSendHalf, driver: String, message: pb::ToDriver) -> Result<()> {
+    let mut frames = ZmqMessage::from(driver.into_bytes());
     frames.push_back(message.encode_to_vec().into());
-    Ok(sender.lock().await.send(frames).await?)
+    timeout(SEND_TIMEOUT, sender.send(frames))
+        .await
+        .map_err(|_| "driver does not read its messages")??;
+    Ok(())
 }
 
 impl Service {
@@ -64,13 +86,16 @@ impl Service {
         let mut socket = RouterSocket::new();
         let endpoint = socket.bind(endpoint).await?.to_string();
         let (sender, mut receiver) = socket.split();
-        let (forward, received) = mpsc::unbounded_channel();
+        let (forward, received) = mpsc::channel(RECEIVE_QUEUE);
         let reader = tokio::spawn(async move {
             loop {
                 let frames = match receiver.recv().await {
                     Ok(frames) => frames.into_vec(),
-                    // A driver that ends abruptly is reported as an error here.
-                    Err(_) => continue,
+                    // The end of a driver is not an error here, so this one stays.
+                    Err(error) => {
+                        eprintln!("receiver ended: {error}");
+                        break;
+                    }
                 };
                 let Some(message) = frames
                     .get(1)
@@ -83,14 +108,14 @@ impl Service {
                     message,
                     raw_bytes: frames.get(2).map_or(0, |f| f.len()),
                 };
-                if forward.send(received).is_err() {
+                if forward.send(received).await.is_err() {
                     break;
                 }
             }
         });
         Ok(Self {
             endpoint,
-            sender: Arc::new(Mutex::new(sender)),
+            sender,
             received,
             tasks: vec![reader],
             started: Instant::now(),
@@ -98,14 +123,18 @@ impl Service {
         })
     }
 
-    async fn send(&self, driver: &str, body: Command_) -> Result<u64> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let message = pb::ToDriver {
-            id,
+    fn message(&self, body: Command_) -> pb::ToDriver {
+        pb::ToDriver {
+            id: self.next_id.fetch_add(1, Ordering::Relaxed),
             service_time_ns: self.started.elapsed().as_nanos() as u64,
             body: Some(body),
-        };
-        send(&self.sender, driver.as_bytes(), message).await?;
+        }
+    }
+
+    async fn send(&self, driver: &str, body: Command_) -> Result<u64> {
+        let message = self.message(body);
+        let id = message.id;
+        send(self.sender.clone(), driver.into(), message).await?;
         Ok(id)
     }
 
@@ -147,7 +176,7 @@ impl Service {
                     service_time_ns: started.elapsed().as_nanos() as u64,
                     body: Some(Command_::Heartbeat(pb::Heartbeat {})),
                 };
-                if send(&sender, name.as_bytes(), message).await.is_err() {
+                if send(sender.clone(), name.clone(), message).await.is_err() {
                     break;
                 }
                 sleep(HEARTBEAT).await;
@@ -156,7 +185,8 @@ impl Service {
         Ok(Ok(driver))
     }
 
-    /// Next answer to the request `id`. Answers to other requests are dropped.
+    /// Next answer to the request `id`. Answers to other requests are dropped:
+    /// the trial has only one request at a time.
     async fn answer(&mut self, id: u64, limit: Duration) -> Result<Received> {
         timeout(limit, async {
             loop {
@@ -174,6 +204,44 @@ impl Service {
     async fn request(&mut self, driver: &str, body: Command_) -> Result<Received> {
         let id = self.send(driver, body).await?;
         self.answer(id, REPLY_TIMEOUT).await
+    }
+
+    /// "All Outputs Off" for the drivers on this computer (SAF-012). Ends every
+    /// driver that does not confirm in time and starts its switch-off function
+    /// (SAF-010). Returns the names of these drivers.
+    async fn all_outputs_off(&mut self, drivers: &mut [LocalDriver]) -> Result<Vec<String>> {
+        let deadline = tokio::time::Instant::now() + REPLY_TIMEOUT;
+        let mut waiting = HashMap::new();
+        let mut sending = JoinSet::new();
+        for driver in drivers.iter() {
+            let message = self.message(switch_off());
+            waiting.insert(message.id, driver.name.clone());
+            // A driver whose queue is full does not confirm, so no error is lost.
+            sending.spawn(send(self.sender.clone(), driver.name.clone(), message));
+        }
+        while !waiting.is_empty() {
+            match timeout_at(deadline, self.received.recv()).await {
+                Ok(Some(received)) => {
+                    if matches!(received.message.body, Some(Answer::Done(_))) {
+                        waiting.remove(&received.message.reply_to);
+                    }
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+
+        let silent: Vec<String> = waiting.into_values().collect();
+        let mut running = Vec::new();
+        for driver in drivers.iter_mut().filter(|d| silent.contains(&d.name)) {
+            driver.process.kill().await?;
+            running.push(driver.switch_off.spawn()?);
+        }
+        for mut process in running {
+            if !process.wait().await?.success() {
+                return Err("switch-off function failed".into());
+            }
+        }
+        Ok(silent)
     }
 }
 
@@ -229,6 +297,23 @@ impl Trial {
             })
             .kill_on_drop(true)
             .spawn()?)
+    }
+
+    /// Starts a driver, waits for its greeting and switches its output on.
+    async fn driver_on(&self, service: &mut Service, name: &str) -> Result<LocalDriver> {
+        let process = self.driver(service, name, &[])?;
+        service.accept().await??;
+        service.request(name, switch_on()).await?;
+        let mut switch_off = Command::new(&self.python);
+        switch_off
+            .arg(&self.script)
+            .args(["--switch-off", "--instrument"])
+            .arg(self.instrument(name));
+        Ok(LocalDriver {
+            name: name.into(),
+            process,
+            switch_off,
+        })
     }
 }
 
@@ -297,13 +382,18 @@ async fn performance(trial: &mut Trial) -> Result<()> {
         times.push(start.elapsed());
     }
     times.sort();
+    let slowest = times[times.len() - 1];
     let value = format!(
         "{:.0} µs median, {:.0} µs 99 %, {:.1} ms maximum",
         percentile(&times, 50).as_secs_f64() * 1e6,
         percentile(&times, 99).as_secs_f64() * 1e6,
-        times[times.len() - 1].as_secs_f64() * 1e3
+        slowest.as_secs_f64() * 1e3
     );
-    trial.report("Read a measurement (10,000 times)", value, true);
+    trial.report(
+        "Read a measurement (10,000 times)",
+        value,
+        slowest <= MEASURING_LIMIT,
+    );
 
     let (chunks, chunk_bytes) = (500, 1 << 20);
     let start = Instant::now();
@@ -347,23 +437,35 @@ async fn performance(trial: &mut Trial) -> Result<()> {
         percentile(&times, 50).as_secs_f64() * 1e3,
         slowest.as_secs_f64() * 1e3
     );
-    trial.report("Switch off (200 times)", value, off);
+    trial.report("Switch off (200 times)", value, off && slowest <= OFF_LIMIT);
+    child.kill().await?;
+    Ok(())
+}
 
-    service.request(&driver, switch_on()).await?;
+async fn off_behind_raw_data(trial: &mut Trial) -> Result<()> {
+    let mut service = trial.service().await?;
+    let mut drivers = [trial.driver_on(&mut service, "mock").await?];
+    let instrument = trial.instrument("mock");
+    let was_on = is_on(&instrument);
     let stream = Command_::StreamRaw(pb::StreamRaw {
-        chunks,
-        chunk_bytes,
+        chunks: 500,
+        chunk_bytes: 1 << 20,
     });
-    service.send(&driver, stream).await?;
+    service.send("mock", stream).await?;
+
     let start = Instant::now();
-    let id = service.send(&driver, switch_off()).await?;
-    service.answer(id, Duration::from_secs(10)).await?;
+    let silent = service.all_outputs_off(&mut drivers).await?;
+    let off = time_until_off(&instrument, start).await?;
+    let how = if silent.is_empty() {
+        "by the driver"
+    } else {
+        "by the switch-off function"
+    };
     trial.report(
         "Switch off behind 500 MiB of raw data",
-        ms(start.elapsed()),
-        true,
+        format!("off after {} {how}", ms(off)),
+        was_on && off <= OFF_LIMIT,
     );
-    child.kill().await?;
     Ok(())
 }
 
@@ -391,34 +493,47 @@ async fn crash(trial: &mut Trial) -> Result<()> {
     Ok(())
 }
 
+/// "All Outputs Off" with three drivers: one works, one hangs, and one hangs
+/// with a full queue, so that the service cannot even send to it.
 async fn hang(trial: &mut Trial) -> Result<()> {
     let mut service = trial.service().await?;
-    let mut child = trial.driver(&service, "mock", &[])?;
-    let driver = service.accept().await??;
-    service.request(&driver, switch_on()).await?;
-    service.send(&driver, Command_::Hang(pb::Hang {})).await?;
-    let instrument = trial.instrument("mock");
-    let was_on = is_on(&instrument);
+    let mut drivers = Vec::new();
+    for name in ["working", "hanging", "full"] {
+        drivers.push(trial.driver_on(&mut service, name).await?);
+    }
+    for name in ["hanging", "full"] {
+        service.send(name, Command_::Hang(pb::Hang {})).await?;
+    }
+    let filler = Command_::Reject(pb::Reject {
+        reason: "x".repeat(1 << 10),
+    });
+    // The library keeps up to 100,000 messages for each driver.
+    let mut full = false;
+    for _ in 0..200_000 {
+        if service.send("full", filler.clone()).await.is_err() {
+            full = true;
+            break;
+        }
+    }
+    let instruments: Vec<_> = drivers.iter().map(|d| trial.instrument(&d.name)).collect();
+    let were_on = instruments.iter().all(|i| is_on(i));
 
     let start = Instant::now();
-    let answered = service.request(&driver, switch_off()).await.is_ok();
-    child.kill().await?;
-    let status = Command::new(&trial.python)
-        .arg(&trial.script)
-        .args(["--switch-off", "--instrument"])
-        .arg(&instrument)
-        .status()
-        .await?;
-    let off = time_until_off(&instrument, start).await?;
+    let mut silent = service.all_outputs_off(&mut drivers).await?;
+    let mut off = Duration::ZERO;
+    for instrument in &instruments {
+        off = off.max(time_until_off(instrument, start).await?);
+    }
+    silent.sort();
     let value = format!(
-        "off after {}, of which {} waiting for an answer",
+        "all off after {}, of which {} waiting for an answer; queue full: {full}",
         ms(off),
         ms(REPLY_TIMEOUT)
     );
     trial.report(
-        "Driver hangs",
+        "All off, 2 of 3 drivers hang",
         value,
-        was_on && !answered && status.success(),
+        were_on && full && silent == ["full", "hanging"] && off <= OFF_LIMIT,
     );
     Ok(())
 }
@@ -438,7 +553,11 @@ async fn service_lost(trial: &mut Trial) -> Result<()> {
     let off = time_until_off(&instrument, start).await?;
     let status = timeout(START_TIMEOUT, child.wait()).await??;
     let value = format!("off after {}, timeout {}", ms(off), ms(HEARTBEAT_TIMEOUT));
-    trial.report("Service is gone", value, was_on && status.success());
+    trial.report(
+        "Service is gone",
+        value,
+        was_on && status.success() && off <= OFF_LIMIT,
+    );
     Ok(())
 }
 
@@ -466,7 +585,14 @@ async fn main() -> Result<()> {
             }
         )*};
     }
-    run!(version_mismatch, performance, crash, hang, service_lost);
+    run!(
+        version_mismatch,
+        performance,
+        off_behind_raw_data,
+        crash,
+        hang,
+        service_lost
+    );
     std::fs::remove_dir_all(&directory).ok();
 
     println!(

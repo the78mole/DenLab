@@ -25,7 +25,8 @@ message ToDriver {
 // raw data (see RawChunk), so that large data is not encoded again.
 message ToService {
   uint64 reply_to = 1;
-  // Time of the measurement or event on the clock of the service.
+  // Time of the measurement or event on the clock of the service. 0 in Hello,
+  // because the driver does not know this clock before the first answer.
   uint64 service_time_ns = 2;
   oneof body {
     Hello hello = 10;

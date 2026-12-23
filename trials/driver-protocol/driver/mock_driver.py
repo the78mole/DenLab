@@ -42,10 +42,10 @@ def run(args: argparse.Namespace) -> int:
     socket.setsockopt(zmq.LINGER, 200)
     socket.connect(args.endpoint)
 
-    offset = 0  # Clock of the service minus own clock.
+    offset = None  # Clock of the service minus own clock, unknown until it has answered.
 
     def send(message: "pb.ToService", *frames: bytes) -> None:
-        message.service_time_ns = max(0, time.monotonic_ns() + offset)
+        message.service_time_ns = 0 if offset is None else max(0, time.monotonic_ns() + offset)
         socket.send_multipart([message.SerializeToString(), *frames], copy=False)
 
     send(pb.ToService(hello=pb.Hello(protocol_version=args.protocol_version, driver=args.name)))
