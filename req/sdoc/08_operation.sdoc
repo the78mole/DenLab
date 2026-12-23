@@ -97,7 +97,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2dcabc027b0f42408ddf900304d11ab3
 UID: OPS-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Panels from the setup
 STATEMENT: >>>
@@ -105,14 +105,14 @@ The web UI must create a panel for every instrument in the setup. The panel must
 <<<
 ORIGIN: Brainstorming BS-05
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Bedienfelder aus dem Aufbau
 
 Aussage: Die Weboberfläche muss für jedes Gerät im Aufbau ein Bedienfeld erzeugen. Auf dem Bedienfeld müssen sich Sollwerte eingeben und der Ausgang ein- und ausschalten lassen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -121,7 +121,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 401c2f64239448cea056e7b22ae06a9d
 UID: OPS-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Live values and status
 STATEMENT: >>>
@@ -129,14 +129,14 @@ The panel must show measurements and status, such as CV, CC, OVP and OCP, withou
 <<<
 ORIGIN: Brainstorming BS-05, BS-12
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Live-Werte und Status
 
 Aussage: Das Bedienfeld muss Messwerte und Status wie CV, CC, OVP und OCP ohne Neuladen der Seite zeigen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
