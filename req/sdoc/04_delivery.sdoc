@@ -1,0 +1,161 @@
+[DOCUMENT]
+MID: 6cdd68773c3e4aa3b0cf04e28d19eade
+TITLE: DenLab: Delivery and project page
+UID: DL-SYS-DEL
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: DEL-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: d4ac5545a5334231ba1e2742fef6a053
+STATEMENT: >>>
+This document describes how DenLab reaches the user and what the project page on GitHub Pages shows. The tools for this live in ``tools/`` and run in the ``Build`` workflow.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie DenLab zum Nutzer kommt und was die Projektseite auf GitHub Pages zeigt. Die Werkzeuge dazu liegen in ``tools/`` und laufen im Workflow ``Build``.
+<<<
+
+[REQUIREMENT]
+MID: 0b2408f0f13840a2a37b500bef38af3e
+UID: DEL-001
+STATUS: Proposed
+STAGE: Base
+TITLE: Core in the release
+STATEMENT: >>>
+Every release must contain the core for every platform from [LINK: ARCH-004] as an archive.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Kern im Release
+
+Aussage: Jedes Release muss den Kern für jede Plattform aus [LINK: ARCH-004] als Archiv enthalten.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-006
+
+[REQUIREMENT]
+MID: 19aaebd5e0c94fc3a767265c8a96612c
+UID: DEL-002
+STATUS: Proposed
+STAGE: Base
+TITLE: New version for every state
+STATEMENT: >>>
+Every state on ``main`` must result in a new version, computed from the commit messages. The core must report this version.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Neue Version für jeden Stand
+
+Aussage: Jeder Stand auf ``main`` muss eine neue Version ergeben, die aus den Commit-Nachrichten berechnet wird. Der Kern muss diese Version melden.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-006
+
+[REQUIREMENT]
+MID: 25dcbfe000e1474b9bf917aea10c12a9
+UID: DEL-010
+STATUS: Proposed
+STAGE: Base
+TITLE: Overview page with key figures
+STATEMENT: >>>
+The project page must show the key figures of the project on tiles. Every tile must lead to the details.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Übersichtsseite mit Kennzahlen
+
+Aussage: Die Projektseite muss die Kennzahlen des Projekts auf Kacheln zeigen. Jede Kachel muss zu den Details führen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-007
+
+[REQUIREMENT]
+MID: 200e52a782d3468a8c90b87328f6b05b
+UID: DEL-011
+STATUS: Proposed
+STAGE: Base
+TITLE: Key figures on the requirements
+STATEMENT: >>>
+The project page must show how many requirements are implemented and how many of them are referenced by code or tests.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Kennzahlen zu den Anforderungen
+
+Aussage: Die Projektseite muss zeigen, wie viele Anforderungen umgesetzt sind und auf wie viele davon Code oder Tests verweisen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-007
+
+[REQUIREMENT]
+MID: 0e3ed1bc4e1746de94c190b29f38463a
+UID: DEL-012
+STATUS: Proposed
+STAGE: Base
+TITLE: Test report
+STATEMENT: >>>
+The project page must show the result of every test.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Testbericht
+
+Aussage: Die Projektseite muss das Ergebnis jedes Tests zeigen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-007
+
+[REQUIREMENT]
+MID: 998e3baa001545e39d531ff305d41393
+UID: DEL-013
+STATUS: Proposed
+STAGE: Base
+TITLE: Missing inputs
+STATEMENT: >>>
+If a test report or a coverage is missing, the project page must show this instead of omitting it. A failed build of the page must leave an existing page unchanged.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Fehlende Eingaben
+
+Aussage: Fehlt ein Testbericht oder eine Coverage, muss die Projektseite das zeigen, statt es wegzulassen. Ein abgebrochener Bau der Seite muss eine vorhandene Seite unverändert lassen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-007

@@ -1,0 +1,143 @@
+[DOCUMENT]
+MID: 2ee62a46df6e4563b2029287ef0be634
+TITLE: DenLab: Architecture
+UID: DL-SYS-ARCH
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: ARCH-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 35489a6427d747adba21ac048b4f6550
+STATEMENT: >>>
+This document describes the parts of DenLab and how they are divided.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt die Teile von DenLab und ihre Aufteilung.
+<<<
+
+[REQUIREMENT]
+MID: 4cd322ae7dae471ab3d816386fd4c36a
+UID: ARCH-001
+STATUS: Proposed
+STAGE: Base
+TITLE: Core close to the device under test
+STATEMENT: >>>
+The core must be a program of its own that runs on hardware close to the device under test and the instruments.
+<<<
+COMMENT: >>>
+[Claude] Derived from the project description when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Kern nahe am Prüfling
+
+Aussage: Der Kern muss ein eigenes Programm sein, das auf Hardware nahe am Prüfling (DUT) und an den Geräten läuft.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 5b2e1f0d2a7d47948a749438730592b6
+UID: ARCH-002
+STATUS: Proposed
+STAGE: Base
+TITLE: Core in Rust
+STATEMENT: >>>
+The core must be written in Rust.
+<<<
+RATIONALE: >>>
+A single program without a runtime environment is easy to run on small hardware. DenTiler and DiggerRouter use Rust for their cores too.
+<<<
+COMMENT: >>>
+[Claude] Chosen by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Kern in Rust
+
+Aussage: Der Kern muss in Rust geschrieben sein.
+
+Begründung: Ein einzelnes Programm ohne Laufzeitumgebung läuft leicht auf kleiner Hardware. Auch die Kerne von DenTiler und DiggerRouter sind in Rust geschrieben.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 ausgewählt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 08b8205ef80645c1aeab6a670441a194
+UID: ARCH-003
+STATUS: Proposed
+STAGE: Base
+TITLE: User interface with web technology
+STATEMENT: >>>
+The graphical user interface must run in a web browser and must be written in TypeScript.
+<<<
+COMMENT: >>>
+[Claude] TypeScript was chosen by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Oberfläche mit Webtechnik
+
+Aussage: Die grafische Oberfläche muss im Webbrowser laufen und in TypeScript geschrieben sein.
+
+Kommentar: [Claude] TypeScript hat the78mole am 23.12.2026 ausgewählt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+
+[REQUIREMENT]
+MID: 1f346129922942a7ada605c4b79869ba
+UID: ARCH-004
+STATUS: Proposed
+STAGE: Base
+TITLE: Platforms of the core
+STATEMENT: >>>
+The core must run on Linux (x86_64 and aarch64), Windows (x86_64) and macOS (Intel and Apple Silicon).
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Plattformen des Kerns
+
+Aussage: Der Kern muss unter Linux (x86_64 und aarch64), Windows (x86_64) und macOS (Intel und Apple Silicon) laufen.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-006
+
+[REQUIREMENT]
+MID: dfc0562f094f48ba936271364801b70b
+UID: ARCH-005
+STATUS: Proposed
+STAGE: Base
+TITLE: Version of the core
+STATEMENT: >>>
+The core must report its name, version, operating system and processor architecture as JSON when called with ``--version``.
+<<<
+COMMENT: >>>
+[Claude] Taken over from DenTiler when the repository was set up.
+<<<
+COMMENT: >>>
+[DE] Version des Kerns
+
+Aussage: Der Kern muss beim Aufruf mit ``--version`` seinen Namen, seine Version, das Betriebssystem und die Prozessorarchitektur als JSON melden.
+
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-006

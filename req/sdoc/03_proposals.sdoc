@@ -1,0 +1,23 @@
+[DOCUMENT]
+MID: 42fd7f57080543bc809bf5dcff737322
+TITLE: DenLab: Proposals
+UID: DL-SYS-PROP
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: PROP-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 8d9151437efa4c24ab61ddef506a0747
+STATEMENT: >>>
+Proposals that are not yet assigned to a topic document. A confirmed proposal moves to the document of its topic with a new UID. Currently empty.
+<<<
+COMMENT: >>>
+[DE] Vorschläge, die noch keinem Themendokument zugeordnet sind. Ein bestätigter Vorschlag wandert mit neuer UID in das Dokument seines Themengebiets. Derzeit leer.
+<<<

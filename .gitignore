@@ -1,0 +1,25 @@
+# StrictDoc export and cache
+/output/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Rust
+/target/
+
+# Web UI
+node_modules/
+/web/dist/
+
+# Packages for the release
+/dist/
+
+# Test reports, coverage and the GitHub Pages site
+/reports/
+/site/
+/site.tmp/
+.coverage
+.coverage.*
