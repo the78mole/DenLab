@@ -68,7 +68,10 @@ The [README](README.md) describes the layout of the repository.
 ## Architecture rules for changes
 
 - **The core is a program of its own.** It runs close to the device under test
-  and the instruments, without a runtime environment.
+  and the instruments.
+- **Rust where performance is decisive, Python where many user contributions
+  are expected.** The core is written in Rust. Which parts will be written in
+  Python is still being worked out in the requirements.
 - **The user interface runs in the browser.** It is written in TypeScript.
 - **Logic without UI stays without UI.** Everything that can be tested without
   a browser window lives outside the views.

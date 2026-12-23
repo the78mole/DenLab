@@ -71,7 +71,10 @@ Das [README](README_de.md) beschreibt den Aufbau des Repositorys.
 ## Aufbau, an den sich Änderungen halten
 
 - **Der Kern ist ein eigenes Programm.** Er läuft nahe am Prüfling (DUT) und
-  an den Geräten, ohne Laufzeitumgebung.
+  an den Geräten.
+- **Rust, wo die Performance entscheidend ist, Python, wo viele Beiträge von
+  Nutzern erwartet werden.** Der Kern ist in Rust geschrieben. Welche Teile in
+  Python entstehen, wird in den Anforderungen noch geklärt.
 - **Die Oberfläche läuft im Browser.** Sie ist in TypeScript geschrieben.
 - **Logik ohne Oberfläche bleibt ohne Oberfläche.** Alles, was sich ohne
   Browserfenster testen lässt, steht außerhalb der Ansichten.
