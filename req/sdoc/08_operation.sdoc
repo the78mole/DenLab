@@ -224,3 +224,31 @@ Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-011
+
+[REQUIREMENT]
+MID: 4bc1b0084b404ce2b074bfad712813f1
+UID: OPS-009
+STATUS: Agreed
+STAGE: Base
+TITLE: Start the service when needed
+STATEMENT: >>>
+If the service is not running, a command that needs it must start it in the background.
+<<<
+RATIONALE: >>>
+Instruments can only be reached through the service according to [LINK: INS-002]. The user does not have to start anything first.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Dienst bei Bedarf starten
+
+Aussage: Läuft der Dienst nicht, muss ein Befehl, der ihn braucht, ihn im Hintergrund starten.
+
+Begründung: Geräte sind nach [LINK: INS-002] nur über den Dienst erreichbar. Der Nutzer muss nichts vorher starten.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002

@@ -78,22 +78,22 @@ RELATIONS:
 [REQUIREMENT]
 MID: cd1b18e8a382483e97fedf1f6308c2b7
 UID: SAF-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Use the protection of the instrument
 STATEMENT: >>>
-If an instrument has thresholds of its own, such as OVP and OCP, the driver must set them according to the limits in the setup.
+If an instrument has thresholds of its own, such as OVP and OCP, the driver must set them according to the limits in the setup. It must do so directly before it switches on an output for the first time, not when connecting (see [LINK: SAF-011]).
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Schutz des Geräts nutzen
 
-Aussage: Hat ein Gerät eigene Schwellen wie OVP und OCP, muss der Treiber sie nach den Limits im Aufbau einstellen.
+Aussage: Hat ein Gerät eigene Schwellen wie OVP und OCP, muss der Treiber sie nach den Limits im Aufbau einstellen. Das muss er direkt vor dem ersten Einschalten eines Ausgangs tun, nicht beim Verbinden (siehe [LINK: SAF-011]).
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -227,22 +227,22 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7c51229074c54beeb7eefecda99045b8
 UID: SAF-009
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Sign of life of the service
 STATEMENT: >>>
-The service must send a sign of life to every driver. If it is missing for a set time, the driver must switch off its outputs by itself.
+The service must send a sign of life to every driver. If it is missing for 1 second, the driver must switch off its outputs by itself.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Lebenszeichen des Dienstes
 
-Aussage: Der Dienst muss jedem Treiber ein Lebenszeichen senden. Bleibt es für eine festgelegte Zeit aus, muss der Treiber seine Ausgänge selbst abschalten.
+Aussage: Der Dienst muss jedem Treiber ein Lebenszeichen senden. Bleibt es 1 Sekunde lang aus, muss der Treiber seine Ausgänge selbst abschalten.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

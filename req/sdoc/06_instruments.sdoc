@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 039dfd4afe224d04954f8ba4417f53ec
 UID: INS-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: One owner for every instrument
 STATEMENT: >>>
@@ -60,7 +60,7 @@ A second way to the instrument leads to port conflicts and bypasses the limits.
 <<<
 ORIGIN: Brainstorming BS-06
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ein Besitzer je Gerät
@@ -69,7 +69,7 @@ Aussage: Kommandozeile, Weboberfläche und Tests dürfen ein Gerät nur über de
 
 Begründung: Ein zweiter Weg zum Gerät führt zu Port-Konflikten und umgeht die Limits.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -150,7 +150,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5782bbcf26cf4392978890f977763213
 UID: INS-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Serial interface
 STATEMENT: >>>
@@ -158,14 +158,14 @@ DenLab must support instruments with a serial interface, also over USB (CDC).
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Serielle Schnittstelle
 
 Aussage: DenLab muss Geräte mit serieller Schnittstelle unterstützen, auch über USB (CDC).
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -244,7 +244,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4e6d84f362ce423186c8dc40404a5123
 UID: INS-010
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Driver for EA-PS 2084-10B
 STATEMENT: >>>
@@ -252,14 +252,14 @@ DenLab must contain a driver for the power supply EA-PS 2084-10B. It must set vo
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Treiber für EA-PS 2084-10B
 
 Aussage: DenLab muss einen Treiber für das Netzteil EA-PS 2084-10B enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -268,7 +268,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f3f7bf1125ff4282918fb0593b3d38d1
 UID: INS-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Mock drivers
 STATEMENT: >>>
@@ -276,14 +276,14 @@ DenLab must contain a mock driver for every instrument class. The automatic test
 <<<
 ORIGIN: Brainstorming BS-11
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Mock-Treiber
 
 Aussage: DenLab muss für jede Geräteklasse einen Mock-Treiber enthalten. Die automatischen Tests müssen ohne echte Geräte laufen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
