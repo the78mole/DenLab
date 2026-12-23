@@ -24,7 +24,7 @@ first draft.
 | Path | Content |
 | --- | --- |
 | [`core`](core) | Core `denlab-core` in Rust |
-| [`web`](web) | Web UI in TypeScript, built with Vite |
+| [`web`](web) | Web UI in TypeScript with React, built with Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Builds the overview page for GitHub Pages |
 | [`req`](req) | Requirements as StrictDoc documents |
 | [`tests`](tests) | Python tests for the tools |

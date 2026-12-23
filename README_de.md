@@ -24,7 +24,7 @@ ein erster Entwurf.
 | Pfad | Inhalt |
 | --- | --- |
 | [`core`](core) | Kern `denlab-core` in Rust |
-| [`web`](web) | Weboberfläche in TypeScript, gebaut mit Vite |
+| [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
 | [`req`](req) | Anforderungen als StrictDoc-Dokumente |
 | [`tests`](tests) | Python-Tests für die Werkzeuge |

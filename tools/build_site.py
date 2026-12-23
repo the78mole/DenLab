@@ -61,7 +61,9 @@ SOURCE_GLOBS = (
     "core/src/**/*.rs",
     "core/tests/**/*.rs",
     "web/src/**/*.ts",
+    "web/src/**/*.tsx",
     "web/tests/**/*.ts",
+    "web/tests/**/*.tsx",
     "tests/**/*.py",
     "tools/**/*.py",
 )
