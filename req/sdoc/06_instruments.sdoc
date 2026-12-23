@@ -313,3 +313,61 @@ Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-002
+
+[REQUIREMENT]
+MID: cfa9ac62ab1243eda4d4475378711de9
+UID: INS-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Check values without setting them
+STATEMENT: >>>
+A driver should provide a function that checks set values and reports whether they are valid, and if not, why. This function must not set the values on the instrument and should also work if the instrument is not connected.
+<<<
+RATIONALE: >>>
+This is a recommendation to the authors of drivers, because some drivers cannot check values. A driver with this function lets the web UI report invalid values while a test step is edited.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Werte prüfen, ohne sie einzustellen
+
+Aussage: Ein Treiber soll eine Funktion bieten, die Sollwerte prüft und meldet, ob sie gültig sind, und wenn nicht, warum. Diese Funktion darf die Werte nicht am Gerät einstellen und soll auch ohne angeschlossenes Gerät arbeiten.
+
+Begründung: Das ist eine Empfehlung an die Hersteller von Treibern, denn manche Treiber können keine Gültigkeit prüfen. Bietet ein Treiber die Funktion, kann die Weboberfläche ungültige Werte schon beim Bearbeiten eines Testschritts melden.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: b25c889ca9fb4c58b1d619af06d1c317
+UID: INS-014
+STATUS: Proposed
+STAGE: Later
+TITLE: Drivers without a connected instrument
+STATEMENT: >>>
+The user must be able to use a driver in a setup although its instrument is not connected. This must be possible with a driver for a particular instrument and with a generic driver for an instrument class. The user must be able to edit and simulate tests with such a setup.
+<<<
+RATIONALE: >>>
+Tests can be prepared before the instruments are bought, or if the instruments are only available on the target computer in production or in the lab.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Treiber ohne angeschlossenes Gerät
+
+Aussage: Der Nutzer muss einen Treiber in einem Aufbau verwenden können, obwohl dessen Gerät nicht angeschlossen ist. Das muss mit einem Treiber für ein bestimmtes Gerät und mit einem generischen Treiber für eine Geräteklasse gehen. Der Nutzer muss mit einem solchen Aufbau Tests bearbeiten und simulieren können.
+
+Begründung: Tests lassen sich vorbereiten, bevor die Geräte beschafft sind, oder wenn die Geräte erst auf dem Zielrechner in der Produktion oder im Labor verfügbar sind.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+- TYPE: Parent
+  VALUE: UR-015
