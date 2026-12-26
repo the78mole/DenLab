@@ -25,8 +25,13 @@ def create_config() -> ProjectConfig:
         grammars={
             "@denlab": "req/sdoc/grammar.sgra",
         },
+        # Not "/req/sdoc/": StrictDoc would then not find the pictures in
+        # "req/sdoc/_assets", because it stops its search at "req/".
         include_doc_paths=[
-            "/req/sdoc/",
+            "/req/",
+        ],
+        exclude_doc_paths=[
+            "/req/*.md",
         ],
         # StrictDoc only scans these files for @relation markers.
         include_source_paths=[

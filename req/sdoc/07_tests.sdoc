@@ -601,7 +601,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5ef41291c09640fba9e9f292bff592d0
 UID: TST-036
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Test bench view
 STATEMENT: >>>
@@ -609,18 +609,24 @@ The editor for test steps must show the setup as a test bench: the device under 
 <<<
 RATIONALE: >>>
 The user recognises the real setup and sees at once what feeds the device under test and what measures it.
+
+The picture shows the prototype that the web UI starts from. The labels are in German, the instruments and values are examples.
+
+.. image:: _assets/test-bench.png
+   :alt: Test bench with the device under test in the middle, power supply and signal generator on the left, multimeter and electronic load on the right, JTAG adapter below and the timeline at the bottom
+   :width: 100%
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+[Claude] Wish of the78mole of 23.12.2026. On 26.12.2026 the78mole agreed to start with the prototype in the picture.
 <<<
 COMMENT: >>>
 [DE] Ansicht als Prüfplatz
 
 Aussage: Der Editor für Testschritte muss den Aufbau als Prüfplatz zeigen: den Prüfling (DUT) in der Mitte, Signalquellen links, Senken wie Messgeräte rechts, Prüfinterfaces wie einen JTAG-Adapter und Schaltgeräte wie eine Relaiskarte ober- oder unterhalb des Prüflings und die Zeitleiste unten.
 
-Begründung: Der Nutzer erkennt den realen Aufbau wieder und sieht sofort, was den Prüfling speist und was ihn misst.
+Begründung: Der Nutzer erkennt den realen Aufbau wieder und sieht sofort, was den Prüfling speist und was ihn misst. Das Bild zeigt den Prototyp, von dem die Weboberfläche ausgeht. Geräte und Werte sind Beispiele.
 
-Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026. Am 26.12.2026 hat the78mole zugestimmt, mit dem Prototyp im Bild zu beginnen.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -629,7 +635,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7a57c82834544a4ca0d337bec4f5f5db
 UID: TST-037
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Operate stylised instruments
 STATEMENT: >>>
@@ -639,7 +645,7 @@ RATIONALE: >>>
 The bench stays clear, although some instruments have many settings.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+[Claude] Wish of the78mole of 23.12.2026. On 26.12.2026 the78mole agreed to start with the prototype shown in [LINK: TST-036].
 <<<
 COMMENT: >>>
 [DE] Stilisierte Geräte bedienen
@@ -648,7 +654,7 @@ Aussage: Der Editor muss jedes Gerät stilisiert darstellen, und das Gerät muss
 
 Begründung: Der Prüfplatz bleibt übersichtlich, auch wenn manche Geräte viele Einstellungen haben.
 
-Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026. Am 26.12.2026 hat the78mole zugestimmt, mit dem Prototyp aus [LINK: TST-036] zu beginnen.
 <<<
 RELATIONS:
 - TYPE: Parent
