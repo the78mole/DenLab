@@ -3,7 +3,7 @@ name = "denlab-core"
 # The published version comes from DENLAB_VERSION at build time (see build.rs).
 version = "0.0.0"
 edition = "2021"
-description = "Core of DenLab"
+description = "DenLab: service, command line and drivers for lab instruments"
 license = "MIT"
 publish = false
 
@@ -12,8 +12,30 @@ name = "denlab_core"
 path = "src/lib.rs"
 
 [[bin]]
-name = "denlab-core"
+name = "denlab"
 path = "src/main.rs"
 
-[dev-dependencies]
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+getrandom = "0.4"
+humantime = "2.3"
+prost = "0.14"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml_ng = "0.10"
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# Only on localhost, so without TLS.
+ureq = { version = "3", default-features = false, features = ["json"] }
+zeromq = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

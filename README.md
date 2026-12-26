@@ -13,17 +13,20 @@ manually via CLI or web UI, and automate tests. The core runs on hardware
 close to the device under test (DUT) and the instruments, the user interface
 runs in the browser.
 
-**Status:** Scaffold. The core only reports its version, the web UI only shows
-an empty start page, and the two are not connected yet. What DenLab is meant
-to do is described in the
-[requirements](https://the78mole.github.io/DenLab/requirements/). They are a
-first draft.
+**Status:** In development. The service and the command line operate a
+simulated power supply, see [Command line and service](docs/cli.md). Drivers
+for real instruments are still missing, and the web UI only shows an empty
+start page. What DenLab is meant to do is described in the
+[requirements](https://the78mole.github.io/DenLab/requirements/).
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
-| [`core`](core) | Core `denlab-core` in Rust |
+| [`core`](core) | Program `denlab` in Rust: service, command line and simulated power supply |
+| [`proto`](proto) | Messages between the service and the drivers, see [Driver protocol](docs/driver-protocol.md) |
+| [`schema`](schema) | JSON Schema of the setup file |
+| [`examples`](examples) | Example of a setup |
 | [`web`](web) | Web UI in TypeScript with React, built with Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Builds the overview page for GitHub Pages |
 | [`req`](req) | Requirements as StrictDoc documents |
@@ -36,7 +39,8 @@ You need Rust (stable), Node.js 26 and Python 3.
 ```sh
 # Core
 cargo test
-cargo run -- --version
+cargo run -- --setup examples/simulated.yaml status
+cargo run -- stop
 
 # Web UI
 cd web
@@ -66,7 +70,7 @@ from the commit messages since the last tag:
 The workflow sets the tag `v<version>`, creates a release and republishes
 GitHub Pages:
 
-- **Release:** `denlab-core-<version>-<platform>` for Linux (x86_64,
+- **Release:** `denlab-<version>-<platform>` for Linux (x86_64,
   aarch64), Windows (x86_64) and macOS (Intel and Apple Silicon), and
   `DenLab-Requirements-v<version>.html` (requirements in one file).
 - **GitHub Pages:** the [overview page](https://the78mole.github.io/DenLab/)

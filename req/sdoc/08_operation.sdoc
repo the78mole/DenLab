@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: d1041998575f48da843efc5049cde148
 UID: OPS-001
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Single actions on the command line
 STATEMENT: >>>
@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5cee64f99b5241a2b24117a9b49b16ba
 UID: OPS-002
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Exit codes
 STATEMENT: >>>
@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 512cec0d5aa94621981948e392131ad7
 UID: OPS-003
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Command line without web UI
 STATEMENT: >>>
@@ -169,7 +169,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2c14cec4db0047d9aac33d3d2ccc2da9
 UID: OPS-007
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Measuring rate
 STATEMENT: >>>
@@ -228,7 +228,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4bc1b0084b404ce2b074bfad712813f1
 UID: OPS-009
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Start the service when needed
 STATEMENT: >>>

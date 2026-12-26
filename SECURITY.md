@@ -24,5 +24,5 @@ DenLab is meant to control laboratory and test equipment. So far it only
 consists of a scaffold: the core opens no network connections and controls no
 hardware. Relevant are mainly:
 
-- problems in the core `denlab-core` or in the web UI,
+- problems in the core `denlab` or in the web UI,
 - problems in the publication (releases, project page, workflows).

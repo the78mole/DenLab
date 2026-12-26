@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DenLab setup",
+  "description": "Setup of a test station for DenLab, in YAML or JSON.",
+  "type": "object",
+  "properties": {
+    "instruments": {
+      "description": "The instruments by name.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Instrument"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "instruments"
+  ],
+  "$defs": {
+    "Ampere": {
+      "description": "Value with the unit A, such as \"500 mA\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?A\\s*$"
+    },
+    "BuiltIn": {
+      "oneOf": [
+        {
+          "description": "Simulated instrument.",
+          "type": "string",
+          "const": "simulated"
+        }
+      ]
+    },
+    "Class": {
+      "description": "Kind of an instrument. It determines what DenLab can do with it.",
+      "type": "string",
+      "enum": [
+        "PowerSupply"
+      ]
+    },
+    "Driver": {
+      "description": "Name of a driver that DenLab contains, or the command that starts another\none, as a list of program and arguments.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BuiltIn"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "Instrument": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/Class"
+        },
+        "driver": {
+          "$ref": "#/$defs/Driver"
+        },
+        "limits": {
+          "description": "The service rejects every set value above a limit.",
+          "$ref": "#/$defs/Limits",
+          "default": {
+            "voltage": "60 V"
+          }
+        },
+        "simulation": {
+          "description": "What the driver \"simulated\" simulates. Other drivers ignore it.",
+          "$ref": "#/$defs/Simulation",
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "class",
+        "driver"
+      ]
+    },
+    "Limits": {
+      "description": "Limits of the output.",
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/Ampere"
+        },
+        "power": {
+          "$ref": "#/$defs/Watt"
+        },
+        "voltage": {
+          "description": "60 V if not stated.",
+          "$ref": "#/$defs/Volt",
+          "default": "60 V"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Ohm": {
+      "description": "Value with the unit Ohm, such as \"10 Ohm\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?Ohm\\s*$"
+    },
+    "Simulation": {
+      "type": "object",
+      "properties": {
+        "load": {
+          "description": "Resistance of the load at the output. No load if not stated.",
+          "$ref": "#/$defs/Ohm"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Volt": {
+      "description": "Value with the unit V, such as \"12 V\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?V\\s*$"
+    },
+    "Watt": {
+      "description": "Value with the unit W, such as \"5 W\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?W\\s*$"
+    }
+  }
+}

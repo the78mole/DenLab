@@ -24,5 +24,5 @@ DenLab soll Labor- und Messgeräte steuern. Bisher besteht es nur aus einem
 Gerüst: Der Kern öffnet keine Netzwerkverbindungen und steuert keine Hardware.
 Relevant sind vor allem:
 
-- Probleme im Kern `denlab-core` oder in der Weboberfläche,
+- Probleme im Kern `denlab` oder in der Weboberfläche,
 - Probleme in der Veröffentlichung (Releases, Projektseite, Workflows).

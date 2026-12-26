@@ -1,0 +1,114 @@
+# Kommandozeile und Dienst
+
+> 🇬🇧 English version: [cli.md](cli.md)
+
+`denlab` ist ein einziges Programm: Es ist die Kommandozeile und mit
+`denlab serve` der Dienst. Nur der Dienst spricht mit den Geräten. Ein Befehl,
+der ihn braucht, startet ihn im Hintergrund.
+
+> [!WARNING]
+> „Alle Ausgänge aus“ (`all-off`) ist **kein Not-Aus**. Es braucht einen
+> funktionierenden Rechner, eine Verbindung und ein funktionierendes Gerät und
+> ersetzt keinen Schutz in Hardware. Wo Menschen gefährdet sind, muss getrennte
+> Hardware abschalten.
+
+## Ohne Gerät ausprobieren
+
+```sh
+export DENLAB_SETUP=examples/simulated.yaml
+denlab set supply --voltage "5 V" --current "1 A"
+denlab on supply
+denlab measure supply --json
+denlab all-off
+denlab stop
+```
+
+## Befehle
+
+| Befehl | Wirkung |
+| --- | --- |
+| `denlab status [NAME]` | zeigt den Zustand aller Geräte oder eines Geräts |
+| `denlab measure NAME` | misst Spannung und Strom sofort |
+| `denlab set NAME --voltage "5 V" --current "100 mA"` | stellt einen oder beide Werte ein |
+| `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
+| `denlab all-off` | schaltet alle Ausgänge des Aufbaus ab |
+| `denlab release NAME` | gibt die Bedienung am Gerät frei |
+| `denlab check` | prüft die Aufbau-Datei |
+| `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
+| `denlab serve` | führt den Dienst in diesem Terminal aus |
+| `denlab stop` | schaltet alle Ausgänge ab und beendet den Dienst |
+
+| Option | Variable | Bedeutung |
+| --- | --- | --- |
+| `--json` | | Ergebnis als JSON |
+| `--setup DATEI` | `DENLAB_SETUP` | Aufbau-Datei, sonst `denlab.yaml` im aktuellen Ordner |
+| `--port PORT` | `DENLAB_PORT` | Port des Dienstes auf diesem Rechner, sonst 7370 |
+| | `DENLAB_STATE_DIR` | Ordner für das Protokoll des Dienstes und Dateien der Treiber |
+
+## Exit-Codes
+
+| Code | Bedeutung |
+| --- | --- |
+| 0 | ausgeführt, beim Einstellen und Schalten vom Gerät bestätigt |
+| 1 | anderer Fehler |
+| 2 | falscher Aufruf, Wert ohne Einheit oder unbekanntes Gerät |
+| 3 | die Aufbau-Datei fehlt oder ist ungültig |
+| 4 | von DenLab abgelehnt, zum Beispiel wegen eines Limits |
+| 5 | vom Gerät nicht ausgeführt, oder sein Zustand ist unbekannt |
+| 6 | der Dienst startet nicht, antwortet nicht oder läuft mit einem anderen Aufbau |
+
+Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
+Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
+reagiert hat.
+
+## Aufbau-Datei
+
+Der Aufbau ist YAML oder JSON.
+[`schema/setup.schema.json`](../schema/setup.schema.json) beschreibt ihn, auch
+Editoren können dieses Schema nutzen.
+
+```yaml
+instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    limits:
+      voltage: 12 V   # ohne Angabe 60 V
+      current: 1 A    # ohne Angabe kein Limit
+      power: 10 W     # ohne Angabe kein Limit
+    simulation:       # nur für den Treiber "simulated"
+      load: 10 Ohm
+```
+
+Die Leistung wird als eingestellte Spannung mal eingestellter Strom geprüft,
+also als höchste Leistung, die die Werte zulassen. Eine geänderte Datei gilt
+nach `denlab stop`.
+
+## Was der Dienst von selbst tut
+
+- **Verbinden** ändert nichts am Gerät. Ist ein Ausgang schon eingeschaltet und
+  über einem Limit, gibt es eine Warnung.
+- **Einschalten:** Der Dienst prüft zuerst die Sollwerte am Gerät gegen die
+  Limits. Der Treiber setzt dann OVP und OCP auf die Limits, liest die
+  Sollwerte zurück und schaltet ein.
+- **Verbindung verloren oder Treiber ausgefallen:** Der Zustand ist unbekannt,
+  der Dienst versucht diesen Ausgang abzuschalten und schaltet alle anderen
+  ab. Danach versucht er alle 2 Sekunden, sich neu zu verbinden.
+- **Dienst ausgefallen:** Jeder Treiber schaltet seinen Ausgang nach 1 Sekunde
+  ab.
+- **Beenden**, auch mit Strg+C, schaltet zuerst alle Ausgänge ab.
+
+## REST-Schnittstelle
+
+Die Kommandozeile benutzt diese Schnittstelle. Sie nimmt nur Verbindungen von
+diesem Rechner an und keine von Webseiten. Werte sind in Volt, Ampere und Watt.
+
+| Adresse | Wirkung |
+| --- | --- |
+| `GET /api/v1/service` | Version und Aufbau |
+| `GET /api/v1/status` | alle Geräte |
+| `GET /api/v1/instruments/NAME` | ein Gerät |
+| `POST /api/v1/instruments/NAME/read` | sofort messen |
+| `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
+| `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
+| `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |

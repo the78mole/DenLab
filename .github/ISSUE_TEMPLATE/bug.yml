@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: DenLab version
-      description: The command denlab-core --version shows it.
+      description: The command denlab --version shows it.
     validations:
       required: true
   - type: dropdown

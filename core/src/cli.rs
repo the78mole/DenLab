@@ -1,0 +1,566 @@
+//! Command line. Commands go through the service and start it if needed.
+//!
+//! @relation(OPS-001, OPS-003, INS-002, scope=file)
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use clap::{Args, Parser, Subcommand};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::service::{Connection, Error, ErrorKind, InstrumentView};
+use crate::setup::{self, Class, SetupFile};
+use crate::units::{Ampere, Volt, Watt};
+
+const DEFAULT_PORT: &str = "7370";
+const DEFAULT_SETUP: &str = "denlab.yaml";
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than the service waits for a driver that is starting.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Starts a program on Windows without a window and without Ctrl+C from this
+/// one: CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP.
+#[cfg(windows)]
+pub const BACKGROUND: u32 = 0x0800_0000 | 0x0000_0200;
+
+/// Exit codes, documented in `docs/cli.md`. clap uses 2 for a wrong call.
+///
+/// @relation(OPS-002, scope=class)
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+pub enum Exit {
+    Other = 1,
+    Usage = 2,
+    Setup = 3,
+    Rejected = 4,
+    NotCarriedOut = 5,
+    Service = 6,
+}
+
+struct Failure(Exit, String);
+
+impl Failure {
+    fn new(exit: Exit, message: impl fmt::Display) -> Self {
+        Self(exit, message.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<T, Failure>;
+
+/// Operates lab instruments. The commands use a service, which they start in
+/// the background if it is not running.
+#[derive(Parser)]
+#[command(name = "denlab", arg_required_else_help = true)]
+struct Cli {
+    #[command(flatten)]
+    options: Options,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Options {
+    /// Setup file [default: denlab.yaml in the current folder]
+    #[arg(long, global = true, env = "DENLAB_SETUP", value_name = "FILE")]
+    setup: Option<PathBuf>,
+    /// Port of the service on this computer
+    #[arg(long, global = true, env = "DENLAB_PORT", default_value = DEFAULT_PORT)]
+    port: u16,
+    /// Show results and errors as JSON
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the service in this terminal
+    Serve,
+    /// Switch off all outputs and stop the service
+    Stop,
+    /// Show the state of all instruments or of one
+    Status { instrument: Option<String> },
+    /// Measure voltage and current now
+    Measure { instrument: String },
+    /// Set voltage, current or both
+    Set {
+        instrument: String,
+        /// Voltage with unit, such as "5 V"
+        #[arg(long, required_unless_present = "current")]
+        voltage: Option<Volt>,
+        /// Highest current with unit, such as "100 mA"
+        #[arg(long)]
+        current: Option<Ampere>,
+    },
+    /// Switch on the output
+    On { instrument: String },
+    /// Switch off the output
+    Off { instrument: String },
+    /// Switch off all outputs of the setup
+    ///
+    /// This is NO emergency stop. It needs a working computer, connection and
+    /// instrument, and does not replace protection in hardware.
+    AllOff,
+    /// Unlock the controls on the instrument
+    Release { instrument: String },
+    /// Check the setup file
+    Check,
+    /// Show the JSON Schema of the setup file
+    Schema,
+    /// Run a driver that DenLab contains. The service calls this.
+    #[command(hide = true)]
+    Driver {
+        name: String,
+        #[arg(value_parser = ["run", "switch-off"])]
+        mode: String,
+    },
+}
+
+pub fn main() -> ExitCode {
+    // Not by clap, because the output is JSON.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("{}", crate::version_json());
+        return ExitCode::SUCCESS;
+    }
+    let cli = Cli::parse();
+    if let Command::Driver { name, mode } = &cli.command {
+        return match name.as_str() {
+            "simulated" => crate::driver::main::<crate::mock::Simulated>(Class::PowerSupply, mode),
+            _ => {
+                eprintln!("There is no driver \"{name}\"");
+                ExitCode::from(Exit::Usage as u8)
+            }
+        };
+    }
+    match run(&cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Failure(exit, message)) => {
+            if message.is_empty() {
+                // Already shown.
+            } else if cli.options.json {
+                let error = serde_json::json!({ "error": { "message": message } });
+                println!("{error}");
+            } else {
+                eprintln!("Error: {message}");
+            }
+            ExitCode::from(exit as u8)
+        }
+    }
+}
+
+fn run(cli: &Cli) -> Result<()> {
+    let options = &cli.options;
+    let client = Client::new(options);
+    match &cli.command {
+        Command::Driver { .. } => unreachable!("handled in main"),
+        Command::Serve => return serve(options),
+        Command::Schema => print!("{}", setup::schema()),
+        Command::Check => {
+            let file = read_setup(&setup_path(options))?;
+            let names: Vec<_> = file.setup.instruments.keys().collect();
+            show(
+                options,
+                &serde_json::json!({ "valid": true, "instruments": names }),
+                || {
+                    println!("{} is valid", file.path.display());
+                },
+            );
+        }
+        Command::Stop => stop(options, &client)?,
+        Command::AllOff => {
+            // Whatever the setup in this folder is: all outputs off.
+            if client.info()?.is_none() {
+                client.start(options)?;
+            }
+            off_results(options, client.post("/api/v1/all-off")?)?;
+        }
+        Command::Status { instrument: None } => {
+            client.ensure(options)?;
+            let status: Status = client.get("/api/v1/status")?;
+            show(options, &status, || {
+                println!("Setup: {}", status.service.setup.display());
+                status.instruments.iter().for_each(print_instrument);
+            });
+        }
+        Command::Status {
+            instrument: Some(name),
+        } => {
+            client.ensure(options)?;
+            show_instrument(options, &client.get(&address(name, ""))?);
+        }
+        Command::Measure { instrument } => {
+            client.ensure(options)?;
+            show_instrument(options, &client.post(&address(instrument, "/read"))?);
+        }
+        Command::Set {
+            instrument,
+            voltage,
+            current,
+        } => {
+            client.ensure(options)?;
+            let values = SetValues {
+                volt: voltage.map(|v| v.0),
+                ampere: current.map(|a| a.0),
+            };
+            show_instrument(options, &client.set(&address(instrument, "/set"), &values)?);
+        }
+        Command::On { instrument } => {
+            client.ensure(options)?;
+            // @relation(SAF-015, scope=line)
+            let before: InstrumentView = client.get(&address(instrument, ""))?;
+            if before.info.is_some_and(|info| info.output_stays_on) {
+                eprintln!("Note: the output of {instrument} stays on if its connection is lost.");
+            }
+            show_instrument(options, &client.post(&address(instrument, "/on"))?);
+        }
+        Command::Off { instrument } => {
+            client.ensure(options)?;
+            show_instrument(options, &client.post(&address(instrument, "/off"))?);
+        }
+        Command::Release { instrument } => {
+            client.ensure(options)?;
+            show_instrument(options, &client.post(&address(instrument, "/release"))?);
+        }
+    }
+    Ok(())
+}
+
+fn address(instrument: &str, action: &str) -> String {
+    // Other characters cannot be in a name, but in an address they would have
+    // a meaning.
+    let name: String = instrument
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("/api/v1/instruments/{name}{action}")
+}
+
+fn setup_path(options: &Options) -> PathBuf {
+    options.setup.clone().unwrap_or(DEFAULT_SETUP.into())
+}
+
+fn read_setup(path: &Path) -> Result<SetupFile> {
+    SetupFile::read(path).map_err(|e| Failure(Exit::Setup, e))
+}
+
+/// Folder for the log of the service and for files of the drivers.
+fn state_dir() -> Result<PathBuf> {
+    let variable = |name| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    variable("DENLAB_STATE_DIR")
+        .or_else(|| {
+            if cfg!(windows) {
+                Some(variable("LOCALAPPDATA")?.join("denlab"))
+            } else if cfg!(target_os = "macos") {
+                Some(variable("HOME")?.join("Library/Application Support/denlab"))
+            } else {
+                variable("XDG_STATE_HOME")
+                    .or_else(|| Some(variable("HOME")?.join(".local/state")))
+                    .map(|folder| folder.join("denlab"))
+            }
+        })
+        .and_then(|folder| std::path::absolute(folder).ok())
+        .ok_or_else(|| Failure::new(Exit::Other, "DENLAB_STATE_DIR is not set"))
+}
+
+fn serve(options: &Options) -> Result<()> {
+    let path = setup_path(options);
+    // Checked here too, for the exit code.
+    read_setup(&path)?;
+    let runtime = tokio::runtime::Runtime::new().map_err(|e| Failure::new(Exit::Other, e))?;
+    match runtime.block_on(crate::api::serve(&path, options.port, state_dir()?)) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Failure::new(
+            Exit::NotCarriedOut,
+            "at least one output may still be on",
+        )),
+        Err(error) => Err(Failure::new(Exit::Service, error)),
+    }
+}
+
+fn stop(options: &Options, client: &Client) -> Result<()> {
+    if client.info()?.is_none() {
+        show(options, &OffResults { outputs: vec![] }, || {
+            println!("The service is not running");
+        });
+        return Ok(());
+    }
+    let result = off_results(options, client.post("/api/v1/stop")?);
+    // The next command must not reach the service that is just ending.
+    let deadline = Instant::now() + START_TIMEOUT;
+    while client.info().is_ok_and(|info| info.is_some()) {
+        if Instant::now() > deadline {
+            return Err(Failure::new(Exit::Service, "the service does not end"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    result
+}
+
+struct Client {
+    agent: ureq::Agent,
+    base: String,
+}
+
+impl Client {
+    fn new(options: &Options) -> Self {
+        let config = ureq::Agent::config_builder()
+            // The service is on this computer, so never through a proxy.
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .build();
+        Self {
+            agent: config.into(),
+            base: format!("http://127.0.0.1:{}", options.port),
+        }
+    }
+
+    /// The running service, or `None` if there is none.
+    fn info(&self) -> Result<Option<ServiceInfo>> {
+        let other = || {
+            let message = format!("{} is used by another program", self.base);
+            Failure(Exit::Service, message)
+        };
+        match self
+            .agent
+            .get(format!("{}/api/v1/service", self.base))
+            .call()
+        {
+            Ok(mut response) => match response.body_mut().read_json::<ServiceInfo>() {
+                Ok(info) if info.name == "denlab" => Ok(Some(info)),
+                _ => Err(other()),
+            },
+            Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                Ok(None)
+            }
+            Err(ureq::Error::ConnectionFailed) => Ok(None),
+            Err(_) => Err(other()),
+        }
+    }
+
+    /// Starts the service if needed. If it runs with another setup, the same
+    /// name could mean another instrument, so that is an error.
+    fn ensure(&self, options: &Options) -> Result<()> {
+        let Some(info) = self.info()? else {
+            return self.start(options);
+        };
+        let path = setup_path(options);
+        if options.setup.is_some() || path.exists() {
+            let wanted = read_setup(&path)?.path;
+            if wanted != info.setup {
+                return Err(Failure(
+                    Exit::Service,
+                    format!(
+                        "the service is running with {} instead of {}. \"denlab stop\" stops it.",
+                        info.setup.display(),
+                        wanted.display()
+                    ),
+                ));
+            }
+        }
+        if info.setup_changed {
+            eprintln!(
+                "Warning: {} has changed since the service was started. \
+                 It applies after \"denlab stop\".",
+                info.setup.display()
+            );
+        }
+        Ok(())
+    }
+
+    /// Starts the service in the background.
+    ///
+    /// @relation(OPS-009, scope=function)
+    fn start(&self, options: &Options) -> Result<()> {
+        let error = |e: std::io::Error| Failure(Exit::Service, format!("cannot start: {e}"));
+        let setup = read_setup(&setup_path(options))?.path;
+        let folder = state_dir()?;
+        std::fs::create_dir_all(&folder).map_err(error)?;
+        let log = folder.join(format!("service-{}.log", options.port));
+        let file = std::fs::File::create(&log).map_err(error)?;
+        let mut command = Process::new(std::env::current_exe().map_err(error)?);
+        command
+            .arg("serve")
+            .arg("--setup")
+            .arg(setup)
+            .args(["--port", &options.port.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(file);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        {
+            std::os::windows::process::CommandExt::creation_flags(&mut command, BACKGROUND);
+            keep_output();
+        }
+        let mut service = command.spawn().map_err(error)?;
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            // Also if another command has just started one.
+            if self.info()?.is_some() {
+                return Ok(());
+            }
+            let ended = service.try_wait().map_err(error)?.is_some();
+            if ended || Instant::now() > deadline {
+                let text = std::fs::read_to_string(&log).unwrap_or_default();
+                let reason = text.lines().last().unwrap_or("no reason given");
+                return Err(Failure(
+                    Exit::Service,
+                    format!(
+                        "the service does not start: {reason} (see {})",
+                        log.display()
+                    ),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.answer(self.agent.get(format!("{}{path}", self.base)).call())
+    }
+
+    fn post<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let request = self.agent.post(format!("{}{path}", self.base));
+        self.answer(request.send_empty())
+    }
+
+    fn set<T: DeserializeOwned>(&self, path: &str, values: &SetValues) -> Result<T> {
+        let request = self.agent.post(format!("{}{path}", self.base));
+        self.answer(request.send_json(values))
+    }
+
+    fn answer<T: DeserializeOwned>(
+        &self,
+        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<T> {
+        let service = |e: ureq::Error| Failure(Exit::Service, format!("{}: {e}", self.base));
+        let mut response = response.map_err(service)?;
+        let success = response.status().is_success();
+        let mut body: Value = response.body_mut().read_json().map_err(service)?;
+        if !success {
+            let error: Error = serde_json::from_value(body["error"].take())
+                .map_err(|e| Failure::new(Exit::Service, e))?;
+            let exit = match error.kind {
+                ErrorKind::UnknownInstrument => Exit::Usage,
+                ErrorKind::Rejected => Exit::Rejected,
+                ErrorKind::NotCarriedOut => Exit::NotCarriedOut,
+            };
+            return Err(Failure(exit, error.message));
+        }
+        serde_json::from_value(body).map_err(|e| Failure::new(Exit::Service, e))
+    }
+}
+
+/// Otherwise the service would inherit the output of this command, and a
+/// program that reads it would wait until the service ends.
+#[cfg(windows)]
+fn keep_output() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both functions accept any handle, also a missing one, and
+        // only the flag for inheriting changes.
+        unsafe { SetHandleInformation(GetStdHandle(handle), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+fn show<T: Serialize>(options: &Options, value: &T, text: impl FnOnce()) {
+    if options.json {
+        let json = serde_json::to_string_pretty(value).expect("the result is valid JSON");
+        println!("{json}");
+    } else {
+        text();
+    }
+}
+
+fn show_instrument(options: &Options, view: &InstrumentView) {
+    show(options, view, || print_instrument(view));
+}
+
+fn print_instrument(view: &InstrumentView) {
+    let connection = match view.connection {
+        Connection::Connecting => "connecting",
+        Connection::Connected => "connected",
+        Connection::Lost => "not connected, state unknown",
+        Connection::Rejected => "driver rejected, state unknown",
+    };
+    println!("{} ({}): {connection}", view.name, view.class);
+    if let Some(error) = &view.error {
+        println!("  {error}");
+    }
+    if let Some(state) = &view.state {
+        let regulation = state.regulation.as_deref().unwrap_or_default();
+        println!(
+            "  Output:   {} {regulation}",
+            if state.output_on { "on" } else { "off" }
+        );
+        if let Some(tripped) = &state.tripped {
+            println!("  Tripped:  {tripped}");
+        }
+        println!(
+            "  Set:      {}, {}",
+            Volt(state.set_volt),
+            Ampere(state.set_ampere)
+        );
+        println!(
+            "  Measured: {}, {}, {}",
+            Volt(state.volt),
+            Ampere(state.ampere),
+            Watt(state.watt)
+        );
+        if state.controls_locked {
+            println!(
+                "  Controls: locked, \"denlab release {}\" unlocks them",
+                view.name
+            );
+        }
+    }
+    let limits = &view.limits;
+    print!("  Limits:   {}", Volt(limits.volt));
+    if let Some(ampere) = limits.ampere {
+        print!(", {}", Ampere(ampere));
+    }
+    if let Some(watt) = limits.watt {
+        print!(", {}", Watt(watt));
+    }
+    println!();
+    if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
+        println!("  Note:     the output stays on if the connection is lost");
+    }
+    for warning in &view.warnings {
+        println!("  WARNING:  {warning}");
+    }
+}
+
+fn off_results(options: &Options, results: OffResults) -> Result<()> {
+    show(options, &results, || {
+        for output in &results.outputs {
+            let state = if output.off { "off" } else { "NOT CONFIRMED" };
+            println!("{}: {state}, {}", output.name, output.detail);
+        }
+    });
+    match results.outputs.iter().all(|output| output.off) {
+        true => Ok(()),
+        // With --json, the results already say it.
+        false if options.json => Err(Failure::new(Exit::NotCarriedOut, "")),
+        false => Err(Failure::new(
+            Exit::NotCarriedOut,
+            "at least one output may still be on",
+        )),
+    }
+}

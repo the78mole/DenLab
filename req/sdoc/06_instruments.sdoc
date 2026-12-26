@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 92ad3bb6d2bb4eb4936e13e1ffdfbe8e
 UID: INS-001
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Instrument classes
 STATEMENT: >>>
@@ -78,7 +78,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3beb99da89b04c0893cc67a61a1fd64f
 UID: INS-003
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Drivers as separate processes
 STATEMENT: >>>
@@ -102,7 +102,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f214f1730a6043a487878db96772bbde
 UID: INS-004
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Drivers in any language
 STATEMENT: >>>
@@ -268,7 +268,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f3f7bf1125ff4282918fb0593b3d38d1
 UID: INS-011
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Mock drivers
 STATEMENT: >>>
@@ -294,7 +294,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 0285935a1967431dbf51ce7910c0c98c
 UID: INS-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Show and release remote control
 STATEMENT: >>>
@@ -403,7 +403,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e530d0f0c3a14e12b09a078b59df5b11
 UID: INS-016
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Read back set values
 STATEMENT: >>>

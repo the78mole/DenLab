@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Version von DenLab
-      description: Der Befehl denlab-core --version zeigt sie an.
+      description: Der Befehl denlab --version zeigt sie an.
     validations:
       required: true
   - type: dropdown
