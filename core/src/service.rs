@@ -883,6 +883,11 @@ impl Service {
         views
     }
 
+    /// The current state, also of instruments that are still connecting.
+    pub fn views(&self) -> Vec<InstrumentView> {
+        self.instruments.values().map(|i| i.view()).collect()
+    }
+
     pub async fn status_of(&self, name: &str) -> Result<InstrumentView> {
         Ok(self.settle(self.instrument(name)?).await)
     }

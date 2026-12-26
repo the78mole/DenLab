@@ -79,7 +79,11 @@ struct Options {
 #[derive(Subcommand)]
 enum Command {
     /// Run the service in this terminal
-    Serve,
+    Serve {
+        /// Do not offer the web UI
+        #[arg(long)]
+        no_web: bool,
+    },
     /// Switch off all outputs and stop the service
     Stop,
     /// Show the state of all instruments or of one
@@ -157,7 +161,7 @@ fn run(cli: &Cli) -> Result<()> {
     let client = Client::new(options);
     match &cli.command {
         Command::Driver { .. } => unreachable!("handled in main"),
-        Command::Serve => return serve(options),
+        Command::Serve { no_web } => return serve(options, !no_web),
         Command::Schema => print!("{}", setup::schema()),
         Command::Check => {
             let file = read_setup(&setup_path(options))?;
@@ -273,12 +277,12 @@ fn state_dir() -> Result<PathBuf> {
         .ok_or_else(|| Failure::new(Exit::Other, "DENLAB_STATE_DIR is not set"))
 }
 
-fn serve(options: &Options) -> Result<()> {
+fn serve(options: &Options, web: bool) -> Result<()> {
     let path = setup_path(options);
     // Checked here too, for the exit code.
     read_setup(&path)?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| Failure::new(Exit::Other, e))?;
-    match runtime.block_on(crate::api::serve(&path, options.port, state_dir()?)) {
+    match runtime.block_on(crate::api::serve(&path, options.port, state_dir()?, web)) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Failure::new(
             Exit::NotCarriedOut,

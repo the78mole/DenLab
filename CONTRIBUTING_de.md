@@ -56,8 +56,10 @@ pip install -r requirements-dev.txt -e drivers/python
 pytest tests drivers/python/tests
 ```
 
-`npm run dev` in `web` startet die Weboberfläche und lädt sie bei Änderungen
-neu.
+`npm run dev` in `web` baut die Weboberfläche nach jeder Änderung neu. Ein
+Debug-Build von `denlab serve` liefert sie aus `web/dist` unter
+<http://localhost:7370> aus; lade die Seite neu, um die Änderung zu sehen. Ein
+Release-Build enthält die Dateien, führe davor also `npm run build` aus.
 
 Für die Arbeit an den Anforderungen:
 

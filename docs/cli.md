@@ -3,8 +3,8 @@
 > 🇩🇪 Deutsche Fassung: [cli_de.md](cli_de.md)
 
 `denlab` is one program: it is the command line and, with `denlab serve`, the
-service. Only the service talks to the instruments. A command that needs it
-starts it in the background.
+service with the [web UI](#web-ui). Only the service talks to the instruments. A
+command that needs it starts it in the background.
 
 > [!WARNING]
 > "All Outputs Off" is **no emergency stop**. It needs a working computer,
@@ -34,7 +34,7 @@ denlab stop
 | `denlab release NAME` | unlocks the controls on the instrument |
 | `denlab check` | checks the setup file |
 | `denlab schema` | shows the JSON Schema of the setup file |
-| `denlab serve` | runs the service in this terminal |
+| `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
 | `denlab stop` | switches off all outputs and stops the service |
 
 | Option | Variable | Meaning |
@@ -43,6 +43,21 @@ denlab stop
 | `--setup FILE` | `DENLAB_SETUP` | setup file, otherwise `denlab.yaml` in the current folder |
 | `--port PORT` | `DENLAB_PORT` | port of the service on this computer, otherwise 7370 |
 | | `DENLAB_STATE_DIR` | folder for the log of the service and files of the drivers |
+
+## Web UI
+
+While the service is running, it offers the web UI at <http://localhost:7370>
+on this computer. There is a panel for every instrument in the setup:
+
+- It shows measurements, CV or CC, a protection that has tripped, and warnings.
+  They follow the instrument without reloading, also when the command line or
+  someone else has changed something.
+- Set values can be entered as `5`, `3,3 V` or `100 mA` and apply with **Set**
+  or Enter. **On** is only possible when no entered value is waiting.
+- **Off** and **All Outputs Off** are always possible, also while another
+  command is still running.
+- Without a connection to the service, the panels disappear, because the state
+  of the outputs is unknown. They come back by themselves.
 
 ## Exit codes
 
@@ -108,8 +123,9 @@ the values allow. A changed file applies after `denlab stop`.
 
 ## REST interface
 
-The command line uses this interface. It only accepts connections from this
-computer, and none from web pages. Values are in volts, amperes and watts.
+The command line and the web UI use this interface. It only accepts connections
+from this computer, and none from other web pages. Values are in volts, amperes
+and watts.
 
 | Address | Effect |
 | --- | --- |
@@ -120,3 +136,4 @@ computer, and none from web pages. Values are in volts, amperes and watts.
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
+| `GET /api/v1/live` | WebSocket: sends all instruments after a change, at most every 0.1 s and at least every 0.5 s |
