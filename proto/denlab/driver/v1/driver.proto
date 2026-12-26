@@ -102,10 +102,12 @@ message SwitchOn {
   // must not switch on if the instrument has other ones (INS-016).
   double set_volt = 1;
   double set_ampere = 2;
-  // Thresholds for OVP and OCP. The driver sets them before it switches on, if
-  // the instrument has such thresholds (SAF-003).
+  // Thresholds for OVP, OCP and OPP. The driver sets them before it switches
+  // on, if the instrument has such thresholds (SAF-003). If one is above what
+  // the instrument can do, the driver uses the highest possible one.
   optional double ovp_volt = 3;
   optional double ocp_ampere = 4;
+  optional double opp_watt = 5;
 }
 
 // Has priority: the driver answers all requests that are still waiting with

@@ -78,6 +78,18 @@ instruments:
       load: 10 Ohm
 ```
 
+A driver for a real instrument is a command, for example
+`driver: [denlab-fnirsi-dps-150]` (see
+[Drivers in Python](../drivers/python/README.md)). `connection` tells it which
+instrument to use, with exactly one of these:
+
+```yaml
+    connection:
+      serial_number: "0123456789AB"  # regardless of the port
+      # usb_slot: 1-4.2              # without a unique serial number
+      # port: /dev/ttyUSB0           # or COM3
+```
+
 The power is checked as set voltage times set current, the highest power that
 the values allow. A changed file applies after `denlab stop`.
 
@@ -86,7 +98,7 @@ the values allow. A changed file applies after `denlab stop`.
 - **Connecting** changes nothing on the instrument. If an output is already on
   and above a limit, there is a warning.
 - **Switching on:** the service first checks the set values on the instrument
-  against the limits. The driver then sets OVP and OCP to the limits, reads the
+  against the limits. The driver then sets OVP, OCP and OPP to the limits, reads the
   set values back and switches on.
 - **Connection lost or driver failed:** the state is unknown, the service tries
   to switch off this output and switches off all others. Then it tries to

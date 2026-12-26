@@ -37,7 +37,7 @@ Der Dienst hängt ein weiteres Argument an:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ-Adresse des Dienstes (nur bei `run`) |
 | `DENLAB_DRIVER_TOKEN` | Geheimnis, an dem der Dienst den Treiber erkennt; es muss die Identität des DEALER-Sockets sein (nur bei `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers und `simulation` |
+| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau |
 
 ## Ablauf
 
@@ -59,12 +59,16 @@ Der Dienst hängt ein weiteres Argument an:
   `switch-off`.
 - **Sollwerte zurücklesen.** Vergleiche sie vor dem Einschalten mit den Werten
   in `SwitchOn` und schalte nicht ein, wenn sie abweichen.
-- **OVP und OCP** werden beim Einschalten gesetzt, nicht beim Verbinden.
+- **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.
 
-Für Treiber in Rust erledigt [`core/src/driver.rs`](../core/src/driver.rs) das
-alles. [`core/src/mock.rs`](../core/src/mock.rs) ist ein Beispiel.
+Zwei Bibliotheken erledigen das alles:
+
+- Python: [`drivers/python`](../drivers/python/README_de.md), mit dem Treiber
+  für das FNIRSI DPS-150 als Beispiel
+- Rust: [`core/src/driver.rs`](../core/src/driver.rs), mit
+  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel
 
 ## Fehler simulieren
 

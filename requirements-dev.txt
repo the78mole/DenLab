@@ -1,5 +1,7 @@
-# Tools for tests.
+# Tools for tests. The tests of the drivers also need "-e drivers/python".
 pytest==9.2.0
 coverage==7.18.0
 # Reads the JUnit files for the overview page (tools/build_site.py).
 defusedxml==0.7.1
+# Generates the messages of the driver protocol (drivers/python/generate.sh).
+grpcio-tools==1.86.1

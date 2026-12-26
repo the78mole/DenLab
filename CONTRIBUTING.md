@@ -50,8 +50,8 @@ You need Rust (stable), Node.js 26 and Python 3.
 ```sh
 cargo test
 (cd web && npm ci && npm test && npm run build)
-pip install -r requirements-dev.txt
-pytest tests
+pip install -r requirements-dev.txt -e drivers/python
+pytest tests drivers/python/tests
 ```
 
 `npm run dev` in `web` starts the web UI with live reload.
@@ -135,7 +135,7 @@ workflow should be green:
 
 - `cargo test --locked` passes
 - in `web`: `npm ci`, `npm test` and `npm run build` pass
-- `pytest tests` passes
+- `pytest tests drivers/python/tests` passes
 - for changes to the requirements or to `@relation` markers:
   `strictdoc export . --output-dir output`
 

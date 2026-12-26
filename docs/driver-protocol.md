@@ -36,7 +36,7 @@ The service adds one more argument:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
 | `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver and `simulation` |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup |
 
 ## Course
 
@@ -57,12 +57,16 @@ The service adds one more argument:
   starts `switch-off`.
 - **Read back set values.** Before switching on, compare them with the values
   in `SwitchOn`, and do not switch on if they differ.
-- **OVP and OCP** are set when switching on, not when connecting.
+- **OVP, OCP and OPP** are set when switching on, not when connecting.
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then
   switches off the other outputs too.
 
-For drivers in Rust, [`core/src/driver.rs`](../core/src/driver.rs) does all
-this. [`core/src/mock.rs`](../core/src/mock.rs) is an example.
+Two libraries do all this:
+
+- Python: [`drivers/python`](../drivers/python/README.md), with the driver for
+  the FNIRSI DPS-150 as example
+- Rust: [`core/src/driver.rs`](../core/src/driver.rs), with
+  [`core/src/mock.rs`](../core/src/mock.rs) as example
 
 ## Simulate errors
 

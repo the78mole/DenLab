@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: eb210dda963f466f8a8bd51bd9c985fe
 UID: MOD-006
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Identify an instrument by its serial number
 STATEMENT: >>>
@@ -169,7 +169,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4405a746dbde40f19aa85abeae102c67
 UID: MOD-009
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Identify an instrument by its USB slot
 STATEMENT: >>>

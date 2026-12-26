@@ -15,8 +15,9 @@ Geräten, die Oberfläche läuft im Browser.
 
 **Stand:** In Entwicklung. Der Dienst und die Kommandozeile bedienen ein
 simuliertes Netzgerät, siehe [Kommandozeile und Dienst](docs/cli_de.md).
-Treiber für echte Geräte fehlen noch, und die Weboberfläche zeigt nur eine
-leere Startseite. Was DenLab können soll, beschreiben die
+Für das [FNIRSI DPS-150](drivers/python/README_de.md) gibt es einen ersten
+Treiber für ein echtes Gerät. Die Weboberfläche zeigt nur eine leere
+Startseite. Was DenLab können soll, beschreiben die
 [Anforderungen](https://the78mole.github.io/DenLab/requirements/).
 
 ## Aufbau
@@ -25,6 +26,7 @@ leere Startseite. Was DenLab können soll, beschreiben die
 | --- | --- |
 | [`core`](core) | Programm `denlab` in Rust: Dienst, Kommandozeile und simuliertes Netzgerät |
 | [`proto`](proto) | Nachrichten zwischen Dienst und Treibern, siehe [Treiberprotokoll](docs/driver-protocol_de.md) |
+| [`drivers/python`](drivers/python) | Treiber in Python |
 | [`schema`](schema) | JSON-Schema der Aufbau-Datei |
 | [`examples`](examples) | Beispiel für einen Aufbau |
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
@@ -49,9 +51,9 @@ npm test
 npm run dev
 cd ..
 
-# Werkzeuge
-pip install -r requirements-dev.txt
-pytest tests
+# Werkzeuge und Treiber in Python
+pip install -r requirements-dev.txt -e drivers/python
+pytest tests drivers/python/tests
 ```
 
 ## Versionen und Releases

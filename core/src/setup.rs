@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -23,7 +22,7 @@ pub const DEFAULT_VOLTAGE_LIMIT: Volt = Volt(60.0);
 #[schemars(title = "DenLab setup")]
 pub struct Setup {
     /// The instruments by name.
-    #[serde(deserialize_with = "unique_names")]
+    #[serde(deserialize_with = "unique_instruments")]
     #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
     pub instruments: BTreeMap<String, Instrument>,
 }
@@ -36,9 +35,33 @@ pub struct Instrument {
     /// The service rejects every set value above a limit.
     #[serde(default)]
     pub limits: Limits,
+    /// How the driver finds the instrument.
+    #[serde(
+        default,
+        deserialize_with = "stated_connection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Connection")]
+    pub connection: Option<Connection>,
     /// What the driver "simulated" simulates. Other drivers ignore it.
     #[serde(default)]
     pub simulation: Simulation,
+}
+
+/// How a driver finds its instrument: exactly one of these.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Connection {
+    /// Serial number of the instrument, regardless of the port.
+    #[serde(deserialize_with = "filled")]
+    SerialNumber(String),
+    /// USB slot, such as "1-4.2". For instruments without a unique serial
+    /// number.
+    #[serde(deserialize_with = "filled")]
+    UsbSlot(String),
+    /// Serial port, such as "/dev/ttyUSB0" or "COM3".
+    #[serde(deserialize_with = "filled")]
+    Port(String),
 }
 
 /// Kind of an instrument. It determines what DenLab can do with it.
@@ -135,16 +158,41 @@ fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option
     T::deserialize(d).map(Some)
 }
 
+/// The parser expects a YAML tag for an enum otherwise.
+fn stated_connection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Connection>, D::Error> {
+    serde_yaml_ng::with::singleton_map::deserialize(d).map(Some)
+}
+
+/// With an empty text, a driver might use any instrument that it finds.
+fn filled<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    struct Visitor;
+    impl serde::de::Visitor<'_> for Visitor {
+        type Value = String;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a text")
+        }
+        fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<String, E> {
+            match text.trim() {
+                "" => Err(E::custom("the connection is empty")),
+                _ => Ok(text.to_string()),
+            }
+        }
+    }
+    // As a visitor, so that the error gets the line of the value.
+    deserializer.deserialize_str(Visitor)
+}
+
 /// Without this, the last of two instruments with the same name would win, and
 /// with it its limits.
-fn unique_names<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    struct Visitor<T>(PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
-        type Value = BTreeMap<String, T>;
+///
+/// Two names for the same instrument would be two drivers with different
+/// limits.
+fn unique_instruments<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, Instrument>, D::Error> {
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = BTreeMap<String, Instrument>;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
             f.write_str("instruments by name")
         }
@@ -152,9 +200,19 @@ where
             self,
             mut m: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut map = BTreeMap::new();
+            let mut map = BTreeMap::<String, Instrument>::new();
             while let Some(name) = m.next_key_seed(NewName(&map))? {
-                map.insert(name, m.next_value()?);
+                let new: Instrument = m.next_value()?;
+                let same = |old: &Instrument| {
+                    new.connection.is_some()
+                        && (&old.driver, &old.connection) == (&new.driver, &new.connection)
+                };
+                if let Some((other, _)) = map.iter().find(|(_, old)| same(old)) {
+                    return Err(serde::de::Error::custom(format!(
+                        "\"{name}\" has the same connection as \"{other}\""
+                    )));
+                }
+                map.insert(name, new);
             }
             if map.is_empty() {
                 return Err(serde::de::Error::custom("there is no instrument"));
@@ -162,7 +220,7 @@ where
             Ok(map)
         }
     }
-    deserializer.deserialize_map(Visitor(PhantomData))
+    deserializer.deserialize_map(Visitor)
 }
 
 /// Reads the name of an instrument that is not in the map yet. Names are used
@@ -279,6 +337,24 @@ mod tests {
         assert_eq!(supply.limits.current, Some(Ampere(0.5)));
     }
 
+    /// @relation(MOD-006, MOD-009, scope=function)
+    #[test]
+    fn instrument_is_named_by_serial_number_or_usb_slot() {
+        for (text, connection) in [
+            (
+                "serial_number: \"0012\"",
+                Connection::SerialNumber("0012".into()),
+            ),
+            ("usb_slot: 1-4.2", Connection::UsbSlot("1-4.2".into())),
+        ] {
+            let setup = read(&format!(
+                "instruments:\n  supply:\n    class: PowerSupply\n    driver: [x]\n    connection: {{{text}}}\n"
+            ))
+            .unwrap();
+            assert_eq!(setup.instruments["supply"].connection, Some(connection));
+        }
+    }
+
     /// @relation(MOD-002, MOD-005, scope=function)
     #[test]
     fn error_names_file_line_and_reason() {
@@ -298,6 +374,9 @@ mod tests {
                 6,
                 "a value with the unit A",
             ),
+            ("    connection: {slot: 1-1}\n", 5, "unknown variant `slot`"),
+            ("    connection: {port: COM3, usb_slot: 1-1}\n", 5, ""),
+            ("    connection: {port: \"\"}\n", 5, "connection is empty"),
             (&start["instruments:\n".len()..], 5, "used twice"),
         ] {
             let error = read(&format!("{start}{rest}")).unwrap_err();
@@ -313,6 +392,8 @@ mod tests {
             "instruments: {supply: {class: PowerSupply, driver: other}}",
             "instruments: {supply: {class: PowerSupply, driver: []}}",
             "instruments: {supply: {class: PowerSupply}}",
+            "instruments: {a: {class: PowerSupply, driver: [x], connection: {port: p}}, \
+             b: {class: PowerSupply, driver: [x], connection: {port: p}}}",
             "instruments: [",
             "",
         ] {

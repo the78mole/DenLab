@@ -261,6 +261,7 @@ fn protection_is_set_directly_before_switching_on() {
     let instrument = lab.instrument("supply");
     assert_eq!(instrument.ovp_volt, Some(12.0));
     assert_eq!(instrument.ocp_ampere, Some(1.0));
+    assert_eq!(instrument.opp_watt, Some(10.0));
 }
 
 /// @relation(INS-016, OPS-002, scope=function)
