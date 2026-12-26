@@ -529,10 +529,10 @@ main.bench > .note {
   background: var(--warning-ground);
 }
 
-.device .message.quiet {
-  padding-inline: 0;
-  color: light-dark(#4b5551, #98a39f);
-  background: none;
+.case > small {
+  grid-column: 1 / -1;
+  margin-top: -0.75rem;
+  color: #c9d0cd;
 }
 
 .dut {

@@ -23,7 +23,7 @@ pub const DEFAULT_VOLTAGE_LIMIT: Volt = Volt(60.0);
 pub struct Setup {
     /// The instruments by name.
     #[serde(deserialize_with = "unique_instruments")]
-    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$", "not": {"const": "dut"}}))]
     pub instruments: BTreeMap<String, Instrument>,
     /// The device under test.
     #[serde(default)]

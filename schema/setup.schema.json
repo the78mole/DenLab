@@ -33,6 +33,9 @@
       },
       "minProperties": 1,
       "propertyNames": {
+        "not": {
+          "const": "dut"
+        },
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       }
     }

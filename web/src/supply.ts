@@ -1,13 +1,37 @@
-import { useState, type FormEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from "react";
 
 import { parse } from "./quantity";
 import { command, type Instrument } from "./service";
 
+/** What the user has entered but not set yet. `null`: nothing. */
+interface Draft {
+  volt: string | null;
+  ampere: string | null;
+}
+export type Drafts = Record<string, Draft>;
+const NOTHING: Draft = { volt: null, ampere: null };
+
+/** By instrument, so that all views show and check the same entries. */
+export const DraftsContext = createContext<
+  [Drafts, Dispatch<SetStateAction<Drafts>>]
+>([{}, () => {}]);
+
 /** Entries and commands for one power supply, the same in every view. */
 export function useSupply({ name, state }: Instrument) {
-  // What the user has entered but not set yet.
-  const [volt, setVolt] = useState<string | null>(null);
-  const [ampere, setAmpere] = useState<string | null>(null);
+  const [drafts, setDrafts] = useContext(DraftsContext);
+  const { volt, ampere } = drafts[name] ?? NOTHING;
+  const change = (update: (now: Draft) => Partial<Draft>) =>
+    setDrafts((all) => {
+      const now = all[name] ?? NOTHING;
+      return { ...all, [name]: { ...now, ...update(now) } };
+    });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,32 +48,33 @@ export function useSupply({ name, state }: Instrument) {
       setError((reason as Error).message);
     }
   }
-  async function change(action: () => Promise<unknown>) {
+  async function runAlone(action: () => Promise<unknown>) {
     setBusy(true);
     await run(action);
     setBusy(false);
   }
   function discard() {
-    setVolt(null);
-    setAmpere(null);
+    change(() => NOTHING);
     setError(null);
   }
   function set(event: FormEvent) {
     event.preventDefault();
     if (busy || !entered || !state || !valid) return;
-    void change(async () => {
+    void runAlone(async () => {
       await command(name, "set", { volt: voltValue, ampere: ampereValue });
       // Keeps what was entered in the meantime.
-      setVolt((now) => (now === volt ? null : now));
-      setAmpere((now) => (now === ampere ? null : now));
+      change((now) => ({
+        volt: now.volt === volt ? null : now.volt,
+        ampere: now.ampere === ampere ? null : now.ampere,
+      }));
     });
   }
 
   return {
     volt,
     ampere,
-    enterVolt: setVolt,
-    enterAmpere: setAmpere,
+    enterVolt: (volt: string | null) => change(() => ({ volt })),
+    enterAmpere: (ampere: string | null) => change(() => ({ ampere })),
     voltInvalid: voltValue === null,
     ampereInvalid: ampereValue === null,
     entered,
@@ -60,9 +85,9 @@ export function useSupply({ name, state }: Instrument) {
     canSwitchOn: !busy && !!state && !state.output_on && !entered,
     set,
     discard,
-    on: () => change(() => command(name, "on")),
+    on: () => runAlone(() => command(name, "on")),
     // Always possible, also while another command is still running.
     off: () => run(() => command(name, "off")),
-    release: () => change(() => command(name, "release")),
+    release: () => runAlone(() => command(name, "release")),
   };
 }

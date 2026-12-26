@@ -112,7 +112,13 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
       >
         <Controls showInteractive={false} />
       </ReactFlow>
-      {details && <Details instrument={details} close={() => setOpen(null)} />}
+      {details && (
+        <Details
+          key={details.name}
+          instrument={details}
+          close={() => setOpen(null)}
+        />
+      )}
     </>
   );
 }
@@ -235,17 +241,14 @@ function Device({ data }: NodeProps<DeviceNode>) {
             Set
           </button>
         </form>
+        {info?.output_stays_on && (
+          <small>Output stays on if the connection is lost.</small>
+        )}
       </div>
-      {messages.length > 0 ? (
+      {messages.length > 0 && (
         <p className="message" role="alert">
           {messages.join(" ")}
         </p>
-      ) : (
-        info?.output_stays_on && (
-          <p className="message quiet">
-            Output stays on if the connection is lost.
-          </p>
-        )
       )}
       {JACKS.map(({ terminal, top }) => (
         <Handle
@@ -263,7 +266,9 @@ function Device({ data }: NodeProps<DeviceNode>) {
 
 /** Stylised circuit board. */
 function Dut({ data }: NodeProps<DutNode>) {
-  const powered = data.supplies.some((supply) => supply.state?.output_on);
+  // Whether current flows depends on the whole circuit, so it only tells what
+  // the outputs do.
+  const on = data.supplies.some((supply) => supply.state?.output_on);
   const unknown = data.supplies.some((supply) => !supply.state);
   return (
     <article className="dut" aria-label="Device under test">
@@ -281,8 +286,8 @@ function Dut({ data }: NodeProps<DutNode>) {
           </li>
         ))}
       </ul>
-      <p className="led" data-on={powered}>
-        {powered ? "Supplied" : unknown ? "Unknown" : "Not supplied"}
+      <p className="led" data-on={on}>
+        {on ? "Output on" : unknown ? "Unknown" : "Outputs off"}
       </p>
       {data.pads.map(({ terminal, top }) => (
         <div key={terminal}>

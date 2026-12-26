@@ -14,7 +14,7 @@ test("a net of many terminals becomes cables to one of them", () => {
       supply: ["a.+", "dut.VIN"],
     },
   });
-  expect(cables.map(({ id, to }) => `${id} ${to.part}.${to.terminal}`)).toEqual([
+  expect(cables.map(({ net, id, to }) => `${net} ${id} ${to.part}.${to.terminal}`)).toEqual([
     "ground a.- dut.J1.2",
     "ground b.- dut.J1.2",
     "relay b.+ dut.RELAY",

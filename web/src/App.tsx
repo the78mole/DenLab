@@ -9,6 +9,7 @@ import {
   useSetup,
   type OffResult,
 } from "./service";
+import { DraftsContext, type Drafts } from "./supply";
 
 /**
  * Web UI: the setup as a test bench, or a panel for every instrument.
@@ -18,14 +19,16 @@ import {
 export function App() {
   const instruments = useInstruments();
   const service = useServiceInfo(instruments !== null);
-  const setup = useSetup(instruments !== null);
+  const { answer: setup, error } = useSetup(instruments !== null);
+  const drafts = useState<Drafts>({});
   const [chosen, setChosen] = useState<"bench" | "panels" | null>(null);
   // The panels are easier to use on a small screen.
   const connected = !!setup && Object.keys(setup.connections).length > 0;
-  const view =
+  const wanted =
     chosen ?? (connected && window.innerWidth >= 900 ? "bench" : "panels");
+  const view = setup ? wanted : "panels";
   return (
-    <>
+    <DraftsContext value={drafts}>
       <header className="top">
         <h1>DenLab</h1>
         {service && (
@@ -41,6 +44,7 @@ export function App() {
               key={name}
               type="button"
               aria-pressed={view === name}
+              disabled={name === "bench" && !setup}
               onClick={() => setChosen(name)}
             >
               {name === "bench" ? "Test bench" : "Panels"}
@@ -49,7 +53,10 @@ export function App() {
         </div>
         <AllOff someOn={!!instruments?.some((i) => i.state?.output_on)} />
       </header>
-      <main className={instruments && setup && view === "bench" ? "bench" : ""}>
+      {error && !setup && (
+        <p className="warning">The test bench is not available: {error}</p>
+      )}
+      <main className={instruments && view === "bench" ? "bench" : ""}>
         {instruments === null ? (
           <p className="warning" role="alert">
             No connection to the service. The state of all outputs is unknown.
@@ -64,7 +71,7 @@ export function App() {
           ))
         )}
       </main>
-    </>
+    </DraftsContext>
   );
 }
 

@@ -84,7 +84,11 @@ beforeEach(() => {
     if (address.pathname === "/api/v1/service") {
       return Response.json({ version: "1", setup: "/lab.yaml", setup_changed: true });
     }
-    if (address.pathname === "/api/v1/setup") return Response.json(setup);
+    if (address.pathname === "/api/v1/setup") {
+      return "error" in setup
+        ? Response.json(setup, { status: 500 })
+        : Response.json(setup);
+    }
     const body = options.body ? JSON.parse(String(options.body)) : null;
     requests.push([`${options.method} ${address.pathname}`, body]);
     return answer();
@@ -316,12 +320,12 @@ test("the test bench shows and operates the setup", async () => {
   within(dut).getByText("Board");
   within(dut).getByText("VIN");
   within(dut).getByText("GND");
-  within(dut).getByText("Not supplied");
+  within(dut).getByText("Outputs off");
 
   await click("On");
   expect(requests.at(-1)![0]).toBe("POST /api/v1/instruments/supply/on");
   send(supply({ output_on: true, volt: 5, ampere: 0.5, regulation: "CV" }));
-  within(dut).getByText("Supplied");
+  within(dut).getByText("Output on");
   within(dut).getByText("supply: 5.00 V, 0.500 A");
   expect(button("On").getAttribute("aria-pressed")).toBe("true");
   // Once more would be a second command for an output that is on.
@@ -346,8 +350,10 @@ test("a device on the bench shows that its output stays on", async () => {
   setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   const info = { ...supply().info!, output_stays_on: true };
-  send(supply({}, { info }));
+  // Also next to another message.
+  send(supply({}, { info, warnings: ["15 V is above the limit"] }));
   await screen.findByText("Output stays on if the connection is lost.");
+  screen.getByText("15 V is above the limit");
 });
 
 test("a double click opens all settings of a device", async () => {
@@ -366,4 +372,34 @@ test("a double click opens all settings of a device", async () => {
   within(dialog).getByText("Limits: 12 V, 1 A");
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("all views share what is entered", async () => {
+  withLayout();
+  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  render(<App />);
+  send(supply(), supply({}, { name: "second" }));
+  await screen.findByRole("article", { name: "supply" });
+  fireEvent.change(screen.getAllByRole("textbox", { name: "Voltage in V" })[0]!, {
+    target: { value: "9" },
+  });
+  await click("Panels");
+  const panel = (name: string) => within(screen.getByRole("region", { name }));
+  const volt = (name: string) =>
+    panel(name).getByRole<HTMLInputElement>("textbox", { name: "Voltage in V" });
+  const on = (name: string) =>
+    panel(name).getByRole<HTMLButtonElement>("button", { name: "On" });
+  expect(volt("supply").value).toBe("9");
+  expect(on("supply").disabled).toBe(true);
+  expect(volt("second").value).toBe("5");
+  expect(on("second").disabled).toBe(false);
+});
+
+test("without the connections the panels stay and tell why", async () => {
+  setup = { error: { message: "broken" } };
+  render(<App />);
+  send(supply());
+  await screen.findByText("The test bench is not available: broken");
+  expect(button("Test bench").disabled).toBe(true);
+  screen.getByRole("region", { name: "supply" });
 });

@@ -1,7 +1,7 @@
 /** Where the parts of a setup are on the test bench and what joins them. */
 import type { Instrument, Setup } from "./service";
 
-export const DEVICE = { width: 400, height: 300, gap: 56 };
+export const DEVICE = { width: 400, height: 320, gap: 56 };
 export const DUT_WIDTH = 300;
 const DUT_X = DEVICE.width + 220;
 const PAD_TOP = 70;
@@ -62,7 +62,8 @@ export function layout(
     const hub = terminals.find(({ part }) => part === "dut") ?? terminals[0]!;
     for (const from of terminals) {
       if (from === hub) continue;
-      const id = `${net} ${from.part}.${from.terminal}`;
+      // A terminal belongs to one net only.
+      const id = `${from.part}.${from.terminal}`;
       cables.push({ id, net, from, to: hub });
     }
   }

@@ -118,36 +118,46 @@ export function useInstruments(): Instrument[] | null {
 
 /** Version and setup of the service, or `null` as long as it is unknown. */
 export const useServiceInfo = (connected: boolean) =>
-  useAnswer<ServiceInfo>("service", connected);
+  useAnswer<ServiceInfo>("service", connected).answer;
 
-/** What is connected to what, or `null` as long as it is unknown. */
+/** What is connected to what, or why it is unknown. */
 export const useSetup = (connected: boolean) =>
   useAnswer<Setup>("setup", connected);
 
-function useAnswer<T>(path: string, connected: boolean): T | null {
+function useAnswer<T>(path: string, connected: boolean) {
   const [answer, setAnswer] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!connected) return;
     let ended = false;
-    const read = () =>
-      request<T>(path).then(
+    let timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const now = await request<T>(path);
+        if (ended) return;
         // The same object as long as nothing changes, so that nothing is
         // drawn again.
-        (now) =>
-          ended ||
-          setAnswer((old) =>
-            JSON.stringify(old) === JSON.stringify(now) ? old : now,
-          ),
-        () => {}, // The live values show that the service is gone.
-      );
+        setAnswer((old) =>
+          JSON.stringify(old) === JSON.stringify(now) ? old : now,
+        );
+        setError(null);
+      } catch (reason) {
+        if (ended) return;
+        setError((reason as Error).message);
+      }
+      // Only now, so that no answer overtakes another one.
+      timer = setTimeout(read, INFO_INTERVAL);
+    };
     void read();
-    const interval = setInterval(read, INFO_INTERVAL);
     return () => {
       ended = true;
-      clearInterval(interval);
+      clearTimeout(timer);
+      // The next service may run with another setup.
+      setAnswer(null);
+      setError(null);
     };
   }, [path, connected]);
-  return answer;
+  return { answer, error };
 }
 
 /** Sends a command. Fails with the reason in words. */
