@@ -76,7 +76,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 08b8205ef80645c1aeab6a670441a194
 UID: ARCH-003
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: User interface with web technology
 STATEMENT: >>>
@@ -248,7 +248,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1972f7893d204afcbd8888e44efd6fe4
 UID: ARCH-010
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: REST and WebSocket for the clients
 STATEMENT: >>>

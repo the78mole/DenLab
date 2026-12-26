@@ -2,9 +2,10 @@
 
 > 🇬🇧 English version: [cli.md](cli.md)
 
-`denlab` ist ein einziges Programm: Es ist die Kommandozeile und mit
-`denlab serve` der Dienst. Nur der Dienst spricht mit den Geräten. Ein Befehl,
-der ihn braucht, startet ihn im Hintergrund.
+`denlab` ist ein einziges Programm: Es ist die Kommandozeile und mit `denlab
+serve` der Dienst mit der [Weboberfläche](#weboberfläche). Nur der Dienst
+spricht mit den Geräten. Ein Befehl, der ihn braucht, startet ihn im
+Hintergrund.
 
 > [!WARNING]
 > „Alle Ausgänge aus“ (`all-off`) ist **kein Not-Aus**. Es braucht einen
@@ -35,7 +36,7 @@ denlab stop
 | `denlab release NAME` | gibt die Bedienung am Gerät frei |
 | `denlab check` | prüft die Aufbau-Datei |
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
-| `denlab serve` | führt den Dienst in diesem Terminal aus |
+| `denlab serve` | führt den Dienst in diesem Terminal aus, mit `--no-web` ohne Weboberfläche |
 | `denlab stop` | schaltet alle Ausgänge ab und beendet den Dienst |
 
 | Option | Variable | Bedeutung |
@@ -44,6 +45,23 @@ denlab stop
 | `--setup DATEI` | `DENLAB_SETUP` | Aufbau-Datei, sonst `denlab.yaml` im aktuellen Ordner |
 | `--port PORT` | `DENLAB_PORT` | Port des Dienstes auf diesem Rechner, sonst 7370 |
 | | `DENLAB_STATE_DIR` | Ordner für das Protokoll des Dienstes und Dateien der Treiber |
+
+## Weboberfläche
+
+Solange der Dienst läuft, bietet er auf diesem Rechner unter
+<http://localhost:7370> die Weboberfläche an. Für jedes Gerät im Aufbau gibt es
+ein Bedienfeld:
+
+- Es zeigt Messwerte, CV oder CC, eine ausgelöste Schutzfunktion und Warnungen.
+  Sie folgen dem Gerät ohne Neuladen, auch wenn die Kommandozeile oder jemand
+  anderes etwas geändert hat.
+- Sollwerte lassen sich als `5`, `3,3 V` oder `100 mA` eingeben und gelten nach
+  **Set** oder der Eingabetaste. **On** geht nur, wenn kein eingegebener Wert
+  mehr wartet.
+- **Off** und **All Outputs Off** gehen immer, auch während ein anderer Befehl
+  noch läuft.
+- Ohne Verbindung zum Dienst verschwinden die Bedienfelder, weil der Zustand der
+  Ausgänge unbekannt ist. Sie kommen von selbst wieder.
 
 ## Exit-Codes
 
@@ -112,8 +130,9 @@ nach `denlab stop`.
 
 ## REST-Schnittstelle
 
-Die Kommandozeile benutzt diese Schnittstelle. Sie nimmt nur Verbindungen von
-diesem Rechner an und keine von Webseiten. Werte sind in Volt, Ampere und Watt.
+Kommandozeile und Weboberfläche benutzen diese Schnittstelle. Sie nimmt nur
+Verbindungen von diesem Rechner an und keine von anderen Webseiten. Werte sind
+in Volt, Ampere und Watt.
 
 | Adresse | Wirkung |
 | --- | --- |
@@ -124,3 +143,4 @@ diesem Rechner an und keine von Webseiten. Werte sind in Volt, Ampere und Watt.
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
+| `GET /api/v1/live` | WebSocket: sendet alle Geräte nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |

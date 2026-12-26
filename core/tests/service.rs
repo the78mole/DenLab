@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use denlab_core::mock::{self, Instrument};
 use serde_json::Value;
+use tungstenite::client::IntoClientRequest;
 
 const ONE: &str = "instruments:
   supply:
@@ -53,6 +54,11 @@ impl Lab {
 
     fn state(&self) -> PathBuf {
         self.directory.path().join("state")
+    }
+
+    /// Folder with the files of the web UI.
+    fn web(&self) -> PathBuf {
+        self.directory.path().join("web")
     }
 
     fn run(&self, arguments: &[&str]) -> Output {
@@ -99,7 +105,13 @@ impl Lab {
     }
 
     fn serve(&self) -> Child {
-        let child = self.command(&["serve"]).stderr(Stdio::null()).spawn();
+        self.serve_with(&[])
+    }
+
+    fn serve_with(&self, options: &[&str]) -> Child {
+        let mut command = self.command(&["serve"]);
+        command.args(options).env("DENLAB_WEB_DIR", self.web());
+        let child = command.stderr(Stdio::null()).spawn();
         let deadline = Instant::now() + Duration::from_secs(10);
         while TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).is_err() {
             assert!(Instant::now() < deadline, "the service does not start");
@@ -129,6 +141,32 @@ impl Lab {
         started.elapsed()
     }
 
+    /// Reads an address and returns status line, headers and content.
+    fn get(&self, path: &str) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).unwrap();
+        let host = format!("Host: 127.0.0.1:{}", self.port);
+        let request = format!("GET {path} HTTP/1.1\r\n{host}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    /// Opens the WebSocket with the live values the way a browser does.
+    fn live(&self, origin: &str) -> tungstenite::Result<Live> {
+        let mut request =
+            format!("ws://127.0.0.1:{}/api/v1/live", self.port).into_client_request()?;
+        let origin = origin.parse().unwrap();
+        request.headers_mut().insert("Origin", origin);
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        match tungstenite::client(request, stream) {
+            Ok((socket, _)) => Ok(Live(socket)),
+            Err(tungstenite::HandshakeError::Failure(error)) => Err(error),
+            Err(error) => panic!("{error}"),
+        }
+    }
+
     /// Sends a request with any headers and returns the status line.
     fn http(&self, headers: &str) -> String {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).unwrap();
@@ -139,6 +177,28 @@ impl Lab {
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
         answer.lines().next().unwrap_or_default().to_string()
+    }
+}
+
+struct Live(tungstenite::WebSocket<TcpStream>);
+
+impl Live {
+    fn next(&mut self) -> Value {
+        let message = self.0.read().unwrap();
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    /// Waits for a message in which the first instrument fulfils this.
+    #[track_caller]
+    fn until(&mut self, condition: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let view = self.next()["instruments"][0].take();
+            if condition(&view) {
+                return view;
+            }
+        }
+        panic!("no such message");
     }
 }
 
@@ -414,6 +474,83 @@ fn web_pages_cannot_use_the_service() {
     assert!(lab.http("Host: example.com\r\n").contains("403"));
     let foreign = format!("{own}Origin: https://example.com\r\n");
     assert!(lab.http(&foreign).contains("403"));
+    // Another program on this computer that also delivers web pages.
+    let other = format!("{own}Origin: http://127.0.0.1:1\r\n");
+    assert!(lab.http(&other).contains("403"));
+    let same = format!("Origin: http://127.0.0.1:{}\r\n", lab.port);
+    let two = format!("{own}{same}Origin: https://example.com\r\n");
+    assert!(lab.http(&two).contains("403"));
+    // Browsers let foreign pages open a WebSocket.
+    match lab.live("https://example.com") {
+        Err(tungstenite::Error::Http(answer)) => assert_eq!(answer.status(), 403),
+        _ => panic!("a foreign page gets the live values"),
+    }
+    // The web UI itself.
+    let web = format!("{own}Origin: http://127.0.0.1:{}\r\n", lab.port);
+    assert!(lab.http(&web).contains("200"));
+}
+
+/// @relation(ARCH-010, INS-002, OPS-005, scope=function)
+#[test]
+fn live_values_arrive_without_a_request() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    let mut live = lab.live(&format!("http://127.0.0.1:{}", lab.port)).unwrap();
+    let view = live.until(|view| view["connection"] == "connected" && !view["state"].is_null());
+    assert_eq!(view["name"], "supply");
+    assert_eq!(view["state"]["output_on"], false);
+    // What another client does, such as the command line.
+    lab.switch_on(&["supply"]);
+    let view = live.until(|view| view["state"]["output_on"] == true);
+    assert_eq!(view["state"]["set_volt"], 5.0);
+    live.until(|view| view["state"]["regulation"] == "CC");
+
+    // An open web UI does not keep the service from ending.
+    lab.ok(&["stop"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while service.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the service does not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// @relation(ARCH-003, OPS-003, scope=function)
+#[test]
+fn service_delivers_the_web_ui_unless_switched_off() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    assert!(lab.get("/").contains("404"));
+    std::fs::create_dir_all(lab.web().join("assets")).unwrap();
+    std::fs::write(lab.web().join("index.html"), "the page").unwrap();
+    std::fs::write(lab.web().join("assets/app.js"), "the script").unwrap();
+    let page = lab.get("/");
+    assert!(
+        page.contains("200 OK") && page.ends_with("the page"),
+        "{page}"
+    );
+    assert!(page.contains("content-type: text/html"), "{page}");
+    let socket = format!("connect-src 'self' ws://127.0.0.1:{};", lab.port);
+    assert!(page.contains(&socket), "{page}");
+    let script = lab.get("/assets/app.js");
+    assert!(script.contains("content-type: text/javascript"), "{script}");
+    assert!(script.ends_with("the script"), "{script}");
+    for path in [
+        "/../denlab.yaml",
+        "/assets/../../denlab.yaml",
+        "//etc/passwd",
+        "/none",
+    ] {
+        let answer = lab.get(path);
+        assert!(answer.contains("404 Not Found"), "{path}: {answer}");
+    }
+    lab.ok(&["stop"]);
+    service.wait().unwrap();
+
+    let mut service = lab.serve_with(&["--no-web"]);
+    assert!(lab.get("/").contains("404 Not Found"));
+    assert_eq!(lab.ok(&["status"])["instruments"][0]["name"], "supply");
+    lab.ok(&["stop"]);
+    service.wait().unwrap();
 }
 
 /// @relation(MOD-002, OPS-002, scope=function)

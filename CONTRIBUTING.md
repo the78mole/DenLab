@@ -54,7 +54,10 @@ pip install -r requirements-dev.txt -e drivers/python
 pytest tests drivers/python/tests
 ```
 
-`npm run dev` in `web` starts the web UI with live reload.
+`npm run dev` in `web` builds the web UI again after every change. A debug build
+of `denlab serve` delivers it from `web/dist` at <http://localhost:7370>; reload
+the page to see the change. A release build contains the files, so run
+`npm run build` before it.
 
 For working on the requirements:
 

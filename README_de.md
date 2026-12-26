@@ -13,11 +13,12 @@ Hand über Kommandozeile oder Weboberfläche zu steuern und Tests zu
 automatisieren. Der Kern läuft auf Hardware nahe am Prüfling (DUT) und an den
 Geräten, die Oberfläche läuft im Browser.
 
-**Stand:** In Entwicklung. Der Dienst und die Kommandozeile bedienen ein
-simuliertes Netzgerät, siehe [Kommandozeile und Dienst](docs/cli_de.md).
-Es gibt [Treiber](drivers/python/README_de.md) für das FNIRSI DPS-150 und, noch
-nicht mit einem echten Gerät getestet, für das EA-PS 2084-10B. Die Weboberfläche zeigt nur eine leere
-Startseite. Was DenLab können soll, beschreiben die
+**Stand:** In Entwicklung. Der Dienst, die Kommandozeile und eine einfache
+Weboberfläche bedienen ein simuliertes Netzgerät, siehe
+[Kommandozeile und Dienst](docs/cli_de.md). Es gibt
+[Treiber](drivers/python/README_de.md) für das FNIRSI DPS-150 und, noch nicht
+mit einem echten Gerät getestet, für das EA-PS 2084-10B. Was DenLab können soll,
+beschreiben die
 [Anforderungen](https://the78mole.github.io/DenLab/requirements/).
 
 ## Aufbau
@@ -48,8 +49,9 @@ cargo run -- stop
 cd web
 npm ci
 npm test
-npm run dev
+npm run build
 cd ..
+cargo run -- --setup examples/simulated.yaml serve  # http://localhost:7370
 
 # Werkzeuge und Treiber in Python
 pip install -r requirements-dev.txt -e drivers/python

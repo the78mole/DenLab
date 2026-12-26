@@ -13,11 +13,11 @@ manually via CLI or web UI, and automate tests. The core runs on hardware
 close to the device under test (DUT) and the instruments, the user interface
 runs in the browser.
 
-**Status:** In development. The service and the command line operate a
-simulated power supply, see [Command line and service](docs/cli.md). There
-are [drivers](drivers/python/README.md) for the FNIRSI DPS-150 and, not tested
-with a real instrument yet, for the EA-PS 2084-10B. The web UI only shows an empty
-start page. What DenLab is meant to do is described in the
+**Status:** In development. The service, the command line and a simple web UI
+operate a simulated power supply, see [Command line and service](docs/cli.md).
+There are [drivers](drivers/python/README.md) for the FNIRSI DPS-150 and, not
+tested with a real instrument yet, for the EA-PS 2084-10B. What DenLab is meant
+to do is described in the
 [requirements](https://the78mole.github.io/DenLab/requirements/).
 
 ## Layout
@@ -48,8 +48,9 @@ cargo run -- stop
 cd web
 npm ci
 npm test
-npm run dev
+npm run build
 cd ..
+cargo run -- --setup examples/simulated.yaml serve  # http://localhost:7370
 
 # Tools and drivers in Python
 pip install -r requirements-dev.txt -e drivers/python

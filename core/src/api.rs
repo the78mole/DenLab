@@ -1,4 +1,5 @@
-//! REST interface of the service (`docs/cli.md` lists the addresses).
+//! REST and WebSocket interface of the service (`docs/cli.md` lists the
+//! addresses).
 //!
 //! @relation(ARCH-010, scope=file)
 
@@ -8,6 +9,7 @@ use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
@@ -39,6 +41,18 @@ pub struct Status {
     pub service: ServiceInfo,
     pub instruments: Vec<InstrumentView>,
 }
+
+/// Message on `GET /api/v1/live`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Live {
+    pub instruments: Vec<InstrumentView>,
+}
+
+/// How often clients get new values at most.
+const LIVE_INTERVAL: Duration = Duration::from_millis(100);
+/// Without a change, they get a message after this time anyway. So they notice
+/// if the service hangs.
+const LIVE_REPEAT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -153,9 +167,80 @@ async fn stop(State(app): State<App>) -> Json<OffResults> {
     Json(OffResults { outputs })
 }
 
-/// Rejects requests that a web page in the browser of the user could send: a
-/// foreign page has an `Origin`, and one that redirects its own name to this
-/// computer has a foreign `Host`.
+/// Sends the state of all instruments whenever it has changed.
+///
+/// @relation(ARCH-010, OPS-005, scope=function)
+async fn live(State(app): State<App>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| send_live(app.service, socket))
+}
+
+async fn send_live(service: Arc<Service>, mut socket: WebSocket) {
+    let mut interval = tokio::time::interval(LIVE_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last = (String::new(), tokio::time::Instant::now());
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                let live = Live { instruments: service.views() };
+                let text = serde_json::to_string(&live).expect("a view is valid JSON");
+                if text == last.0 && last.1.elapsed() < LIVE_REPEAT {
+                    continue;
+                }
+                last = (text.clone(), tokio::time::Instant::now());
+                if socket.send(Message::Text(text.into())).await.is_err() {
+                    return;
+                }
+            }
+            // Clients send nothing. This notices when they go away.
+            message = socket.recv() => {
+                if !matches!(message, Some(Ok(_))) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Files of the web UI.
+///
+/// @relation(ARCH-003, OPS-003, scope=function)
+async fn web_file(request: Request) -> Response {
+    // Older browsers do not count the WebSocket as part of 'self'.
+    // `only_local` has checked the host.
+    let host = request.headers().get(header::HOST);
+    let host = host.and_then(|host| host.to_str().ok()).unwrap_or_default();
+    let policy =
+        format!("default-src 'self'; connect-src 'self' ws://{host}; frame-ancestors 'none'");
+    let name = request.uri().path().trim_start_matches('/');
+    let name = if name.is_empty() { "index.html" } else { name };
+    match crate::web::file(name) {
+        Some(content) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    crate::web::content_type(name).to_string(),
+                ),
+                (header::CACHE_CONTROL, "no-cache".into()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
+                // Another page must not show the UI in a frame and lead the
+                // user to click on something in it.
+                (header::X_FRAME_OPTIONS, "DENY".into()),
+                (header::CONTENT_SECURITY_POLICY, policy),
+            ],
+            content,
+        )
+            .into_response(),
+        None if name == "index.html" => {
+            let message = "This program does not contain the web UI.";
+            (StatusCode::NOT_FOUND, message).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Rejects requests that a foreign web page in the browser of the user could
+/// send: it has another `Origin` than the service, and one that redirects its
+/// own name to this computer has a foreign `Host`.
 ///
 /// @relation(SAF-020, scope=function)
 async fn only_local(request: Request, next: Next) -> Response {
@@ -165,15 +250,21 @@ async fn only_local(request: Request, next: Next) -> Response {
         .and_then(|host| host.to_str().ok())
         .unwrap_or_default();
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
-    if !matches!(name, "127.0.0.1" | "localhost") || headers.contains_key(header::ORIGIN) {
+    let own = format!("http://{host}");
+    let foreign = headers
+        .get_all(header::ORIGIN)
+        .iter()
+        .any(|origin| origin.as_bytes() != own.as_bytes());
+    if !matches!(name, "127.0.0.1" | "localhost") || foreign {
         let message = "only programs on this computer may use the service";
         return (StatusCode::FORBIDDEN, message).into_response();
     }
     next.run(request).await
 }
 
-fn router(app: App) -> Router {
-    Router::new()
+fn router(app: App, web: bool) -> Router {
+    let router = Router::new()
+        .route("/api/v1/live", get(live))
         .route("/api/v1/service", get(service_info))
         .route("/api/v1/status", get(status))
         .route("/api/v1/all-off", post(all_off))
@@ -183,7 +274,12 @@ fn router(app: App) -> Router {
         .route("/api/v1/instruments/{name}/set", post(set))
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
-        .route("/api/v1/instruments/{name}/release", post(release))
+        .route("/api/v1/instruments/{name}/release", post(release));
+    let router = match web {
+        true => router.fallback(get(web_file)),
+        false => router,
+    };
+    router
         .layer(middleware::from_fn(only_local))
         .with_state(app)
 }
@@ -224,6 +320,7 @@ pub async fn serve(
     setup: &FilePath,
     port: u16,
     state_dir: PathBuf,
+    web: bool,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let setup = SetupFile::read(setup)?;
     // First of all: it fails if a service is already running, and then no
@@ -245,7 +342,7 @@ pub async fn serve(
     };
     let server = tokio::spawn(async move {
         let stopped = stop.clone();
-        axum::serve(listener, router(app))
+        axum::serve(listener, router(app, web))
             .with_graceful_shutdown(async move { stopped.notified().await })
             .await
     });
