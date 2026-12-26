@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 512cec0d5aa94621981948e392131ad7
 UID: OPS-003
-STATUS: Implemented
+STATUS: Verified
 STAGE: Base
 TITLE: Command line without web UI
 STATEMENT: >>>
@@ -97,7 +97,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2dcabc027b0f42408ddf900304d11ab3
 UID: OPS-004
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Panels from the setup
 STATEMENT: >>>
@@ -121,7 +121,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 401c2f64239448cea056e7b22ae06a9d
 UID: OPS-005
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Live values and status
 STATEMENT: >>>

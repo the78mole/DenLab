@@ -12,6 +12,7 @@ pub mod mock;
 pub mod service;
 pub mod setup;
 pub mod units;
+pub mod web;
 
 /// Messages between the service and a driver, generated from
 /// `proto/denlab/driver/v1/driver.proto`.

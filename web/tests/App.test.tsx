@@ -1,9 +1,289 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../src/App";
+import { STALE_AFTER, type Instrument, type SupplyState } from "../src/service";
 
-test("the start page shows the name", () => {
+/** Service that the test plays. */
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  onmessage: ((message: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  close = vi.fn();
+  constructor(readonly address: URL) {
+    FakeSocket.all.push(this);
+  }
+}
+
+const STATE: SupplyState = {
+  time: "2026-12-26T21:00:00.000Z",
+  output_on: false,
+  set_volt: 5,
+  set_ampere: 0.1,
+  volt: 0,
+  ampere: 0,
+  watt: 0,
+  regulation: null,
+  tripped: null,
+  controls_locked: false,
+};
+
+function supply(
+  state: Partial<SupplyState> | null = {},
+  rest: Partial<Instrument> = {},
+): Instrument {
+  return {
+    name: "supply",
+    class: "PowerSupply",
+    connection: "connected",
+    error: null,
+    info: {
+      manufacturer: "DenLab",
+      model: "Simulated",
+      serial_number: "1",
+      output_stays_on: false,
+    },
+    limits: { volt: 12, ampere: 1, watt: null },
+    state: state && { ...STATE, ...state },
+    warnings: [],
+    ...rest,
+  };
+}
+
+/** Requests to change something, and what the service answers to them. */
+let requests: [string, unknown][];
+let answer: () => Promise<Response> | Response;
+
+const send = (...instruments: Instrument[]) =>
+  act(() =>
+    FakeSocket.all.at(-1)!.onmessage!({ data: JSON.stringify({ instruments }) }),
+  );
+const button = (name: string) =>
+  screen.getByRole<HTMLButtonElement>("button", { name });
+const field = (name: string) =>
+  screen.getByRole<HTMLInputElement>("textbox", { name });
+const click = (name: string) => act(async () => button(name).click());
+const enter = (name: string, value: string) =>
+  fireEvent.change(field(name), { target: { value } });
+
+beforeEach(() => {
+  FakeSocket.all = [];
+  requests = [];
+  answer = () => Response.json({});
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("fetch", async (address: URL, options: RequestInit) => {
+    if (address.pathname === "/api/v1/service") {
+      return Response.json({ version: "1", setup: "/lab.yaml", setup_changed: true });
+    }
+    const body = options.body ? JSON.parse(String(options.body)) : null;
+    requests.push([`${options.method} ${address.pathname}`, body]);
+    return answer();
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** @relation(OPS-004, scope=function) */
+test("every instrument in the setup has a panel", async () => {
   render(<App />);
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("DenLab");
+  expect(FakeSocket.all[0]!.address.href).toBe("ws://localhost:3000/api/v1/live");
+  send(supply(), supply({}, { name: "second" }));
+  const panels = screen.getAllByRole("region");
+  expect(panels.map((p) => within(p).getByRole("heading").textContent)).toEqual([
+    "supply",
+    "second",
+  ]);
+  await screen.findByText(/\/lab.yaml.*changed since/);
+});
+
+/** @relation(OPS-005, scope=function) */
+test("measurements and status follow the messages", () => {
+  render(<App />);
+  send(supply());
+  const status = () =>
+    within(screen.getByRole("list", { name: "Status" }))
+      .queryAllByRole("listitem")
+      .map((item) => item.textContent);
+  expect(status()).toEqual([]);
+
+  send(supply({ output_on: true, volt: 4.9996, ampere: 0.05, regulation: "CV" }));
+  expect(screen.getByTestId("volt").textContent).toBe("5.000");
+  expect(screen.getByTestId("ampere").textContent).toBe("0.050");
+  expect(status()).toEqual(["CV"]);
+  expect(screen.getByText("on")).toBeTruthy();
+  send(supply({ output_on: true, regulation: "CC" }));
+  expect(status()).toEqual(["CC"]);
+  for (const protection of ["OVP", "OCP"]) {
+    send(supply({ tripped: protection }));
+    expect(status()).toEqual([protection]);
+    screen.getByText(`${protection} has switched off the output.`);
+  }
+});
+
+/** @relation(OPS-004, scope=function) */
+test("set values are sent and the output is switched", async () => {
+  render(<App />);
+  send(supply());
+  expect(field("Voltage in V").value).toBe("5");
+  enter("Voltage in V", "3,3");
+  // Otherwise the output would come on with the old value.
+  expect(button("On").disabled).toBe(true);
+  // A new measurement does not overwrite what is being entered.
+  send(supply({ volt: 0.001 }));
+  expect(field("Voltage in V").value).toBe("3,3");
+  await click("Set");
+  expect(requests).toEqual([["POST /api/v1/instruments/supply/set", { volt: 3.3 }]]);
+  send(supply({ set_volt: 3.3 }));
+  expect(field("Voltage in V").value).toBe("3.3");
+
+  await click("On");
+  expect(requests.at(-1)).toEqual(["POST /api/v1/instruments/supply/on", null]);
+  send(supply({ output_on: true }));
+  await click("Off");
+  expect(requests.at(-1)).toEqual(["POST /api/v1/instruments/supply/off", null]);
+});
+
+test("a wrong entry is not sent", () => {
+  render(<App />);
+  send(supply());
+  enter("Current in A", "5 V");
+  expect(button("Set").disabled).toBe(true);
+  fireEvent.submit(field("Current in A").form!);
+  screen.getByText("Not a value in A");
+  expect(requests).toEqual([]);
+  fireEvent.click(button("Discard"));
+  expect(field("Current in A").value).toBe("0.1");
+});
+
+test("a rejected value stays in the field with the reason", async () => {
+  render(<App />);
+  send(supply());
+  const error = { kind: "rejected", message: "20 V is above the limit of 12 V" };
+  answer = () => Response.json({ error }, { status: 422 });
+  enter("Voltage in V", "20");
+  await click("Set");
+  expect(screen.getByRole("alert").textContent).toBe(error.message);
+  expect(field("Voltage in V").value).toBe("20");
+});
+
+test("off is possible while another command is running", async () => {
+  render(<App />);
+  send(supply());
+  answer = () => new Promise(() => {});
+  await click("On");
+  expect(button("On").disabled).toBe(true);
+  await click("Off");
+  expect(requests.map(([path]) => path)).toEqual([
+    "POST /api/v1/instruments/supply/on",
+    "POST /api/v1/instruments/supply/off",
+  ]);
+});
+
+/** @relation(SAF-015, scope=function) */
+test("shows before switching on that the output stays on", () => {
+  render(<App />);
+  send(supply());
+  const note = /stays on if the connection/;
+  expect(screen.queryByText(note)).toBeNull();
+  const info = { ...supply().info!, output_stays_on: true };
+  send(supply({ output_on: false }, { info }));
+  screen.getByText(note);
+});
+
+/** @relation(SAF-014, scope=function) */
+test("warnings of the service are shown", () => {
+  render(<App />);
+  send(supply({ output_on: true }, { warnings: ["15 V is above the limit"] }));
+  screen.getByText("15 V is above the limit");
+});
+
+test("a value that is not a number does not break the panel", () => {
+  render(<App />);
+  send(supply({ volt: null, watt: null, set_volt: null }));
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  expect(field("Voltage in V").value).toBe("–");
+  expect(button("Off").disabled).toBe(false);
+});
+
+/** @relation(INS-012, scope=function) */
+test("locked controls are shown and released", async () => {
+  render(<App />);
+  send(supply());
+  expect(screen.queryByRole("button", { name: "Release" })).toBeNull();
+  send(supply({ controls_locked: true }));
+  await click("Release");
+  expect(requests).toEqual([["POST /api/v1/instruments/supply/release", null]]);
+});
+
+test("a lost instrument shows no old values but can be switched off", () => {
+  render(<App />);
+  send(supply({ output_on: true, volt: 5 }));
+  send(supply(null, { connection: "lost", error: "the cable is gone" }));
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  screen.getByText("Connection lost");
+  screen.getByText("the cable is gone. The output may still be on.");
+  expect(button("On").disabled).toBe(true);
+  expect(button("Off").disabled).toBe(false);
+});
+
+test("without messages the values disappear until the service is back", () => {
+  vi.useFakeTimers();
+  render(<App />);
+  send(supply({ output_on: true }));
+  act(() => vi.advanceTimersByTime(STALE_AFTER + 1));
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toMatch(/No connection/);
+  expect(button("All Outputs Off").disabled).toBe(false);
+  act(() => vi.advanceTimersByTime(1000));
+  expect(FakeSocket.all).toHaveLength(2);
+  send(supply());
+  screen.getByRole("region");
+});
+
+/** @relation(SAF-004, SAF-006, scope=function) */
+test("all outputs off reports what may still be on", async () => {
+  render(<App />);
+  send(supply());
+  screen.getByText(/No emergency stop/);
+  answer = () =>
+    Response.json({
+      outputs: [
+        { name: "supply", off: true, detail: "driver" },
+        { name: "second", off: false, detail: "no answer" },
+      ],
+    });
+  await click("All Outputs Off");
+  expect(requests).toEqual([["POST /api/v1/all-off", null]]);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("second may still be on: no answer");
+  answer = () => Promise.reject(new TypeError());
+  await click("All Outputs Off");
+  expect(status.textContent).toBe(
+    "Outputs may still be on. The service does not answer.",
+  );
+
+  vi.useFakeTimers();
+  answer = () => Response.json({ outputs: [{ name: "supply", off: true }] });
+  await click("All Outputs Off");
+  expect(status.textContent).toBe("All outputs are off.");
+  // It is wrong as soon as someone switches an output on.
+  send(supply({ output_on: true }));
+  expect(status.textContent).toBe("");
+  await click("All Outputs Off");
+  // The live values may arrive later than the answer.
+  send(supply({ output_on: false }));
+  expect(status.textContent).toBe("All outputs are off.");
+  act(() => vi.advanceTimersByTime(5000));
+  expect(status.textContent).toBe("");
 });
