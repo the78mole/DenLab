@@ -38,8 +38,9 @@ Good to know:
 - According to the manual, the buttons are locked while a computer is
   connected. `denlab release supply` is meant to unlock them. DenLab then reads
   the instrument only once per second and locks it for a moment each time.
-- After a protection has tripped, the instrument switches on again on request,
-  even if the cause remains.
+- After a protection has tripped, the instrument itself does not protect again
+  until this is reset. The driver takes care of that and otherwise refuses to
+  switch on. **This does not apply to the buttons on the instrument.**
 - The protocol comes from
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and own
   measurements, not from the manufacturer.

@@ -3,6 +3,7 @@
 @relation(INS-015, INS-006, scope=file)
 """
 
+import contextlib
 import time
 from types import SimpleNamespace
 
@@ -96,23 +97,35 @@ def test_controls_are_released(instrument, monkeypatch):
     assert driver.read().controls_locked
 
 
-def test_old_protection_is_not_reported(instrument):
+def test_protection_works_again_after_a_trip(instrument):
+    """@relation(SAF-003, scope=function)"""
     driver = connect(instrument)
+    driver.set(5.0, 1.0)
     driver.switch(True)
-    assert driver.read().tripped is None
     instrument.on, instrument.tripped = False, 1
     assert driver.read().tripped == "OVP"
-    # Switching off once more does not hide the reason.
-    driver.switch(False)
-    assert driver.read().tripped == "OVP"
+    # Switching on alone does not reset the trip, so the driver switches off
+    # before.
     driver.switch(True)
-    assert driver.read().tripped is None
+    state = driver.read()
+    assert (state.output_on, state.tripped) == (True, None)
     driver.switch(False)
-    assert driver.read().tripped is None
-    driver.switch(True)
-    driver.read()
-    instrument.on = False
-    assert driver.read().tripped == "OVP"
+    driver.set_protection(4.0, None, None)
+    for _ in range(2):
+        with contextlib.suppress(Refused):
+            driver.switch(True)
+        state = driver.read()
+        assert (state.output_on, state.tripped) == (False, "OVP")
+
+
+def test_output_does_not_stay_on_without_protection(instrument, monkeypatch):
+    """@relation(SAF-003, scope=function)"""
+    driver = connect(instrument)
+    instrument.tripped = 1
+    monkeypatch.setattr(type(instrument), "can_reset", property(lambda _: False, lambda _, value: None), raising=False)
+    with pytest.raises(Refused, match="still reports OVP"):
+        driver.switch(True)
+    assert not instrument.on
 
 
 def test_missing_instrument_is_lost(instrument):

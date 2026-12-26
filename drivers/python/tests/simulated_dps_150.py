@@ -2,8 +2,8 @@
 
 It behaves the way the real instrument was measured: set values are not
 acknowledged, some requests get no answer, nothing answers without a session,
-measurements arrive without a request, a protection that has tripped stays in
-the state, and the output stays on when the connection ends.
+measurements arrive without a request, a protection that has tripped does not
+trip again until it is reset, and the output stays on when the connection ends.
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ class SimulatedDps150:
         self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
         self.on = False
         self.tripped = 0
+        #: A trip is only reset by switching off and then on. That it works
+        #: like this is an assumption until it is measured.
+        self.can_reset = False
         self.session = False
         self.model = b"DPS-150"
         #: Every frame that arrived: command, register, data.
@@ -112,7 +115,13 @@ class SimulatedDps150:
         elif not self.session:
             return None
         elif command == SET and register == 0xDB:
-            self.on = data == b"\1"
+            on = data == b"\1"
+            if self.tripped and on and self.can_reset:
+                self.tripped = 0
+            self.can_reset = not on and not self.on
+            self.on = on
+            if on and not self.tripped and self.measure()[0] > self.values[0xD1]:
+                self.on, self.tripped, self.can_reset = False, 1, False
             return data
         elif command == SET and not self.ignore_set:
             self.values[register] = struct.unpack("<f", data)[0]

@@ -39,6 +39,8 @@ ATTEMPTS = 5
 #: Without a session the instrument does not answer. Seconds between two short
 #: sessions for reading while the controls are released.
 RELEASED_INTERVAL = 1.0
+#: Seconds until an old trip must have disappeared after switching on.
+RESET_TIMEOUT = 0.2
 MODEL_NAME = "DPS-150"
 
 
@@ -86,9 +88,6 @@ class Dps150(driver.PowerSupply):
         self._session = False
         self._last: State | None = None
         self._last_time = 0.0
-        #: The instrument still reports a protection after the output was
-        #: switched on and off again. Then it is not the reason any more.
-        self._switched_off = False
 
     def connect(self) -> Info:
         from denlab_drivers.serial_port import open_port
@@ -116,7 +115,7 @@ class Dps150(driver.PowerSupply):
             raise Lost(f"the instrument has sent {len(values)} instead of 139 bytes")
         set_volt, set_ampere, volt, ampere = struct.unpack_from("<4f", values, 4)
         on = values[107] == 1
-        tripped = 0 if on or self._switched_off else values[108]
+        tripped = values[108]
         self._last_time = time.monotonic()
         self._last = State(
             output_on=on,
@@ -143,11 +142,32 @@ class Dps150(driver.PowerSupply):
         self._set_floats(list(zip((OVP, OCP, OPP), (76, 80, 84), (0.006, 0.006, 0.06), wanted)))
 
     def switch(self, on: bool) -> None:
+        """Switches the output.
+
+        As long as the instrument reports a protection that has tripped, it
+        does not trip again: with an OVP of 4 V, it kept 5 V at the output. So
+        the output only stays on without such a report.
+
+        @relation(SAF-003, scope=function)
+        """
         self._open_session()
-        if on:
-            self._switched_off = False
-        elif self._last and self._last.output_on:
-            self._switched_off = True
+        if not on:
+            self._switch(False)
+            return
+        if self._read().tripped:
+            # Switching off once more is meant to reset it.
+            self._switch(False)
+        self._switch(True)
+        deadline = time.monotonic() + RESET_TIMEOUT
+        try:
+            while (state := self._read()).tripped and state.output_on:
+                if time.monotonic() > deadline:
+                    raise Refused(f"the instrument still reports {state.tripped} and does not protect in this state")
+        except Refused:
+            self._switch(False)
+            raise
+
+    def _switch(self, on: bool) -> None:
         self._send(SET, OUTPUT, bytes([on]))
         for _ in range(ATTEMPTS):
             answer = self._get(OUTPUT, interruptible=on)

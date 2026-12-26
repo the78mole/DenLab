@@ -38,8 +38,9 @@ Gut zu wissen:
 - Laut Anleitung sind die Tasten gesperrt, solange ein Rechner verbunden ist.
   `denlab release supply` soll sie freigeben. DenLab liest das Gerät dann nur
   noch einmal pro Sekunde und sperrt es dabei jeweils kurz.
-- Hat eine Schutzfunktion ausgelöst, schaltet das Gerät auf Anforderung wieder
-  ein, auch wenn die Ursache noch besteht.
+- Hat eine Schutzfunktion ausgelöst, schützt das Gerät von sich aus erst wieder,
+  wenn das zurückgesetzt ist. Der Treiber sorgt dafür und verweigert sonst das
+  Einschalten. **Für die Tasten am Gerät gilt das nicht.**
 - Das Protokoll stammt aus
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.
