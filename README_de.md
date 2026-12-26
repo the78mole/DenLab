@@ -31,7 +31,7 @@ ein erster Entwurf.
 
 ## Lokal bauen
 
-Du brauchst Rust (stable), Node.js 24 und Python 3.
+Du brauchst Rust (stable), Node.js 26 und Python 3.
 
 ```sh
 # Kern

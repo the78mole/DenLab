@@ -31,7 +31,7 @@ first draft.
 
 ## Building locally
 
-You need Rust (stable), Node.js 24 and Python 3.
+You need Rust (stable), Node.js 26 and Python 3.
 
 ```sh
 # Core
