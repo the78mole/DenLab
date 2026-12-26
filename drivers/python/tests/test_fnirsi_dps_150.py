@@ -86,7 +86,9 @@ def test_controls_are_released(instrument, monkeypatch):
     # Without a session the instrument does not answer, so the driver opens a
     # short one now and then.
     instrument.values[0xC1] = 7.0
-    assert driver.read().set_volt == 20.0
+    old = driver.read()
+    assert old.set_volt == 20.0
+    assert driver.read().read_at == old.read_at
     monkeypatch.setattr(fnirsi_dps_150, "RELEASED_INTERVAL", 0.0)
     state = driver.read()
     assert (state.set_volt, state.controls_locked) == (7.0, False)
@@ -128,6 +130,21 @@ def test_output_does_not_stay_on_without_protection(instrument, monkeypatch):
     assert not instrument.on
 
 
+def test_output_is_switched_off_if_it_cannot_be_checked(instrument, monkeypatch):
+    driver = connect(instrument)
+    switch = driver._switch
+
+    def switch_and_lose(on):
+        switch(on)
+        instrument.silent = True
+
+    monkeypatch.setattr(driver, "_switch", switch_and_lose)
+    with pytest.raises(Lost):
+        driver.switch(True)
+    time.sleep(0.05)
+    assert instrument.received[-1] == (SET, 0xDB, b"\0")
+
+
 def test_missing_instrument_is_lost(instrument):
     driver = connect(instrument)
     instrument.silent = True
@@ -160,6 +177,7 @@ def usb(device, serial_number, location, vid=0x2E3C):
         ({}, None),
         ({"serial_number": "C"}, None),
         ({"usb_slot": "1-4"}, None),
+        ({"serial_number": ""}, None),
     ],
 )
 def test_instrument_is_found_by_serial_number_or_slot(monkeypatch, connection, device):

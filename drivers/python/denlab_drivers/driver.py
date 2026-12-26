@@ -60,6 +60,8 @@ class State:
     #: "OVP", "OCP", "OPP", "OTP" or another name, None if nothing has tripped.
     tripped: str | None = None
     controls_locked: bool = False
+    #: When the instrument was read, on the clock time.monotonic().
+    read_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass
@@ -224,8 +226,10 @@ class Runner:
         self.answers = self.context.socket(zmq.PULL)
         self.answers.bind("inproc://answers")
 
-    def message(self, reply_to: int, **body: Any) -> bytes:
-        now = time.monotonic_ns() + self.offset
+    def message(self, reply_to: int, at: float | None = None, **body: Any) -> bytes:
+        """`at` is the time that the message is about, otherwise now."""
+        own = time.monotonic_ns() if at is None else round(at * 1e9)
+        now = max(own + self.offset, 0)
         return self.pb.ToService(reply_to=reply_to, service_time_ns=now, **body).SerializeToString()
 
     def failed(self, error: Exception) -> dict[str, Any]:
@@ -280,14 +284,16 @@ class Runner:
         answers.send(self.message(welcome_id, connected=connected))
         while True:
             job = self.queue.next()
+            at = None
             try:
-                body = self.state(carry_out(self.driver, job.name, job.request))
+                state = carry_out(self.driver, job.name, job.request)
+                at, body = state.read_at, self.state(state)
                 job.succeeded = True
             except Exception as error:  # noqa: BLE001
                 body = self.failed(error)
             job.done.set()
             if job.id is not None:
-                answers.send(self.message(job.id, **body))
+                answers.send(self.message(job.id, at, **body))
 
     def internal(self, name: str) -> bool:
         job = Job(None, name, None)

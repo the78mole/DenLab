@@ -13,6 +13,7 @@ register, the length of the data, the data and a checksum.
 
 from __future__ import annotations
 
+import contextlib
 import struct
 import sys
 import time
@@ -88,7 +89,6 @@ class Dps150(driver.PowerSupply):
         self._receiver = Receiver()
         self._session = False
         self._last: State | None = None
-        self._last_time = 0.0
 
     def connect(self) -> Info:
         from denlab_drivers.serial_port import open_port
@@ -105,7 +105,7 @@ class Dps150(driver.PowerSupply):
     def read(self) -> State:
         if self._session:
             return self._read()
-        if self._last is None or time.monotonic() - self._last_time >= RELEASED_INTERVAL:
+        if self._last is None or time.monotonic() - self._last.read_at >= RELEASED_INTERVAL:
             self._open_session()
             self.release()
         return self._last
@@ -117,7 +117,6 @@ class Dps150(driver.PowerSupply):
         set_volt, set_ampere, volt, ampere = struct.unpack_from("<4f", values, 4)
         on = values[107] == 1
         tripped = values[108]
-        self._last_time = time.monotonic()
         self._last = State(
             output_on=on,
             set_volt=set_volt,
@@ -158,14 +157,20 @@ class Dps150(driver.PowerSupply):
             return
         if self._read().tripped:
             self._switch(False)
-        self._switch(True)
         deadline = time.monotonic() + RESET_TIMEOUT
         try:
+            self._switch(True)
             while (state := self._read()).tripped and state.output_on:
                 if time.monotonic() > deadline:
                     raise Refused(f"the instrument still reports {state.tripped} and does not protect in this state")
         except Refused:
             self._switch(False)
+            raise
+        except Lost:
+            # Without waiting for an answer: the service ends the driver and
+            # uses the switch-off function.
+            with contextlib.suppress(Lost):
+                self._send(SET, OUTPUT, b"\0")
             raise
 
     def _switch(self, on: bool) -> None:

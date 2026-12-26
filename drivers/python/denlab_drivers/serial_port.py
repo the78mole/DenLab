@@ -37,10 +37,10 @@ def find(connection: dict[str, str], fits: Callable[[Any], bool]) -> Any:
     leave out the connection if there is only one.
     """
     candidates = [port for port in list_ports.comports() if fits(port)]
-    if serial_number := connection.get("serial_number"):
+    if (serial_number := connection.get("serial_number")) is not None:
         found = [port for port in candidates if port.serial_number == serial_number]
         wanted = f"with the serial number {serial_number}"
-    elif slot := connection.get("usb_slot"):
+    elif (slot := connection.get("usb_slot")) is not None:
         found = [port for port in candidates if usb_slot(port) == slot]
         wanted = f"in the USB slot {slot}"
     else:
@@ -58,7 +58,7 @@ def open_port(config: Config, fits: Callable[[Any], bool], **settings: Any) -> t
     deadline = time.monotonic() + (RETRY if config.switch_off else 0)
     while True:
         try:
-            if address := config.connection.get("port"):
+            if (address := config.connection.get("port")) is not None:
                 serial_number = ""
             else:
                 port = find(config.connection, fits)
