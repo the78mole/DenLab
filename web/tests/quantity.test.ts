@@ -14,7 +14,7 @@ test.each([
   expect(parse(text, unit)).toBe(value);
 });
 
-test.each(["", " ", "-1", "1e3", "5 A", "5 MV", "5 v", "1.2.3", "1,000.5", "abc"])(
+test.each(["", " ", "-1", "1e3", "5 A", "5 MV", "5 v", "1.2.3", "1,000.5", "abc", "9".repeat(400)])(
   "%s is not a voltage",
   (text) => {
     expect(parse(text, "V")).toBeNull();
@@ -27,5 +27,7 @@ test("values are shown without needless digits or signs", () => {
   expect(show(-0.5, 3)).toBe("-0.500");
   expect(show(undefined, 3)).toBe("–––");
   expect(brief(5)).toBe("5");
+  expect(brief(0.00025)).toBe("0.00025");
+  expect(brief(0.1000000015)).toBe("0.1");
   expect(brief(0.30000000000000004)).toBe("0.3");
 });

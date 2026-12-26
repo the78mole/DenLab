@@ -208,6 +208,14 @@ test("warnings of the service are shown", () => {
   screen.getByText("15 V is above the limit");
 });
 
+test("a value that is not a number does not break the panel", () => {
+  render(<App />);
+  send(supply({ volt: null, watt: null, set_volt: null }));
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  expect(field("Voltage in V").value).toBe("–");
+  expect(button("Off").disabled).toBe(false);
+});
+
 /** @relation(INS-012, scope=function) */
 test("locked controls are shown and released", async () => {
   render(<App />);
@@ -269,7 +277,13 @@ test("all outputs off reports what may still be on", async () => {
   answer = () => Response.json({ outputs: [{ name: "supply", off: true }] });
   await click("All Outputs Off");
   expect(status.textContent).toBe("All outputs are off.");
-  // It would be wrong as soon as someone switches an output on.
+  // It is wrong as soon as someone switches an output on.
+  send(supply({ output_on: true }));
+  expect(status.textContent).toBe("");
+  await click("All Outputs Off");
+  // The live values may arrive later than the answer.
+  send(supply({ output_on: false }));
+  expect(status.textContent).toBe("All outputs are off.");
   act(() => vi.advanceTimersByTime(5000));
   expect(status.textContent).toBe("");
 });

@@ -27,7 +27,7 @@ export function App() {
               " (changed since the start of the service, restart it to apply)"}
           </p>
         )}
-        <AllOff />
+        <AllOff someOn={!!instruments?.some((i) => i.state?.output_on)} />
       </header>
       <main>
         {instruments === null ? (
@@ -49,10 +49,13 @@ export function App() {
 const DONE = "All outputs are off.";
 
 /** @relation(SAF-004, SAF-006, scope=function) */
-function AllOff() {
+function AllOff({ someOn }: { someOn: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
+  // Someone has switched an output on again.
   useEffect(() => {
-    // Someone may switch an output on again.
+    if (someOn) setMessage((now) => (now === DONE ? null : now));
+  }, [someOn]);
+  useEffect(() => {
     if (message !== DONE) return;
     const timer = setTimeout(() => setMessage(null), 5000);
     return () => clearTimeout(timer);

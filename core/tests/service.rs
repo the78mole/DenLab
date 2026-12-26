@@ -477,8 +477,9 @@ fn web_pages_cannot_use_the_service() {
     // Another program on this computer that also delivers web pages.
     let other = format!("{own}Origin: http://127.0.0.1:1\r\n");
     assert!(lab.http(&other).contains("403"));
-    let two = format!("{own}Origin: http://127.0.0.1:{}\r\n{foreign}", lab.port);
-    assert!(!lab.http(&two).contains("200"));
+    let same = format!("Origin: http://127.0.0.1:{}\r\n", lab.port);
+    let two = format!("{own}{same}Origin: https://example.com\r\n");
+    assert!(lab.http(&two).contains("403"));
     // Browsers let foreign pages open a WebSocket.
     match lab.live("https://example.com") {
         Err(tungstenite::Error::Http(answer)) => assert_eq!(answer.status(), 403),
@@ -528,8 +529,11 @@ fn service_delivers_the_web_ui_unless_switched_off() {
         "{page}"
     );
     assert!(page.contains("content-type: text/html"), "{page}");
+    let socket = format!("connect-src 'self' ws://127.0.0.1:{};", lab.port);
+    assert!(page.contains(&socket), "{page}");
     let script = lab.get("/assets/app.js");
     assert!(script.contains("content-type: text/javascript"), "{script}");
+    assert!(script.ends_with("the script"), "{script}");
     for path in [
         "/../denlab.yaml",
         "/assets/../../denlab.yaml",

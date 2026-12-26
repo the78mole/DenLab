@@ -182,8 +182,9 @@ impl State {
 }
 
 /// Instruments often calculate with 32 bit, so 0.1 A can be 0.1000000015 A.
+/// A value that is not a number may be anything, so it counts as above.
 fn above(value: f64, limit: f64) -> bool {
-    value > limit + limit.max(1.0) * 1e-6
+    value.is_nan() || value > limit + limit.max(1.0) * 1e-6
 }
 
 impl Limits {
@@ -1110,6 +1111,7 @@ mod tests {
             assert!(error.contains(reason), "{error}");
         }
         assert!(Limits::default().check(Some(60.1), None).is_err());
+        assert!(Limits::default().check(Some(f64::NAN), None).is_err());
     }
 
     /// @relation(SAF-014, scope=function)

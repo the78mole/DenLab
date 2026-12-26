@@ -205,21 +205,27 @@ async fn send_live(service: Arc<Service>, mut socket: WebSocket) {
 ///
 /// @relation(ARCH-003, OPS-003, scope=function)
 async fn web_file(request: Request) -> Response {
+    // Older browsers do not count the WebSocket as part of 'self'.
+    // `only_local` has checked the host.
+    let host = request.headers().get(header::HOST);
+    let host = host.and_then(|host| host.to_str().ok()).unwrap_or_default();
+    let policy =
+        format!("default-src 'self'; connect-src 'self' ws://{host}; frame-ancestors 'none'");
     let name = request.uri().path().trim_start_matches('/');
     let name = if name.is_empty() { "index.html" } else { name };
     match crate::web::file(name) {
         Some(content) => (
             [
-                (header::CONTENT_TYPE, crate::web::content_type(name)),
-                (header::CACHE_CONTROL, "no-cache"),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (
+                    header::CONTENT_TYPE,
+                    crate::web::content_type(name).to_string(),
+                ),
+                (header::CACHE_CONTROL, "no-cache".into()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
                 // Another page must not show the UI in a frame and lead the
                 // user to click on something in it.
-                (header::X_FRAME_OPTIONS, "DENY"),
-                (
-                    header::CONTENT_SECURITY_POLICY,
-                    "default-src 'self'; frame-ancestors 'none'",
-                ),
+                (header::X_FRAME_OPTIONS, "DENY".into()),
+                (header::CONTENT_SECURITY_POLICY, policy),
             ],
             content,
         )

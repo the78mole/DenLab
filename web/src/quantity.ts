@@ -13,17 +13,23 @@ export function parse(text: string, unit: "V" | "A"): number | null {
   if (!match || (match[3] && match[3] !== unit)) return null;
   // As text, because 100 * 0.001 would not be exactly 0.1.
   const exponent = PREFIXES[match[2] ?? ""];
-  return Number(`${match[1]!.replace(",", ".")}e${exponent}`);
+  const value = Number(`${match[1]!.replace(",", ".")}e${exponent}`);
+  return Number.isFinite(value) ? value : null;
 }
 
-/** Measurement with a fixed number of digits, so that it does not jump. */
-export function show(value: number | undefined, digits: number): string {
-  if (value === undefined) return "–".repeat(3);
+/**
+ * Measurement with a fixed number of digits, so that it does not jump. JSON
+ * has `null` for a value of a driver that is not a number.
+ */
+export function show(value: number | null | undefined, digits: number): string {
+  if (value === undefined || value === null) return "–".repeat(3);
   const text = value.toFixed(digits);
   return Number(text) === 0 ? text.replace("-", "") : text;
 }
 
 /** Set value or limit without needless digits. */
-export function brief(value: number): string {
-  return String(Number(value.toFixed(4)));
+export function brief(value: number | null): string {
+  if (value === null) return "–";
+  // Instruments often calculate with 32 bit, which are 7 digits.
+  return String(Number(value.toPrecision(6)));
 }

@@ -207,7 +207,7 @@ function Field(props: {
   label: string;
   unit: string;
   entry: string | null;
-  current: number | undefined;
+  current: number | null | undefined;
   invalid: boolean;
   onChange: (entry: string | null) => void;
 }) {

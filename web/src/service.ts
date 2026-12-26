@@ -9,11 +9,12 @@ import { useEffect, useState } from "react";
 export interface SupplyState {
   time: string;
   output_on: boolean;
-  set_volt: number;
-  set_ampere: number;
-  volt: number;
-  ampere: number;
-  watt: number;
+  /** Values are `null` if the driver has not sent a number. */
+  set_volt: number | null;
+  set_ampere: number | null;
+  volt: number | null;
+  ampere: number | null;
+  watt: number | null;
   regulation: string | null;
   tripped: string | null;
   controls_locked: boolean;
