@@ -15,8 +15,8 @@ Geräten, die Oberfläche läuft im Browser.
 
 **Stand:** In Entwicklung. Der Dienst und die Kommandozeile bedienen ein
 simuliertes Netzgerät, siehe [Kommandozeile und Dienst](docs/cli_de.md).
-Für das [FNIRSI DPS-150](drivers/python/README_de.md) gibt es einen ersten
-Treiber für ein echtes Gerät. Die Weboberfläche zeigt nur eine leere
+Es gibt [Treiber](drivers/python/README_de.md) für das FNIRSI DPS-150 und, noch
+nicht mit einem echten Gerät getestet, für das EA-PS 2084-10B. Die Weboberfläche zeigt nur eine leere
 Startseite. Was DenLab können soll, beschreiben die
 [Anforderungen](https://the78mole.github.io/DenLab/requirements/).
 

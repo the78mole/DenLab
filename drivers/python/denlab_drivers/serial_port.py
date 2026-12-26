@@ -30,6 +30,12 @@ def describe(ports: Iterable[Any]) -> str:
     )
 
 
+def show(fits: Callable[[Any], bool], name: str) -> None:
+    """Shows the instruments that `fits` finds, for the setup."""
+    found = [port for port in list_ports.comports() if fits(port)]
+    print(describe(found) if found else f"No {name} found")
+
+
 def find(connection: dict[str, str], fits: Callable[[Any], bool]) -> Any:
     """The port that the setup names.
 

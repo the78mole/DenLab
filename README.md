@@ -15,8 +15,8 @@ runs in the browser.
 
 **Status:** In development. The service and the command line operate a
 simulated power supply, see [Command line and service](docs/cli.md). There
-is a first driver for a real instrument, the
-[FNIRSI DPS-150](drivers/python/README.md). The web UI only shows an empty
+are [drivers](drivers/python/README.md) for the FNIRSI DPS-150 and, not tested
+with a real instrument yet, for the EA-PS 2084-10B. The web UI only shows an empty
 start page. What DenLab is meant to do is described in the
 [requirements](https://the78mole.github.io/DenLab/requirements/).
 

@@ -1,8 +1,8 @@
-"""Service and driver together, with a simulated DPS-150.
+"""Service and drivers together, with simulated instruments.
 
 Needs the program `denlab` from `cargo build`, or its path in DENLAB.
 
-@relation(INS-004, INS-015, scope=file)
+@relation(INS-004, INS-010, INS-015, scope=file)
 """
 
 import json
@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 
 import pytest
+from simulated_dps_150 import SimulatedDps150
+from simulated_ea_ps import SimulatedEaPs
 
 ROOT = Path(__file__).parents[3]
 PROGRAM = os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab")
@@ -35,7 +37,7 @@ class Lab:
             "instruments": {
                 "supply": {
                     "class": "PowerSupply",
-                    "driver": [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"],
+                    "driver": [sys.executable, "-m", instrument.MODULE],
                     "connection": {"port": instrument.port},
                     "limits": {"voltage": "12 V", "current": "1 A", "power": "10 W"},
                 }
@@ -61,6 +63,13 @@ class Lab:
         self.ok("on", "supply")
 
 
+@pytest.fixture(params=[SimulatedDps150, SimulatedEaPs])
+def instrument(request):
+    simulated = request.param()
+    yield simulated
+    simulated.close()
+
+
 @pytest.fixture
 def lab(tmp_path, instrument):
     lab = Lab(tmp_path, instrument)
@@ -79,15 +88,16 @@ def time_until_off(instrument, limit=5.0):
 def test_operated_with_the_command_line(lab, instrument):
     view = lab.ok("status", "supply")
     assert view["connection"] == "connected", view
-    assert view["info"]["model"] == "DPS-150"
+    assert view["info"]["model"] in ("DPS-150", "PS 2084-10B")
     # The values that were on the instrument before are above the limits.
     assert lab.run("on", "supply").returncode == 4
     lab.switch_on()
     assert instrument.on
     # @relation(SAF-003, scope=line)
-    assert [instrument.values[register] for register in (0xD1, 0xD2, 0xD3)] == [12.0, 1.0, 10.0]
+    assert instrument.protection == pytest.approx((12.0, 1.0, 10.0)[: len(instrument.protection)], abs=0.002)
     state = lab.ok("measure", "supply")["state"]
-    assert (state["volt"], state["ampere"], state["regulation"]) == (5.0, 0.5, "CV")
+    assert (state["volt"], state["ampere"]) == pytest.approx((5.0, 0.5), abs=0.002)
+    assert state["regulation"] == "CV"
     lab.ok("off", "supply")
     assert not instrument.on
 

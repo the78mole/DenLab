@@ -45,9 +45,32 @@ Good to know:
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and own
   measurements, not from the manufacturer.
 
-On Linux, copy [`udev/70-denlab.rules`](udev/70-denlab.rules) to
-`/etc/udev/rules.d/`. It gives you access to the port and keeps ModemManager
-from sending commands to the instrument.
+## EA-PS 2084-10B
+
+Not tested with a real instrument yet. The driver is meant to fit the other
+models of the series EA-PS 2000 B with one output, too.
+
+1. Connect the USB socket on the front to the computer. On Windows, the driver
+   of the manufacturer may be needed.
+2. Show the serial number and the USB slot: `denlab-ea-ps-2000-b list`
+3. Enter the instrument in the setup like the DPS-150, with
+   `driver: [denlab-ea-ps-2000-b]`.
+
+Good to know:
+
+- The controls are locked as soon as DenLab sets or switches something, not when
+  it connects. `denlab release supply` unlocks them.
+- The instrument has no protection against too much power (OPP). DenLab rejects
+  set values above the limit for the power, but the instrument does not switch
+  off because of it.
+- The protocol comes from the programming guide of the manufacturer, which asks
+  for 50 ms between two telegrams.
+
+## Linux
+
+Copy [`udev/70-denlab.rules`](udev/70-denlab.rules) to
+`/etc/udev/rules.d/`. It gives you access to the ports and keeps ModemManager
+from sending commands to the instruments.
 
 ## Write your own driver
 
@@ -66,5 +89,5 @@ pip install -r requirements-dev.txt -e drivers/python
 pytest drivers/python/tests
 ```
 
-They use a simulated DPS-150. After a change of the driver protocol,
+They use simulated instruments. After a change of the driver protocol,
 `drivers/python/generate.sh` generates the messages again.
