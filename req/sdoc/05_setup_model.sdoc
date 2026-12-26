@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 59ab440e359a402296fcd2bc4233c933
 UID: MOD-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: YAML and JSON
 STATEMENT: >>>
@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 21c98d67e7c1436e8ccfd20ce5152207
 UID: MOD-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Check against a schema
 STATEMENT: >>>
@@ -57,14 +57,14 @@ DenLab must check every definition against a published schema. An error message 
 <<<
 ORIGIN: Brainstorming BS-01
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Prüfung gegen ein Schema
 
 Aussage: DenLab muss jede Definition gegen ein veröffentlichtes Schema prüfen. Eine Fehlermeldung muss die Datei, die Zeile und den Grund nennen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7ba6ce75088b4df3bafcadf020583fef
 UID: MOD-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Parts as in ATML
 STATEMENT: >>>
@@ -99,21 +99,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 91c4f1f833bd4551a75cfef55743fbdc
 UID: MOD-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Small setups stay small
 STATEMENT: >>>
 A test station with one instrument must be a valid definition. The other parts must only be required when a test uses them. The user must be able to write all parts in one file.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Kleine Aufbauten bleiben klein
 
 Aussage: Ein Prüfplatz mit einem Gerät muss eine gültige Definition sein. Die übrigen Teile dürfen erst Pflicht sein, wenn ein Test sie verwendet. Der Nutzer muss alle Teile in eine Datei schreiben können.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -122,21 +122,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 10005aba8c4e430389d62095e3987dda
 UID: MOD-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Values with units
 STATEMENT: >>>
 Every physical value in a definition must have a unit. DenLab must reject a value without a unit.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Werte mit Einheiten
 
 Aussage: Jeder physikalische Wert in einer Definition muss eine Einheit haben. DenLab muss einen Wert ohne Einheit ablehnen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: eb210dda963f466f8a8bd51bd9c985fe
 UID: MOD-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Identify an instrument by its serial number
 STATEMENT: >>>
@@ -153,14 +153,42 @@ The user must be able to identify an instrument in the setup by its serial numbe
 <<<
 ORIGIN: Brainstorming BS-06
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Gerät über die Seriennummer erkennen
 
 Aussage: Der Nutzer muss ein Gerät im Aufbau über seine Seriennummer angeben können. DenLab muss es unabhängig vom Anschluss finden, an dem es steckt.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 4405a746dbde40f19aa85abeae102c67
+UID: MOD-009
+STATUS: Agreed
+STAGE: Base
+TITLE: Identify an instrument by its USB slot
+STATEMENT: >>>
+If an instrument has no unique serial number, the user must be able to identify it in the setup by the USB slot it is connected to.
+<<<
+RATIONALE: >>>
+Some USB serial converters, such as the CH340, have no serial number, and [LINK: MOD-006] does not work for them.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Gerät am USB-Steckplatz erkennen
+
+Aussage: Hat ein Gerät keine eindeutige Seriennummer, muss der Nutzer es im Aufbau über den USB-Steckplatz angeben können, an dem es angeschlossen ist.
+
+Begründung: Manche USB-Seriell-Wandler wie der CH340 haben keine Seriennummer, [LINK: MOD-006] geht dann nicht.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

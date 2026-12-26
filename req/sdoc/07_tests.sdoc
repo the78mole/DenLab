@@ -434,3 +434,222 @@ Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-011
+
+[REQUIREMENT]
+MID: f51f8dd1da854272b9508e3bfef8224a
+UID: TST-030
+STATUS: Proposed
+STAGE: Later
+TITLE: Common timeline in the editor
+STATEMENT: >>>
+The web UI must provide one common timeline for all instruments when a test step is edited. The user must be able to move forwards and backwards on it. The panels must show the settings that apply at the selected time.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Gemeinsame Zeitleiste im Editor
+
+Aussage: Die Weboberfläche muss beim Bearbeiten eines Testschritts eine gemeinsame Zeitleiste für alle Geräte bieten. Der Nutzer muss sich darauf vor und zurück bewegen können. Die Bedienfelder müssen die Einstellungen zeigen, die zum gewählten Zeitpunkt gelten.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 837bff68f9894ad99244f9ccc008807f
+UID: TST-031
+STATUS: Proposed
+STAGE: Later
+TITLE: Changes at the selected time
+STATEMENT: >>>
+If the user changes a setting of an instrument in the editor, the test step must contain this change as an event at the time selected on the timeline.
+<<<
+RATIONALE: >>>
+The user operates the instruments as in manual operation and does not have to enter times in a list.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Änderungen zum gewählten Zeitpunkt
+
+Aussage: Ändert der Nutzer im Editor eine Einstellung eines Geräts, muss der Testschritt diese Änderung als Ereignis zu dem Zeitpunkt enthalten, der auf der Zeitleiste gewählt ist.
+
+Begründung: Der Nutzer bedient die Geräte wie bei der Handbedienung und muss keine Zeiten in eine Liste eintragen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 27f2fb8af786494f939fc2d9d61709e0
+UID: TST-032
+STATUS: Proposed
+STAGE: Later
+TITLE: Transitions between events
+STATEMENT: >>>
+The user must be able to choose the transition between two events of the same setting. At least a step and a linear ramp must be available.
+<<<
+RATIONALE: >>>
+Example: the voltage of a power supply rises linearly from 12 V at 10 s to 24 V at 20 s.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Übergänge zwischen Ereignissen
+
+Aussage: Der Nutzer muss den Übergang zwischen zwei Ereignissen derselben Einstellung wählen können. Mindestens ein Sprung und eine lineare Rampe müssen verfügbar sein.
+
+Begründung: Beispiel: Die Spannung eines Netzgeräts steigt linear von 12 V bei 10 s auf 24 V bei 20 s.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 1a019fb8b6a940058e6d752d11664e32
+UID: TST-033
+STATUS: Proposed
+STAGE: Later
+TITLE: No track view
+STATEMENT: >>>
+The editor for test steps must not show the instruments as tracks along the timeline.
+<<<
+RATIONALE: >>>
+The operation resembles a video editor, but the user works in the panels of the instruments.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Keine Trackansicht
+
+Aussage: Der Editor für Testschritte darf die Geräte nicht als Spuren entlang der Zeitleiste darstellen.
+
+Begründung: Die Bedienung ähnelt einem Videoschnittprogramm, der Nutzer arbeitet aber in den Bedienfeldern der Geräte.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 63d1fd25307b40d2af4570a1b3d2be90
+UID: TST-034
+STATUS: Agreed
+STAGE: Later
+TITLE: Editing without real instruments
+STATEMENT: >>>
+Editing a test step must be static. Moving on the timeline and changing settings in the editor must not set anything on an instrument. Drivers may only be used to check values according to [LINK: INS-013].
+<<<
+RATIONALE: >>>
+Operating real instruments live is a recording according to [LINK: TST-005]. Without this separation, moving on the timeline could switch real outputs.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 23.12.2026.
+<<<
+COMMENT: >>>
+[DE] Bearbeiten ohne echte Geräte
+
+Aussage: Das Bearbeiten eines Testschritts muss statisch sein. Bewegungen auf der Zeitleiste und Änderungen im Editor dürfen an keinem Gerät etwas einstellen. Treiber dürfen nur zum Prüfen von Werten nach [LINK: INS-013] genutzt werden.
+
+Begründung: Der Live-Lauf mit echten Geräten ist eine Aufzeichnung nach [LINK: TST-005]. Ohne diese Trennung könnte eine Bewegung auf der Zeitleiste echte Ausgänge schalten.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 2667626526874dbb8e5e5fa0d44a9eed
+UID: TST-035
+STATUS: Proposed
+STAGE: Later
+TITLE: Report invalid values while editing
+STATEMENT: >>>
+When the user enters a value in the editor, the web UI must have it checked according to [LINK: INS-013] and must show an invalid value with the reason. If the driver cannot check values, the web UI must accept the value and show that it is not checked.
+<<<
+RATIONALE: >>>
+The user sees an error while editing and not only when the test runs.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ungültige Werte beim Bearbeiten melden
+
+Aussage: Gibt der Nutzer im Editor einen Wert ein, muss die Weboberfläche ihn nach [LINK: INS-013] prüfen lassen und einen ungültigen Wert mit Begründung anzeigen. Kann der Treiber keine Werte prüfen, muss die Weboberfläche den Wert annehmen und zeigen, dass er ungeprüft ist.
+
+Begründung: Der Nutzer sieht einen Fehler schon beim Bearbeiten und nicht erst, wenn der Test läuft.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 5ef41291c09640fba9e9f292bff592d0
+UID: TST-036
+STATUS: Proposed
+STAGE: Later
+TITLE: Test bench view
+STATEMENT: >>>
+The editor for test steps must show the setup as a test bench: the device under test in the middle, signal sources on the left, sinks such as measuring instruments on the right, test interfaces such as a JTAG adapter and switching instruments such as a relay card above or below it, and the timeline at the bottom.
+<<<
+RATIONALE: >>>
+The user recognises the real setup and sees at once what feeds the device under test and what measures it.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ansicht als Prüfplatz
+
+Aussage: Der Editor für Testschritte muss den Aufbau als Prüfplatz zeigen: den Prüfling (DUT) in der Mitte, Signalquellen links, Senken wie Messgeräte rechts, Prüfinterfaces wie einen JTAG-Adapter und Schaltgeräte wie eine Relaiskarte ober- oder unterhalb des Prüflings und die Zeitleiste unten.
+
+Begründung: Der Nutzer erkennt den realen Aufbau wieder und sieht sofort, was den Prüfling speist und was ihn misst.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 7a57c82834544a4ca0d337bec4f5f5db
+UID: TST-037
+STATUS: Proposed
+STAGE: Later
+TITLE: Operate stylised instruments
+STATEMENT: >>>
+The editor must show each instrument as a stylised device that can display values. The user must be able to operate the basic functions directly on the device and to open all settings with a double click.
+<<<
+RATIONALE: >>>
+The bench stays clear, although some instruments have many settings.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Stilisierte Geräte bedienen
+
+Aussage: Der Editor muss jedes Gerät stilisiert darstellen, und das Gerät muss Werte anzeigen können. Der Nutzer muss die Grundfunktionen direkt am Gerät bedienen und mit einem Doppelklick alle Einstellungen öffnen können.
+
+Begründung: Der Prüfplatz bleibt übersichtlich, auch wenn manche Geräte viele Einstellungen haben.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012

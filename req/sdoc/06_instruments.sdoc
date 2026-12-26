@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 92ad3bb6d2bb4eb4936e13e1ffdfbe8e
 UID: INS-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Instrument classes
 STATEMENT: >>>
@@ -33,14 +33,14 @@ DenLab must operate instruments of the same kind through a common instrument cla
 <<<
 ORIGIN: Brainstorming BS-03
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräteklassen
 
 Aussage: DenLab muss gleichartige Geräte über eine gemeinsame Geräteklasse bedienen. Die erste Klasse muss ``PowerSupply`` sein.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 039dfd4afe224d04954f8ba4417f53ec
 UID: INS-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: One owner for every instrument
 STATEMENT: >>>
@@ -60,7 +60,7 @@ A second way to the instrument leads to port conflicts and bypasses the limits.
 <<<
 ORIGIN: Brainstorming BS-06
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ein Besitzer je Gerät
@@ -69,7 +69,7 @@ Aussage: Kommandozeile, Weboberfläche und Tests dürfen ein Gerät nur über de
 
 Begründung: Ein zweiter Weg zum Gerät führt zu Port-Konflikten und umgeht die Limits.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -78,7 +78,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3beb99da89b04c0893cc67a61a1fd64f
 UID: INS-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Drivers as separate processes
 STATEMENT: >>>
@@ -86,14 +86,14 @@ Every driver on the computer of the service must run as a process of its own. If
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Treiber als eigene Prozesse
 
 Aussage: Jeder Treiber auf dem Rechner des Dienstes muss als eigener Prozess laufen. Stürzt ein Treiber ab, müssen der Kern und die anderen Treiber weiterlaufen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -102,7 +102,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f214f1730a6043a487878db96772bbde
 UID: INS-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Drivers in any language
 STATEMENT: >>>
@@ -126,7 +126,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: ed878d7a579349cca38024a2b3a2f7ad
 UID: INS-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Templates for drivers
 STATEMENT: >>>
@@ -134,14 +134,14 @@ DenLab must provide a template for a driver in Python and one in Rust.
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vorlagen für Treiber
 
 Aussage: DenLab muss eine Vorlage für einen Treiber in Python und eine in Rust bereitstellen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -150,7 +150,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5782bbcf26cf4392978890f977763213
 UID: INS-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Serial interface
 STATEMENT: >>>
@@ -158,14 +158,14 @@ DenLab must support instruments with a serial interface, also over USB (CDC).
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Serielle Schnittstelle
 
 Aussage: DenLab muss Geräte mit serieller Schnittstelle unterstützen, auch über USB (CDC).
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -244,7 +244,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4e6d84f362ce423186c8dc40404a5123
 UID: INS-010
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Driver for EA-PS 2084-10B
 STATEMENT: >>>
@@ -252,14 +252,14 @@ DenLab must contain a driver for the power supply EA-PS 2084-10B. It must set vo
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Treiber für EA-PS 2084-10B
 
 Aussage: DenLab muss einen Treiber für das Netzteil EA-PS 2084-10B enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -268,7 +268,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f3f7bf1125ff4282918fb0593b3d38d1
 UID: INS-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Mock drivers
 STATEMENT: >>>
@@ -276,14 +276,14 @@ DenLab must contain a mock driver for every instrument class. The automatic test
 <<<
 ORIGIN: Brainstorming BS-11
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
 <<<
 COMMENT: >>>
 [DE] Mock-Treiber
 
 Aussage: DenLab muss für jede Geräteklasse einen Mock-Treiber enthalten. Die automatischen Tests müssen ohne echte Geräte laufen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -294,22 +294,136 @@ RELATIONS:
 [REQUIREMENT]
 MID: 0285935a1967431dbf51ce7910c0c98c
 UID: INS-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Show and release remote control
 STATEMENT: >>>
 DenLab must show when it has locked the controls on an instrument by remote control. The user must be able to release them.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Fernsteuerung zeigen und freigeben
 
 Aussage: DenLab muss zeigen, wenn es die Bedienung am Gerät durch die Fernsteuerung gesperrt hat. Der Nutzer muss sie wieder freigeben können.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-002
+
+[REQUIREMENT]
+MID: cfa9ac62ab1243eda4d4475378711de9
+UID: INS-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Check values without setting them
+STATEMENT: >>>
+A driver should provide a function that checks set values and reports whether they are valid, and if not, why. This function must not set the values on the instrument and should also work if the instrument is not connected.
+<<<
+RATIONALE: >>>
+This is a recommendation to the authors of drivers, because some drivers cannot check values. A driver with this function lets the web UI report invalid values while a test step is edited.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Werte prüfen, ohne sie einzustellen
+
+Aussage: Ein Treiber soll eine Funktion bieten, die Sollwerte prüft und meldet, ob sie gültig sind, und wenn nicht, warum. Diese Funktion darf die Werte nicht am Gerät einstellen und soll auch ohne angeschlossenes Gerät arbeiten.
+
+Begründung: Das ist eine Empfehlung an die Hersteller von Treibern, denn manche Treiber können keine Gültigkeit prüfen. Bietet ein Treiber die Funktion, kann die Weboberfläche ungültige Werte schon beim Bearbeiten eines Testschritts melden.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: b25c889ca9fb4c58b1d619af06d1c317
+UID: INS-014
+STATUS: Proposed
+STAGE: Later
+TITLE: Drivers without a connected instrument
+STATEMENT: >>>
+The user must be able to use a driver in a setup although its instrument is not connected. This must be possible with a driver for a particular instrument and with a generic driver for an instrument class. The user must be able to edit and simulate tests with such a setup.
+<<<
+RATIONALE: >>>
+Tests can be prepared before the instruments are bought, or if the instruments are only available on the target computer in production or in the lab.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Treiber ohne angeschlossenes Gerät
+
+Aussage: Der Nutzer muss einen Treiber in einem Aufbau verwenden können, obwohl dessen Gerät nicht angeschlossen ist. Das muss mit einem Treiber für ein bestimmtes Gerät und mit einem generischen Treiber für eine Geräteklasse gehen. Der Nutzer muss mit einem solchen Aufbau Tests bearbeiten und simulieren können.
+
+Begründung: Tests lassen sich vorbereiten, bevor die Geräte beschafft sind, oder wenn die Geräte erst auf dem Zielrechner in der Produktion oder im Labor verfügbar sind.
+
+Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+- TYPE: Parent
+  VALUE: UR-015
+
+[REQUIREMENT]
+MID: c73d50b97e7c48eb8ebd64c98411c631
+UID: INS-015
+STATUS: Agreed
+STAGE: Base
+TITLE: Driver for FNIRSI DPS-150
+STATEMENT: >>>
+DenLab must contain a driver in Python for the power supply FNIRSI DPS-150. It must set voltage and current, switch the output and read measurements and status.
+<<<
+RATIONALE: >>>
+Two different instruments show early whether the instrument class ``PowerSupply`` is suitable. The protocol was tried on a real instrument on 26.12.2026.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Treiber für FNIRSI DPS-150
+
+Aussage: DenLab muss einen Treiber in Python für das Netzteil FNIRSI DPS-150 enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
+
+Begründung: Zwei verschiedene Geräte zeigen früh, ob die Geräteklasse ``PowerSupply`` taugt. Das Protokoll wurde am 26.12.2026 an einem echten Gerät erprobt.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: e530d0f0c3a14e12b09a078b59df5b11
+UID: INS-016
+STATUS: Agreed
+STAGE: Base
+TITLE: Read back set values
+STATEMENT: >>>
+A driver must read back every set value from the instrument if the instrument allows it. It must only switch on an output if the values read back match the set values.
+<<<
+RATIONALE: >>>
+Some instruments, such as the FNIRSI DPS-150, do not acknowledge set values. A lost command could otherwise put a wrong voltage on the device under test.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Sollwerte zurücklesen
+
+Aussage: Ein Treiber muss jeden Sollwert vom Gerät zurücklesen, wenn das Gerät es erlaubt. Er darf einen Ausgang nur einschalten, wenn die zurückgelesenen Werte mit den Sollwerten übereinstimmen.
+
+Begründung: Manche Geräte wie das FNIRSI DPS-150 bestätigen Sollwerte nicht. Ein verlorener Befehl könnte sonst eine falsche Spannung an den Prüfling legen.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
