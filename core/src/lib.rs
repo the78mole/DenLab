@@ -1,9 +1,30 @@
-//! Core of DenLab.
+//! Core of DenLab: the service, the drivers it contains and the command line.
 //!
 //! The core runs on hardware close to the device under test and the
-//! instruments. So far it only reports its version.
+//! instruments.
 //!
 //! @relation(ARCH-001, scope=file)
+
+pub mod api;
+pub mod cli;
+pub mod driver;
+pub mod mock;
+pub mod service;
+pub mod setup;
+pub mod units;
+
+/// Messages between the service and a driver, generated from
+/// `proto/denlab/driver/v1/driver.proto`.
+#[allow(clippy::all)]
+pub mod protocol {
+    include!(concat!(env!("OUT_DIR"), "/denlab.driver.v1.rs"));
+
+    /// Version of the protocol. It changes when service and driver would no
+    /// longer understand each other.
+    ///
+    /// @relation(ARCH-012, scope=line)
+    pub const VERSION: u32 = 1;
+}
 
 /// Version of the core, set at build time (see `build.rs`).
 pub const VERSION: &str = env!("DENLAB_CORE_VERSION");
@@ -13,7 +34,7 @@ pub const VERSION: &str = env!("DENLAB_CORE_VERSION");
 /// @relation(ARCH-005, scope=function)
 pub fn version_json() -> String {
     format!(
-        "{{\"name\":\"denlab-core\",\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\"}}",
+        "{{\"name\":\"denlab\",\"version\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\"}}",
         VERSION,
         std::env::consts::OS,
         std::env::consts::ARCH

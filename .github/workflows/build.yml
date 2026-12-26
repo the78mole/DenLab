@@ -158,6 +158,11 @@ jobs:
         if: runner.os == 'Linux'
         # Statically linked, the core runs on every Linux distribution.
         run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Tests
+        # The job "Tests" runs them on Linux x86_64. Processes, connections and
+        # signals differ on the others.
+        if: matrix.platform != 'linux-x86_64'
+        run: cargo test --locked
       - name: Build
         shell: bash
         run: |
@@ -170,23 +175,23 @@ jobs:
           mkdir -p "core-bin/${PLATFORM}"
           case "${PLATFORM}" in
             macos-universal)
-              lipo -create -output "core-bin/${PLATFORM}/denlab-core" \
-                target/aarch64-apple-darwin/release/denlab-core \
-                target/x86_64-apple-darwin/release/denlab-core
+              lipo -create -output "core-bin/${PLATFORM}/denlab" \
+                target/aarch64-apple-darwin/release/denlab \
+                target/x86_64-apple-darwin/release/denlab
               # Apple Silicon only starts signed programs; ad hoc is enough.
-              codesign --force --sign - "core-bin/${PLATFORM}/denlab-core"
+              codesign --force --sign - "core-bin/${PLATFORM}/denlab"
               ;;
             windows-*)
-              cp "target/${TARGETS}/release/denlab-core.exe" "core-bin/${PLATFORM}/"
+              cp "target/${TARGETS}/release/denlab.exe" "core-bin/${PLATFORM}/"
               ;;
             *)
-              cp "target/${TARGETS}/release/denlab-core" "core-bin/${PLATFORM}/"
+              cp "target/${TARGETS}/release/denlab" "core-bin/${PLATFORM}/"
               ;;
           esac
       - name: Check program
         shell: bash
         run: |
-          out="$("core-bin/${PLATFORM}"/denlab-core* --version)"
+          out="$("core-bin/${PLATFORM}"/denlab* --version)"
           echo "$out"
           echo "$out" | grep -F "\"version\":\"${DENLAB_VERSION}\""
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -304,14 +309,14 @@ jobs:
           mkdir -p dist
           for dir in core-bin/*/; do
             platform="$(basename "$dir")"
-            name="denlab-core-${VERSION}-${platform}"
+            name="denlab-${VERSION}-${platform}"
             case "$platform" in
               windows-*)
-                (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/dist/${name}.zip" denlab-core.exe)
+                (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/dist/${name}.zip" denlab.exe)
                 ;;
               *)
-                chmod +x "${dir}denlab-core"
-                tar -czf "dist/${name}.tar.gz" -C "$dir" denlab-core
+                chmod +x "${dir}denlab"
+                tar -czf "dist/${name}.tar.gz" -C "$dir" denlab
                 ;;
             esac
           done
@@ -329,7 +334,7 @@ jobs:
             --target "${GITHUB_SHA}" \
             --title "DenLab ${VERSION}" \
             --generate-notes \
-            dist/denlab-core-* \
+            dist/denlab-* \
             "DenLab-Requirements-${TAG}.html"
 
   site:

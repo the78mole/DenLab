@@ -1,0 +1,486 @@
+//! Starts service and driver the way a user does and checks what arrives at
+//! the simulated instruments. These are files, so they show the truth and not
+//! only what the service believes.
+//!
+//! @relation(INS-011, scope=file)
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use denlab_core::mock::{self, Instrument};
+use serde_json::Value;
+
+const ONE: &str = "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    limits: {voltage: 12 V, current: 1 A, power: 10 W}
+    simulation: {load: 10 Ohm}
+";
+const THREE: &str = "instruments:
+  first: {class: PowerSupply, driver: simulated}
+  second: {class: PowerSupply, driver: simulated}
+  third: {class: PowerSupply, driver: simulated}
+";
+
+struct Lab {
+    directory: tempfile::TempDir,
+    port: u16,
+}
+
+impl Lab {
+    fn new(setup: &str) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("denlab.yaml"), setup).unwrap();
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = free.local_addr().unwrap().port();
+        Self { directory, port }
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_denlab"));
+        command
+            .args(arguments)
+            .current_dir(self.directory.path())
+            .env("DENLAB_STATE_DIR", self.state())
+            .env("DENLAB_PORT", self.port.to_string())
+            .env_remove("DENLAB_SETUP");
+        command
+    }
+
+    fn state(&self) -> PathBuf {
+        self.directory.path().join("state")
+    }
+
+    fn run(&self, arguments: &[&str]) -> Output {
+        self.command(arguments).output().unwrap()
+    }
+
+    /// Runs a command that must succeed and returns its JSON.
+    #[track_caller]
+    fn ok(&self, arguments: &[&str]) -> Value {
+        let output = self.run(&[&["--json"], arguments].concat());
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    /// Runs a command that must fail with `code` and returns its error.
+    #[track_caller]
+    fn fails(&self, code: i32, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{arguments:?}: {output:?}"
+        );
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    fn instrument(&self, name: &str) -> Instrument {
+        // On Windows, reading fails while the driver replaces the file.
+        for _ in 0..100 {
+            if let Ok(instrument) = Instrument::load(&mock::file(&self.state(), name)) {
+                return instrument;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("cannot read {name}");
+    }
+
+    fn prepare(&self, name: &str, instrument: &Instrument) {
+        instrument.store(&mock::file(&self.state(), name)).unwrap();
+    }
+
+    fn fault(&self, name: &str, fault: &str) {
+        std::fs::write(mock::fault(&self.state(), name), fault).unwrap();
+    }
+
+    fn serve(&self) -> Child {
+        let child = self.command(&["serve"]).stderr(Stdio::null()).spawn();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).is_err() {
+            assert!(Instant::now() < deadline, "the service does not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child.unwrap()
+    }
+
+    /// Switches the instruments on with 5 V and 0.1 A.
+    #[track_caller]
+    fn switch_on(&self, names: &[&str]) {
+        for name in names {
+            self.ok(&["set", name, "--voltage", "5 V", "--current", "100 mA"]);
+            self.ok(&["on", name]);
+            assert!(self.instrument(name).output_on);
+        }
+    }
+
+    /// Time until all these outputs are off.
+    #[track_caller]
+    fn time_until_off(&self, names: &[&str], limit: Duration) -> Duration {
+        let started = Instant::now();
+        while names.iter().any(|name| self.instrument(name).output_on) {
+            assert!(started.elapsed() < limit, "still on after {limit:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        started.elapsed()
+    }
+
+    /// Sends a request with any headers and returns the status line.
+    fn http(&self, headers: &str) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).unwrap();
+        let request = format!(
+            "POST /api/v1/all-off HTTP/1.1\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer.lines().next().unwrap_or_default().to_string()
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        let _ = self.run(&["stop"]);
+    }
+}
+
+/// @relation(OPS-001, OPS-002, OPS-009, INS-001, INS-002, INS-012, scope=function)
+#[test]
+fn power_supply_is_operated_with_single_commands() {
+    let lab = Lab::new(ONE);
+    let pid = lab.ok(&["status"])["service"]["pid"].clone();
+    let view = lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    assert_eq!(view["state"]["set_volt"], 5.0);
+    assert_eq!(view["state"]["controls_locked"], true);
+    assert_eq!(view["state"]["output_on"], false);
+
+    let view = lab.ok(&["on", "supply"]);
+    assert_eq!(view["state"]["output_on"], true);
+    let view = lab.ok(&["measure", "supply"]);
+    assert_eq!(view["state"]["volt"], 5.0);
+    assert_eq!(view["state"]["ampere"], 0.5);
+    assert_eq!(view["state"]["regulation"], "CV");
+    // Lower the current below what the load takes.
+    let view = lab.ok(&["set", "supply", "--current", "100 mA"]);
+    assert_eq!(view["state"]["set_volt"], 5.0);
+    assert_eq!(view["state"]["regulation"], "CC");
+
+    let view = lab.ok(&["release", "supply"]);
+    assert_eq!(view["state"]["controls_locked"], false);
+    assert!(!lab.instrument("supply").controls_locked);
+    let view = lab.ok(&["off", "supply"]);
+    assert_eq!(view["state"]["output_on"], false);
+    assert!(!lab.instrument("supply").output_on);
+    // All commands have used the same service.
+    assert_eq!(lab.ok(&["status"])["service"]["pid"], pid);
+}
+
+/// @relation(OPS-009, scope=function)
+#[test]
+fn commands_at_the_same_time_start_one_service() {
+    let lab = Lab::new(ONE);
+    let commands: Vec<_> = (0..4)
+        .map(|_| {
+            let mut command = lab.command(&["--json", "status"]);
+            command.stdout(Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    let pids: Vec<Value> = commands
+        .into_iter()
+        .map(|command| {
+            let output = command.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+            status["service"]["pid"].clone()
+        })
+        .collect();
+    assert!(pids.iter().all(|pid| *pid == pids[0]), "{pids:?}");
+}
+
+/// @relation(SAF-001, OPS-002, scope=function)
+#[test]
+fn set_values_above_a_limit_are_rejected() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["set", "supply", "--voltage", "10 V", "--current", "1 A"]);
+    for arguments in [
+        ["--voltage", "12.1 V"],
+        ["--current", "1.1 A"],
+        // Allowed on its own, but 11 V and 1 A are more than 10 W.
+        ["--voltage", "11 V"],
+    ] {
+        let error = lab.fails(4, &[&["set", "supply"], &arguments[..]].concat());
+        assert!(error.contains("above the limit"), "{error}");
+    }
+    let instrument = lab.instrument("supply");
+    assert_eq!((instrument.set_volt, instrument.set_ampere), (10.0, 1.0));
+    lab.fails(2, &["set", "supply", "--voltage", "5"]);
+    lab.fails(2, &["on", "other"]);
+}
+
+/// @relation(SAF-011, SAF-014, SAF-001, scope=function)
+#[test]
+fn connecting_changes_nothing_and_warns() {
+    let lab = Lab::new(ONE);
+    let before = Instrument {
+        output_on: true,
+        set_volt: 30.0,
+        set_ampere: 2.0,
+        ..Default::default()
+    };
+    lab.prepare("supply", &before);
+    let view = lab.ok(&["status", "supply"]);
+    assert_eq!(view["state"]["output_on"], true);
+    assert!(!view["warnings"].as_array().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(lab.instrument("supply"), before);
+
+    // Switched off, it cannot be switched on again with these values.
+    lab.ok(&["off", "supply"]);
+    let error = lab.fails(4, &["on", "supply"]);
+    assert!(error.contains("30 V is above the limit of 12 V"), "{error}");
+    assert!(!lab.instrument("supply").output_on);
+}
+
+/// @relation(SAF-003, SAF-015, scope=function)
+#[test]
+fn protection_is_set_directly_before_switching_on() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    assert_eq!(lab.instrument("supply").ovp_volt, None);
+    let output = lab.run(&["on", "supply"]);
+    assert!(output.status.success());
+    let note = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        note.contains("stays on if its connection is lost"),
+        "{note}"
+    );
+    let instrument = lab.instrument("supply");
+    assert_eq!(instrument.ovp_volt, Some(12.0));
+    assert_eq!(instrument.ocp_ampere, Some(1.0));
+}
+
+/// @relation(INS-016, OPS-002, scope=function)
+#[test]
+fn set_values_are_read_back() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.fault("supply", "ignore-set");
+    let error = lab.fails(5, &["set", "supply", "--voltage", "3 V"]);
+    assert!(error.contains("5 V instead of 3 V"), "{error}");
+}
+
+/// The time also depends on how busy the computer of the test is, so the best
+/// of three attempts counts.
+///
+/// @relation(SAF-004, SAF-010, SAF-012, scope=function)
+#[test]
+fn all_outputs_off_in_time() {
+    for (hanging, limit) in [(false, 200), (true, 500)] {
+        let mut times = Vec::new();
+        for _ in 0..3 {
+            let lab = Lab::new(THREE);
+            let names = ["first", "second", "third"];
+            lab.switch_on(&names);
+            if hanging {
+                lab.fault("second", "hang");
+                // The driver hangs with its next measurement.
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let all_off = lab
+                .command(&["--json", "all-off"])
+                .stdout(Stdio::piped())
+                .spawn();
+            times.push(lab.time_until_off(&names, Duration::from_secs(10)));
+            let output = all_off.unwrap().wait_with_output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            if times.last().unwrap().as_millis() <= limit {
+                break;
+            }
+        }
+        let best = times.iter().min().unwrap().as_millis();
+        eprintln!("hanging: {hanging}, off after {times:?}");
+        assert!(best <= limit, "{times:?} instead of {limit} ms");
+    }
+}
+
+/// @relation(SAF-007, SAF-008, INS-003, scope=function)
+#[test]
+fn failed_instrument_switches_off_the_others() {
+    for fault in ["lost", "crash"] {
+        let lab = Lab::new(THREE);
+        lab.switch_on(&["first", "second", "third"]);
+        lab.fault("second", fault);
+        lab.time_until_off(&["first", "third"], Duration::from_secs(5));
+        let view = lab.ok(&["status", "second"]);
+        assert_eq!(view["connection"], "lost", "{view}");
+        assert_eq!(view["state"], Value::Null);
+        lab.fails(5, &["measure", "second"]);
+        // The others still work, and the failed one does again.
+        lab.ok(&["on", "first"]);
+        if fault == "crash" {
+            lab.time_until_off(&["second"], Duration::from_secs(5));
+        }
+        std::fs::remove_file(mock::fault(&lab.state(), "second")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while lab.ok(&["status", "second"])["connection"] != "connected" {
+            assert!(Instant::now() < deadline, "not connected again");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(lab.instrument("first").output_on);
+    }
+}
+
+/// @relation(SAF-009, scope=function)
+#[test]
+fn driver_switches_off_without_the_service() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    lab.switch_on(&["supply"]);
+    // The sign of life keeps the output on.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(lab.instrument("supply").output_on);
+    service.kill().unwrap();
+    service.wait().unwrap();
+    let time = lab.time_until_off(&["supply"], Duration::from_secs(5));
+    assert!(time > Duration::from_millis(500), "already after {time:?}");
+}
+
+/// The driver then has to start its own switch-off function.
+///
+/// @relation(SAF-009, SAF-010, scope=function)
+#[test]
+fn hanging_driver_switches_off_without_the_service() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    lab.switch_on(&["supply"]);
+    lab.fault("supply", "hang");
+    service.kill().unwrap();
+    service.wait().unwrap();
+    lab.time_until_off(&["supply"], Duration::from_secs(5));
+}
+
+/// @relation(SAF-013, scope=function)
+#[test]
+fn stopping_switches_off() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    lab.switch_on(&["supply"]);
+    lab.ok(&["stop"]);
+    let instrument = lab.instrument("supply");
+    assert!(!instrument.output_on);
+    assert!(!instrument.controls_locked);
+    assert!(service.wait().unwrap().success());
+}
+
+/// @relation(SAF-013, scope=function)
+#[cfg(unix)]
+#[test]
+fn terminating_switches_off() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    lab.switch_on(&["supply"]);
+    let pid = service.id().to_string();
+    assert!(Command::new("kill").arg(pid).status().unwrap().success());
+    assert!(service.wait().unwrap().success());
+    assert!(!lab.instrument("supply").output_on);
+}
+
+/// @relation(OPS-007, ARCH-011, scope=function)
+#[test]
+fn at_least_five_measurements_per_second() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["status"]);
+    let mut times = std::collections::BTreeSet::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(1) {
+        let view = lab.ok(&["status", "supply"]);
+        times.insert(view["state"]["time"].as_str().unwrap().to_string());
+    }
+    assert!(times.len() >= 5, "{times:?}");
+}
+
+/// @relation(SAF-020, scope=function)
+#[test]
+fn web_pages_cannot_use_the_service() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["status"]);
+    let own = format!("Host: 127.0.0.1:{}\r\n", lab.port);
+    assert!(lab.http(&own).contains("200"));
+    assert!(lab.http("Host: example.com\r\n").contains("403"));
+    let foreign = format!("{own}Origin: https://example.com\r\n");
+    assert!(lab.http(&foreign).contains("403"));
+}
+
+/// @relation(MOD-002, OPS-002, scope=function)
+#[test]
+fn wrong_setup_does_not_start() {
+    let lab = Lab::new("instruments:\n  supply: {class: PowerSupply}\n");
+    for command in ["check", "status", "serve"] {
+        let error = lab.fails(3, &[command]);
+        assert!(error.contains("denlab.yaml:2:"), "{error}");
+    }
+}
+
+#[test]
+fn other_setup_is_not_mixed_up() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["status"]);
+    std::fs::write(lab.directory.path().join("other.yaml"), THREE).unwrap();
+    let error = lab.fails(6, &["--setup", "other.yaml", "status"]);
+    assert!(error.contains("denlab stop"), "{error}");
+}
+
+/// This test program is also a driver of its own, with another version of the
+/// protocol. The setup starts it with a command, like any foreign driver.
+///
+/// @relation(ARCH-012, INS-004, scope=function)
+#[test]
+fn driver_with_another_protocol_version_is_rejected() {
+    use denlab_core::{driver, protocol as pb};
+    use prost::Message;
+    use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend};
+
+    if std::env::var_os(driver::CONFIG).is_some() {
+        // Without a token, it is called as the switch-off function.
+        let Ok(token) = std::env::var(driver::TOKEN) else {
+            return;
+        };
+        let answer = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut options = SocketOptions::default();
+            options.peer_identity(token.parse().unwrap());
+            let mut socket = DealerSocket::with_options(options);
+            let endpoint = std::env::var(driver::ENDPOINT).unwrap();
+            socket.connect(&endpoint).await.unwrap();
+            let hello = pb::ToService {
+                body: Some(pb::to_service::Body::Hello(pb::Hello {
+                    protocol_version: 99,
+                    instrument_class: "PowerSupply".into(),
+                })),
+                ..Default::default()
+            };
+            socket.send(hello.encode_to_vec().into()).await.unwrap();
+            let answer = socket.recv().await.unwrap();
+            pb::ToDriver::decode(&answer.get(0).unwrap()[..]).unwrap()
+        });
+        let body = answer.body.unwrap();
+        assert!(matches!(body, pb::to_driver::Body::Reject(_)));
+        return;
+    }
+    let program = std::env::current_exe().unwrap();
+    let name = "driver_with_another_protocol_version_is_rejected";
+    let command = serde_json::to_string(&[program.to_str().unwrap(), "--exact", name]).unwrap();
+    let lab = Lab::new(&format!(
+        "instruments:\n  supply: {{class: PowerSupply, driver: {command}}}\n"
+    ));
+    let view = lab.ok(&["status", "supply"]);
+    assert_eq!(view["connection"], "rejected");
+    let error = view["error"].as_str().unwrap();
+    assert!(
+        error.contains("version 1") && error.contains("version 99"),
+        "{error}"
+    );
+}

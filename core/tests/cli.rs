@@ -1,9 +1,9 @@
-//! Starts the program `denlab-core` the way a user does.
+//! Starts the program `denlab` the way a user does.
 
 use std::process::Command;
 
 fn core() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_denlab-core"))
+    Command::new(env!("CARGO_BIN_EXE_denlab"))
 }
 
 /// @relation(ARCH-005, scope=function)
@@ -12,7 +12,7 @@ fn version_is_json_with_platform() {
     let output = core().arg("--version").output().unwrap();
     assert!(output.status.success());
     let info: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(info["name"], "denlab-core");
+    assert_eq!(info["name"], "denlab");
     assert_eq!(info["version"], denlab_core::VERSION);
     assert_eq!(info["os"], std::env::consts::OS);
     assert_eq!(info["arch"], std::env::consts::ARCH);

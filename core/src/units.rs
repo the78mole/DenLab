@@ -1,0 +1,143 @@
+//! Physical values with a unit, such as `12 V` or `500 mA`.
+//!
+//! @relation(MOD-005, scope=file)
+
+use std::fmt;
+use std::str::FromStr;
+
+/// Splits `text` into number and unit and converts it to the base unit.
+fn parse(text: &str, unit: &str, example: &str) -> Result<f64, String> {
+    let text = text.trim();
+    let hint = format!("expected a value in {unit}, such as \"{example}\"");
+    let Some(rest) = text.strip_suffix(unit) else {
+        return Err(match text.parse::<f64>() {
+            Ok(_) => format!("\"{text}\" has no unit, {hint}"),
+            Err(_) => format!("\"{text}\" is not valid, {hint}"),
+        });
+    };
+    let (number, factor): (&str, f64) = match rest.chars().last() {
+        Some('µ' | 'μ' | 'u') => (rest, 1e-6),
+        Some('m') => (rest, 1e-3),
+        Some('k') => (rest, 1e3),
+        _ => (rest, 1.0),
+    };
+    let number = if factor == 1.0 {
+        number
+    } else {
+        &number[..number.len() - number.chars().last().map_or(0, char::len_utf8)]
+    };
+    let number = number.trim();
+    // `parse` would also accept "inf" and "NaN".
+    let plain = number
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'));
+    match number.parse::<f64>() {
+        Ok(value) if plain && value < 0.0 => Err(format!("\"{text}\" must not be negative")),
+        // Dividing is exact where multiplying by 0.001 is not: 100 mA is 0.1 A.
+        Ok(value) if plain && value.is_finite() => Ok(if factor < 1.0 {
+            value / (1.0 / factor).round()
+        } else {
+            value * factor
+        }),
+        _ => Err(format!("\"{text}\" is not valid, {hint}")),
+    }
+}
+
+macro_rules! unit {
+    ($(#[$doc:meta])* $name:ident, $unit:literal, $example:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+        pub struct $name(pub f64);
+
+        impl FromStr for $name {
+            type Err = String;
+            fn from_str(text: &str) -> Result<Self, String> {
+                parse(text, $unit, $example).map(Self)
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                // Rounded to 1e-6, without trailing zeros.
+                write!(f, "{} {}", (self.0 * 1e6).round() / 1e6, $unit)
+            }
+        }
+
+        impl serde::Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.collect_str(self)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct Visitor;
+                impl serde::de::Visitor<'_> for Visitor {
+                    type Value = $name;
+                    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                        write!(f, "a value with the unit {}, such as \"{}\"", $unit, $example)
+                    }
+                    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<$name, E> {
+                        text.parse().map_err(E::custom)
+                    }
+                    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<$name, E> {
+                        self.visit_str(&v.to_string())
+                    }
+                    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<$name, E> {
+                        self.visit_str(&v.to_string())
+                    }
+                    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<$name, E> {
+                        self.visit_str(&v.to_string())
+                    }
+                }
+                d.deserialize_any(Visitor)
+            }
+        }
+
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "type": "string",
+                    "description": concat!("Value with the unit ", $unit, ", such as \"", $example, "\""),
+                    "pattern": concat!(r"^\s*\+?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*[µμumk]?", $unit, r"\s*$"),
+                })
+            }
+        }
+    };
+}
+
+unit!(Volt, "V", "12 V");
+unit!(Ampere, "A", "500 mA");
+unit!(Watt, "W", "5 W");
+unit!(Ohm, "Ohm", "10 Ohm");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// @relation(MOD-005, scope=function)
+    #[test]
+    fn value_needs_its_unit() {
+        assert_eq!("12 V".parse(), Ok(Volt(12.0)));
+        assert_eq!("12V".parse(), Ok(Volt(12.0)));
+        assert_eq!("100 mA".parse(), Ok(Ampere(0.1)));
+        assert_eq!("20 µA".parse(), Ok(Ampere(0.00002)));
+        assert_eq!("1.5 kOhm".parse(), Ok(Ohm(1500.0)));
+        for wrong in [
+            "12", "12 A", "V", "", "-1 V", "NaN V", "inf V", "1e999 V", "1 2 V", "1 mmV",
+        ] {
+            assert!(wrong.parse::<Volt>().is_err(), "{wrong} was accepted");
+        }
+        let error = "12".parse::<Volt>().unwrap_err();
+        assert!(error.contains("has no unit"), "{error}");
+    }
+
+    #[test]
+    fn shown_without_rounding_errors() {
+        assert_eq!(Volt(0.1 + 0.2).to_string(), "0.3 V");
+        assert_eq!(Ampere(5.0).to_string(), "5 A");
+    }
+}

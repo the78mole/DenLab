@@ -1,0 +1,71 @@
+# Driver protocol
+
+> 🇩🇪 Deutsche Fassung: [driver-protocol_de.md](driver-protocol_de.md)
+
+A driver is a program of its own, in any language. The service starts it, and
+both exchange Protobuf messages over ZeroMQ. The messages are defined and
+explained in
+[`driver.proto`](../proto/denlab/driver/v1/driver.proto). The protocol is not
+stable yet.
+
+> [!WARNING]
+> A driver runs with the rights of the service. Only enter commands in the
+> setup that you trust. The service does not accept programs over the network.
+
+## Start
+
+The setup names the command of the driver. Relative paths start at the folder
+of the setup file.
+
+```yaml
+instruments:
+  supply:
+    class: PowerSupply
+    driver: [python3, my_driver.py]
+```
+
+The service adds one more argument:
+
+- `run`: connect to the service and work until `Stop`.
+- `switch-off`: the switch-off function. Open the connection to the instrument,
+  switch off the output, read it back and end, with exit code 0 only if the
+  output is off. This must work without the service, and also after the driver
+  itself was ended in the middle of its work.
+
+| Variable | Content |
+| --- | --- |
+| `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
+| `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver and `simulation` |
+
+## Course
+
+1. The driver sends `Hello`. The service answers `Welcome`, or `Reject` if the
+   version of the protocol or the class does not fit.
+2. The driver connects to its instrument **without changing anything** and
+   answers `Connected` or `Failed`.
+3. The service reads the instrument about 10 times per second. The driver
+   answers every request, within 1 second. Otherwise it counts as failed.
+
+## Rules for every driver
+
+- **Sign of life:** if no message arrives for the time in `Welcome`, the driver
+  switches off its output by itself and ends. This has to work while the
+  instrument does not answer, so watch it in a thread of its own.
+- **Switching off has priority** over all requests that are still waiting, and
+  must be confirmed within 200 ms. Otherwise the service ends the driver and
+  starts `switch-off`.
+- **Read back set values.** Before switching on, compare them with the values
+  in `SwitchOn`, and do not switch on if they differ.
+- **OVP and OCP** are set when switching on, not when connecting.
+- **Lost connection:** answer `Failed` with `connection_lost`. The service then
+  switches off the other outputs too.
+
+For drivers in Rust, [`core/src/driver.rs`](../core/src/driver.rs) does all
+this. [`core/src/mock.rs`](../core/src/mock.rs) is an example.
+
+## Simulate errors
+
+The driver `simulated` stores its instrument in `simulated/NAME.json` in the
+state folder. While `simulated/NAME.fault` exists next to it, the instrument
+fails: `hang`, `lost`, `crash` or `ignore-set` as content of the file.

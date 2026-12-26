@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 4cd322ae7dae471ab3d816386fd4c36a
 UID: ARCH-001
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Core close to the device under test
 STATEMENT: >>>
@@ -48,7 +48,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5b2e1f0d2a7d47948a749438730592b6
 UID: ARCH-002
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Core in Rust
 STATEMENT: >>>
@@ -122,7 +122,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: dfc0562f094f48ba936271364801b70b
 UID: ARCH-005
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Version of the core
 STATEMENT: >>>
@@ -193,7 +193,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 050543fa26794be49499217fa3e76223
 UID: ARCH-008
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Messages in Protobuf
 STATEMENT: >>>
@@ -223,7 +223,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d3a1712ad8bf42d883de56b166c1038f
 UID: ARCH-009
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: ZeroMQ between core and drivers
 STATEMENT: >>>
@@ -300,7 +300,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 357fec66c79140d8947e92ab663db59e
 UID: ARCH-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Version of the driver protocol
 STATEMENT: >>>
@@ -323,7 +323,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4e9a280c45954a41978a96156cb4f622
 UID: ARCH-013
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: One program for service and command line
 STATEMENT: >>>

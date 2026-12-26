@@ -1,0 +1,144 @@
+// Messages between the DenLab service and a driver.
+//
+// @relation(ARCH-008, INS-001, scope=file)
+//
+// The schema does not depend on the transport. Over ZeroMQ (ARCH-009), the
+// service is the ROUTER and the driver a DEALER. See docs/driver-protocol.md
+// for how a driver is started and what it has to do.
+//
+// All values are in SI base units. The name of a field is its unit.
+syntax = "proto3";
+
+package denlab.driver.v1;
+
+// Every message from the service to a driver.
+message ToDriver {
+  // Number of the request, repeated in ToService.reply_to. 0: no answer expected.
+  uint64 id = 1;
+  // Clock of the service: nanoseconds since 1970-01-01 UTC. The driver derives
+  // all its timestamps from it (ARCH-011).
+  uint64 service_time_ns = 2;
+  oneof body {
+    Welcome welcome = 10;
+    Reject reject = 11;
+    Heartbeat heartbeat = 12;
+    Stop stop = 13;
+    Read read = 20;
+    Set set = 21;
+    SwitchOn switch_on = 22;
+    SwitchOff switch_off = 23;
+    Release release = 24;
+  }
+}
+
+// Every message from a driver to the service.
+message ToService {
+  // Number of the request that this message answers. 0 only in Hello.
+  uint64 reply_to = 1;
+  // Time at which the values were read, on the clock of the service. 0 only in
+  // Hello, because the driver does not know the clock yet.
+  uint64 service_time_ns = 2;
+  oneof body {
+    Hello hello = 10;
+    Connected connected = 11;
+    Failed failed = 12;
+    PowerSupplyState power_supply = 20;
+  }
+}
+
+// First message of a driver.
+message Hello {
+  uint32 protocol_version = 1;
+  // Name of the instrument class, such as "PowerSupply".
+  string instrument_class = 2;
+}
+
+// The service accepts the driver. The driver now connects to its instrument,
+// without changing anything on it (SAF-011), and answers Connected or Failed.
+message Welcome {
+  // The driver switches off its output by itself if no message arrives for
+  // this time (SAF-009).
+  uint32 heartbeat_timeout_ms = 1;
+}
+
+// The service does not accept the driver. The driver ends.
+message Reject { string reason = 1; }
+
+message Heartbeat {}
+
+// The driver releases the controls of the instrument and ends. It does not
+// switch anything: the service has done this before.
+message Stop {}
+
+message Connected {
+  string manufacturer = 1;
+  string model = 2;
+  string serial_number = 3;
+  // The output stays on if the driver loses the connection (SAF-015).
+  bool output_stays_on = 4;
+}
+
+// The request was not carried out.
+message Failed {
+  string reason = 1;
+  // The instrument does not answer any more: its state is unknown (SAF-008).
+  bool connection_lost = 2;
+}
+
+// The requests below are those of the class PowerSupply. The driver answers
+// each of them with PowerSupplyState, read from the instrument after the
+// request was carried out, or with Failed.
+
+message Read {}
+
+// Sets the given values and reads them back (INS-016).
+message Set {
+  optional double volt = 1;
+  optional double ampere = 2;
+}
+
+message SwitchOn {
+  // The set values that the service has checked against the limits. The driver
+  // must not switch on if the instrument has other ones (INS-016).
+  double set_volt = 1;
+  double set_ampere = 2;
+  // Thresholds for OVP and OCP. The driver sets them before it switches on, if
+  // the instrument has such thresholds (SAF-003).
+  optional double ovp_volt = 3;
+  optional double ocp_ampere = 4;
+}
+
+// Has priority: the driver answers all requests that are still waiting with
+// Failed and then switches off.
+message SwitchOff {}
+
+// Unlocks the controls on the instrument (INS-012).
+message Release {}
+
+message PowerSupplyState {
+  bool output_on = 1;
+  // Read from the instrument. If it cannot tell them, the values set last.
+  double set_volt = 2;
+  double set_ampere = 3;
+  double volt = 4;
+  double ampere = 5;
+  Regulation regulation = 6;
+  Protection tripped = 7;
+  // DenLab has locked the controls on the instrument.
+  bool controls_locked = 8;
+}
+
+enum Regulation {
+  REGULATION_UNSPECIFIED = 0;
+  REGULATION_CONSTANT_VOLTAGE = 1;
+  REGULATION_CONSTANT_CURRENT = 2;
+}
+
+enum Protection {
+  PROTECTION_UNSPECIFIED = 0;
+  PROTECTION_OVER_VOLTAGE = 1;
+  PROTECTION_OVER_CURRENT = 2;
+  PROTECTION_OVER_POWER = 3;
+  PROTECTION_OVER_TEMPERATURE = 4;
+  PROTECTION_OTHER = 5;
+}

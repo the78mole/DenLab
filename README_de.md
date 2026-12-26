@@ -13,17 +13,20 @@ Hand über Kommandozeile oder Weboberfläche zu steuern und Tests zu
 automatisieren. Der Kern läuft auf Hardware nahe am Prüfling (DUT) und an den
 Geräten, die Oberfläche läuft im Browser.
 
-**Stand:** Gerüst. Der Kern meldet nur seine Version, die Weboberfläche zeigt
-nur eine leere Startseite, und beide sind noch nicht verbunden. Was DenLab
-können soll, beschreiben die
-[Anforderungen](https://the78mole.github.io/DenLab/requirements/). Sie sind
-ein erster Entwurf.
+**Stand:** In Entwicklung. Der Dienst und die Kommandozeile bedienen ein
+simuliertes Netzgerät, siehe [Kommandozeile und Dienst](docs/cli_de.md).
+Treiber für echte Geräte fehlen noch, und die Weboberfläche zeigt nur eine
+leere Startseite. Was DenLab können soll, beschreiben die
+[Anforderungen](https://the78mole.github.io/DenLab/requirements/).
 
 ## Aufbau
 
 | Pfad | Inhalt |
 | --- | --- |
-| [`core`](core) | Kern `denlab-core` in Rust |
+| [`core`](core) | Programm `denlab` in Rust: Dienst, Kommandozeile und simuliertes Netzgerät |
+| [`proto`](proto) | Nachrichten zwischen Dienst und Treibern, siehe [Treiberprotokoll](docs/driver-protocol_de.md) |
+| [`schema`](schema) | JSON-Schema der Aufbau-Datei |
+| [`examples`](examples) | Beispiel für einen Aufbau |
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
 | [`req`](req) | Anforderungen als StrictDoc-Dokumente |
@@ -36,7 +39,8 @@ Du brauchst Rust (stable), Node.js 26 und Python 3.
 ```sh
 # Kern
 cargo test
-cargo run -- --version
+cargo run -- --setup examples/simulated.yaml status
+cargo run -- stop
 
 # Weboberfläche
 cd web
@@ -66,7 +70,7 @@ aus den Commit-Nachrichten seit dem letzten Tag:
 Der Workflow setzt den Tag `v<version>`, erstellt ein Release und
 veröffentlicht GitHub Pages neu:
 
-- **Release:** `denlab-core-<version>-<plattform>` für Linux (x86_64,
+- **Release:** `denlab-<version>-<plattform>` für Linux (x86_64,
   aarch64), Windows (x86_64) und macOS (Intel und Apple Silicon) sowie
   `DenLab-Requirements-v<version>.html` (Anforderungen in einer Datei).
 - **GitHub Pages:** die [Übersichtsseite](https://the78mole.github.io/DenLab/)

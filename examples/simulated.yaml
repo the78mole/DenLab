@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schema/setup.schema.json
+#
+# One simulated power supply with a load of 10 Ohm. Nothing has to be connected.
+instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    limits:
+      voltage: 12 V
+      current: 1 A
+      power: 10 W
+    simulation:
+      load: 10 Ohm
