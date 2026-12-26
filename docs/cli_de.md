@@ -54,6 +54,8 @@ die Geräte und ihre Verbindungen mit Live-Werten. Die Geräte lassen sich dort
 bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
 Gerät ein Bedienfeld:
 
+![Prüfplatz in der Weboberfläche mit zwei simulierten Netzgeräten und dem Prüfling](images/test-bench.png)
+
 - Es zeigt Messwerte, CV oder CC, eine ausgelöste Schutzfunktion und Warnungen.
   Sie folgen dem Gerät ohne Neuladen, auch wenn die Kommandozeile oder jemand
   anderes etwas geändert hat.

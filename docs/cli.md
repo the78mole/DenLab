@@ -51,6 +51,8 @@ on this computer. **Test bench** shows the device under test, the instruments
 and their connections with live values. The instruments can be operated there, a
 double click opens all settings. **Panels** shows a panel for every instrument:
 
+![Test bench in the web UI with two simulated power supplies and the device under test](images/test-bench.png)
+
 - It shows measurements, CV or CC, a protection that has tripped, and warnings.
   They follow the instrument without reloading, also when the command line or
   someone else has changed something.
