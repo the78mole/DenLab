@@ -39,8 +39,9 @@ ATTEMPTS = 5
 #: Without a session the instrument does not answer. Seconds between two short
 #: sessions for reading while the controls are released.
 RELEASED_INTERVAL = 1.0
-#: Seconds until an old trip must have disappeared after switching on.
-RESET_TIMEOUT = 0.2
+#: Seconds until an old trip must have disappeared after switching on. The
+#: instrument needs 0.3 s.
+RESET_TIMEOUT = 0.6
 MODEL_NAME = "DPS-150"
 
 
@@ -145,7 +146,8 @@ class Dps150(driver.PowerSupply):
         """Switches the output.
 
         As long as the instrument reports a protection that has tripped, it
-        does not trip again: with an OVP of 4 V, it kept 5 V at the output. So
+        does not trip again: with an OVP of 4 V, it kept 5 V at the output. After
+        switching off and on, the report disappears and the protection works. So
         the output only stays on without such a report.
 
         @relation(SAF-003, scope=function)
@@ -155,7 +157,6 @@ class Dps150(driver.PowerSupply):
             self._switch(False)
             return
         if self._read().tripped:
-            # Switching off once more is meant to reset it.
             self._switch(False)
         self._switch(True)
         deadline = time.monotonic() + RESET_TIMEOUT

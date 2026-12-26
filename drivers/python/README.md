@@ -35,12 +35,12 @@ Good to know:
 
 - **The output stays on** if the USB connection is lost. DenLab cannot switch
   it off any more then.
-- According to the manual, the buttons are locked while a computer is
-  connected. `denlab release supply` is meant to unlock them. DenLab then reads
-  the instrument only once per second and locks it for a moment each time.
+- The buttons are locked while DenLab is connected. `denlab release supply`
+  unlocks them. DenLab then reads the instrument only once per second and locks
+  it for a moment each time.
 - After a protection has tripped, the instrument itself does not protect again
   until this is reset. The driver takes care of that and otherwise refuses to
-  switch on. **This does not apply to the buttons on the instrument.**
+  switch on. How the buttons on the instrument behave was not checked.
 - The protocol comes from
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and own
   measurements, not from the manufacturer.

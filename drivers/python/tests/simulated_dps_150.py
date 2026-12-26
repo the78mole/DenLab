@@ -24,9 +24,9 @@ class SimulatedDps150:
         self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
         self.on = False
         self.tripped = 0
-        #: A trip is only reset by switching off and then on. That it works
-        #: like this is an assumption until it is measured.
+        #: Switching off and then on resets a trip after 0.3 s.
         self.can_reset = False
+        self.reset_time = float("inf")
         self.session = False
         self.model = b"DPS-150"
         #: Every frame that arrived: command, register, data.
@@ -109,19 +109,24 @@ class SimulatedDps150:
                     except OSError:
                         return
 
+    def protect(self) -> None:
+        if self.on and time.monotonic() > self.reset_time:
+            self.tripped, self.reset_time = 0, float("inf")
+        if self.on and not self.tripped and self.measure()[0] > self.values[0xD1]:
+            self.on, self.tripped, self.can_reset = False, 1, False
+
     def answer(self, command: int, register: int, data: bytes) -> bytes | None:
+        self.protect()
         if command == SESSION:
             self.session = data == b"\1"
         elif not self.session:
             return None
         elif command == SET and register == 0xDB:
             on = data == b"\1"
-            if self.tripped and on and self.can_reset:
-                self.tripped = 0
+            if on and self.can_reset:
+                self.reset_time = time.monotonic() + 0.3
             self.can_reset = not on and not self.on
             self.on = on
-            if on and not self.tripped and self.measure()[0] > self.values[0xD1]:
-                self.on, self.tripped, self.can_reset = False, 1, False
             return data
         elif command == SET and not self.ignore_set:
             self.values[register] = struct.unpack("<f", data)[0]
