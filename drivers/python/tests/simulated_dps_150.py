@@ -1,0 +1,116 @@
+"""DPS-150 behind a TCP port, for ``port: socket://127.0.0.1:PORT``.
+
+It behaves the way the real instrument was measured: set values are not
+acknowledged, some requests get no answer, measurements arrive without a
+request, and the output stays on when the connection ends.
+"""
+
+from __future__ import annotations
+
+import socketserver
+import struct
+import threading
+import time
+
+from denlab_drivers.fnirsi_dps_150 import FROM_INSTRUMENT, GET, SESSION, SET, TO_INSTRUMENT, frame
+
+FLOATS = {0xC1: 4, 0xC2: 8, 0xD1: 76, 0xD2: 80, 0xD3: 84}
+
+
+class SimulatedDps150:
+    def __init__(self, load: float = 10.0) -> None:
+        self.load = load
+        self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
+        self.on = False
+        self.session = False
+        self.model = b"DPS-150"
+        #: Every frame that arrived: command, register, data.
+        self.received: list[tuple[int, int, bytes]] = []
+        self.answers = 0
+        #: Every n-th request gets no answer.
+        self.forget_every = 7
+        self.silent = False
+        self.ignore_set = False
+        instrument = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                instrument.serve(self.request)
+
+        class Server(socketserver.ThreadingTCPServer):
+            daemon_threads = True
+            block_on_close = False
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def port(self) -> str:
+        return f"socket://127.0.0.1:{self.server.server_address[1]}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def measure(self) -> tuple[float, float]:
+        if not self.on:
+            return 0.0, 0.0
+        ampere = min(self.values[0xC1] / self.load, self.values[0xC2])
+        return ampere * self.load, ampere
+
+    def everything(self) -> bytes:
+        data = bytearray(139)
+        volt, ampere = self.measure()
+        struct.pack_into("<f", data, 0, 20.0)
+        struct.pack_into("<3f", data, 12, volt, ampere, volt * ampere)
+        for register, offset in FLOATS.items():
+            struct.pack_into("<f", data, offset, self.values[register])
+        data[107] = self.on
+        data[109] = volt >= self.values[0xC1] - 0.001
+        return bytes(data)
+
+    def serve(self, connection) -> None:
+        connection.settimeout(0.05)
+        buffer, pushed = b"", time.monotonic()
+        while True:
+            try:
+                if time.monotonic() - pushed > 0.6 and self.session and not self.silent:
+                    pushed = time.monotonic()
+                    volt, ampere = self.measure()
+                    data = struct.pack("<3f", volt, ampere, volt * ampere)
+                    connection.sendall(frame(FROM_INSTRUMENT, GET, 0xC3, data))
+                buffer += (received := connection.recv(1000))
+                if not received:
+                    return
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            while len(buffer) >= 4 and len(buffer) >= 5 + buffer[3]:
+                assert buffer[0] == TO_INSTRUMENT
+                length = buffer[3]
+                assert sum(buffer[2 : 4 + length]) & 0xFF == buffer[4 + length]
+                command, register, data = buffer[1], buffer[2], buffer[4 : 4 + length]
+                buffer = buffer[5 + length :]
+                self.received.append((command, register, data))
+                if self.silent:
+                    continue
+                answer = self.answer(command, register, data)
+                self.answers += 1
+                if answer is not None and self.answers % self.forget_every:
+                    try:
+                        connection.sendall(frame(FROM_INSTRUMENT, GET, register, answer))
+                    except OSError:
+                        return
+
+    def answer(self, command: int, register: int, data: bytes) -> bytes | None:
+        if command == SESSION:
+            self.session = data == b"\1"
+        elif command == SET and register == 0xDB:
+            self.on = data == b"\1"
+            return data
+        elif command == SET and not self.ignore_set:
+            self.values[register] = struct.unpack("<f", data)[0]
+        elif command == GET:
+            return {0xDB: bytes([self.on]), 0xDE: self.model, 0xFF: self.everything()}[register]
+        return None

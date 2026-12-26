@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "denlab-drivers"
+version = "0.0.0"
+description = "Drivers for DenLab in Python"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    # Not older than the version that has generated driver_pb2.py.
+    "protobuf>=7.35.1,<8",
+    "pyserial>=3.5",
+    "pyzmq>=26",
+]
+
+[project.scripts]
+denlab-fnirsi-dps-150 = "denlab_drivers.fnirsi_dps_150:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["denlab_drivers"]

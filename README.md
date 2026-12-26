@@ -14,8 +14,9 @@ close to the device under test (DUT) and the instruments, the user interface
 runs in the browser.
 
 **Status:** In development. The service and the command line operate a
-simulated power supply, see [Command line and service](docs/cli.md). Drivers
-for real instruments are still missing, and the web UI only shows an empty
+simulated power supply, see [Command line and service](docs/cli.md). There
+is a first driver for a real instrument, the
+[FNIRSI DPS-150](drivers/python/README.md). The web UI only shows an empty
 start page. What DenLab is meant to do is described in the
 [requirements](https://the78mole.github.io/DenLab/requirements/).
 
@@ -25,6 +26,7 @@ start page. What DenLab is meant to do is described in the
 | --- | --- |
 | [`core`](core) | Program `denlab` in Rust: service, command line and simulated power supply |
 | [`proto`](proto) | Messages between the service and the drivers, see [Driver protocol](docs/driver-protocol.md) |
+| [`drivers/python`](drivers/python) | Drivers in Python |
 | [`schema`](schema) | JSON Schema of the setup file |
 | [`examples`](examples) | Example of a setup |
 | [`web`](web) | Web UI in TypeScript with React, built with Vite |
@@ -49,9 +51,9 @@ npm test
 npm run dev
 cd ..
 
-# Tools
-pip install -r requirements-dev.txt
-pytest tests
+# Tools and drivers in Python
+pip install -r requirements-dev.txt -e drivers/python
+pytest tests drivers/python/tests
 ```
 
 ## Versions and releases

@@ -43,5 +43,6 @@ def create_config() -> ProjectConfig:
             "/web/tests/**.tsx",
             "/tests/**.py",
             "/tools/**.py",
+            "/drivers/python/**.py",
         ],
     )

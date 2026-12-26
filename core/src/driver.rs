@@ -19,7 +19,7 @@ use zeromq::util::PeerIdentity;
 use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend};
 
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::setup::{Class, Simulation};
+use crate::setup::{Class, Connection, Simulation};
 
 /// Address of the service, for the driver.
 pub const ENDPOINT: &str = "DENLAB_DRIVER_ENDPOINT";
@@ -45,6 +45,9 @@ pub struct Config {
     /// Folder for files of the driver.
     pub state_dir: PathBuf,
     pub simulation: Simulation,
+    /// Where the instrument is connected. Empty if the setup does not say it.
+    #[serde(default)]
+    pub connection: Option<Connection>,
 }
 
 /// Why a driver could not carry out a request.
@@ -70,7 +73,12 @@ pub trait PowerSupply: Sized + Send + 'static {
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
     fn read(&mut self) -> Outcome<pb::PowerSupplyState>;
     fn set(&mut self, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()>;
-    fn set_protection(&mut self, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()>;
+    fn set_protection(
+        &mut self,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        watt: Option<f64>,
+    ) -> Outcome<()>;
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
 }
@@ -109,7 +117,7 @@ fn carry_out<T: PowerSupply>(device: &mut T, request: Request) -> Outcome<pb::Po
         }
         // @relation(SAF-003, INS-016, scope=line)
         Request::SwitchOn(on) => {
-            device.set_protection(on.ovp_volt, on.ocp_ampere)?;
+            device.set_protection(on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
             compare::<T>(&device.read()?, Some(on.set_volt), Some(on.set_ampere))?;
             device.switch(true)?;
         }

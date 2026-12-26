@@ -1,0 +1,140 @@
+"""Driver for the DPS-150 with a simulated instrument.
+
+@relation(INS-015, INS-006, scope=file)
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from denlab_drivers import serial_port
+from denlab_drivers.driver import Config, Lost, Refused
+from denlab_drivers.fnirsi_dps_150 import FROM_INSTRUMENT, GET, SESSION, SET, Dps150, Receiver, frame
+
+
+def connect(instrument, **options) -> Dps150:
+    driver = Dps150(Config("supply", {"port": instrument.port}, **options))
+    driver.info = driver.connect()
+    return driver
+
+
+def test_frames_as_measured_on_the_instrument():
+    assert frame(0xF1, SESSION, 0, b"\1") == bytes.fromhex("f1c100010102")
+    assert frame(0xF1, SESSION, 0, b"\0") == bytes.fromhex("f1c100010001")
+
+
+def test_receiver_finds_frames_between_other_bytes():
+    first, second = frame(FROM_INSTRUMENT, GET, 0xDB, b"\1"), frame(FROM_INSTRUMENT, GET, 0xDE, b"DPS-150")
+    data = b"\x00\xf0\x12" + first + b"\xf0\xa1\x01\x01\x01\xff" + second
+    expected = [(0xDB, b"\1"), (0xDE, b"DPS-150")]
+    assert Receiver().add(data) == expected
+    receiver = Receiver()
+    assert [found for byte in data for found in receiver.add(bytes([byte]))] == expected
+
+
+def test_connecting_and_reading_change_nothing(instrument):
+    """@relation(SAF-011, SAF-015, scope=function)"""
+    instrument.on = True
+    driver = connect(instrument)
+    assert driver.info.model == "DPS-150"
+    assert driver.info.output_stays_on
+    for _ in range(10):
+        state = driver.read()
+    assert (state.output_on, state.set_volt, state.set_ampere) == (True, 20.0, 1.0)
+    assert (state.volt, state.ampere, state.regulation) == (10.0, 1.0, "CC")
+    assert not [entry for entry in instrument.received if entry[0] == SET]
+
+
+def test_values_are_set_and_read_back(instrument):
+    """@relation(INS-016, scope=function)"""
+    driver = connect(instrument)
+    driver.set(5.0, 0.1)
+    state = driver.read()
+    assert (round(state.set_volt, 3), round(state.set_ampere, 4)) == (5.0, 0.1)
+    driver.set(None, 0.2)
+    assert round(driver.read().set_volt, 3) == 5.0
+    instrument.ignore_set = True
+    with pytest.raises(Refused):
+        driver.set(6.0, None)
+
+
+def test_protection_stays_within_the_instrument(instrument):
+    """@relation(SAF-003, scope=function)"""
+    driver = connect(instrument)
+    driver.set_protection(60.0, None, 5.0)
+    assert (instrument.values[0xD1], instrument.values[0xD3]) == (30.0, 5.0)
+    assert instrument.values[0xD2] == 5.1
+
+
+def test_output_is_switched(instrument):
+    driver = connect(instrument)
+    for on in (True, False) * 5:
+        driver.switch(on)
+        assert instrument.on == on
+        assert driver.read().output_on == on
+
+
+def test_controls_are_released(instrument):
+    """@relation(INS-012, scope=function)"""
+    driver = connect(instrument)
+    assert driver.read().controls_locked
+    driver.release()
+    assert not driver.read().controls_locked
+    assert not instrument.session
+
+
+def test_missing_instrument_is_lost(instrument):
+    driver = connect(instrument)
+    instrument.silent = True
+    with pytest.raises(Lost):
+        driver.read()
+    instrument.silent = False
+    instrument.model = b"Other"
+    with pytest.raises(Lost, match="Other"):
+        connect(instrument)
+
+
+def test_switching_off_interrupts_reading(instrument):
+    """@relation(SAF-012, scope=function)"""
+    driver = connect(instrument)
+    instrument.silent = True
+    driver.hurry = lambda: True
+    with pytest.raises(Refused, match="interrupted"):
+        driver.read()
+
+
+def usb(device, serial_number, location, vid=0x2E3C):
+    return SimpleNamespace(device=device, serial_number=serial_number, location=location, vid=vid, pid=0x5740)
+
+
+@pytest.mark.parametrize(
+    ("connection", "device"),
+    [
+        ({"serial_number": "B"}, "/dev/ttyACM1"),
+        ({"usb_slot": "1-4.2"}, "/dev/ttyACM0"),
+        ({}, None),
+        ({"serial_number": "C"}, None),
+        ({"usb_slot": "1-4"}, None),
+    ],
+)
+def test_instrument_is_found_by_serial_number_or_slot(monkeypatch, connection, device):
+    """@relation(MOD-006, MOD-009, scope=function)"""
+    ports = [
+        usb("/dev/ttyACM0", "A", "1-4.2:1.0"),
+        usb("/dev/ttyACM1", "B", "1-4.3:1.0"),
+        usb("/dev/ttyUSB0", "B", "1-5", vid=1),
+    ]
+    monkeypatch.setattr(serial_port.list_ports, "comports", lambda: ports)
+    fits = lambda port: port.vid == 0x2E3C
+    if device:
+        assert serial_port.find(connection, fits).device == device
+    else:
+        with pytest.raises(Lost, match="usb_slot 1-4.3"):
+            serial_port.find(connection, fits)
+
+
+def test_same_serial_number_twice_needs_the_slot(monkeypatch):
+    """@relation(MOD-009, scope=function)"""
+    ports = [usb("a", "A", "1-1"), usb("b", "A", "1-2")]
+    monkeypatch.setattr(serial_port.list_ports, "comports", lambda: ports)
+    with pytest.raises(Lost, match="several instruments"):
+        serial_port.find({"serial_number": "A"}, lambda port: True)

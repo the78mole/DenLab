@@ -42,6 +42,50 @@
         "PowerSupply"
       ]
     },
+    "Connection": {
+      "description": "How a driver finds its instrument: exactly one of these.",
+      "oneOf": [
+        {
+          "description": "Serial number of the instrument, regardless of the port.",
+          "type": "object",
+          "properties": {
+            "serial_number": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "serial_number"
+          ]
+        },
+        {
+          "description": "USB slot, such as \"1-4.2\". For instruments without a unique serial\nnumber.",
+          "type": "object",
+          "properties": {
+            "usb_slot": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "usb_slot"
+          ]
+        },
+        {
+          "description": "Serial port, such as \"/dev/ttyUSB0\" or \"COM3\".",
+          "type": "object",
+          "properties": {
+            "port": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "port"
+          ]
+        }
+      ]
+    },
     "Driver": {
       "description": "Name of a driver that DenLab contains, or the command that starts another\none, as a list of program and arguments.",
       "anyOf": [
@@ -62,6 +106,10 @@
       "properties": {
         "class": {
           "$ref": "#/$defs/Class"
+        },
+        "connection": {
+          "description": "How the driver finds the instrument.",
+          "$ref": "#/$defs/Connection"
         },
         "driver": {
           "$ref": "#/$defs/Driver"

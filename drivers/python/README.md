@@ -1,0 +1,66 @@
+# Drivers in Python
+
+> 🇩🇪 Deutsche Fassung: [README_de.md](README_de.md)
+
+The package `denlab-drivers` contains the drivers for DenLab that are written
+in Python. It needs Python 3.11 or newer.
+
+```sh
+pip install "denlab-drivers @ git+https://github.com/the78mole/DenLab#subdirectory=drivers/python"
+```
+
+## FNIRSI DPS-150
+
+Connect the **Micro-USB** socket to the computer. The USB-C socket only
+supplies the instrument.
+
+1. Show the serial number and the USB slot: `denlab-fnirsi-dps-150 list`
+2. Enter the instrument in the setup:
+
+   ```yaml
+   instruments:
+     supply:
+       class: PowerSupply
+       driver: [denlab-fnirsi-dps-150]
+       connection:
+         serial_number: "0123456789AB"  # or usb_slot: 1-4.2
+       limits:
+         voltage: 12 V
+         current: 1 A
+   ```
+
+   With only one DPS-150, `connection` can be left out.
+
+Good to know:
+
+- **The output stays on** if the USB connection is lost. DenLab cannot switch
+  it off any more then.
+- According to the manual, the buttons are locked while a computer is
+  connected. `denlab release supply` is meant to unlock them.
+- The protocol comes from
+  [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and own
+  measurements, not from the manufacturer.
+
+On Linux, copy [`udev/70-denlab.rules`](udev/70-denlab.rules) to
+`/etc/udev/rules.d/`. It gives you access to the port and keeps ModemManager
+from sending commands to the instrument.
+
+## Write your own driver
+
+[`denlab_drivers/driver.py`](denlab_drivers/driver.py) takes care of the
+[driver protocol](../../docs/driver-protocol.md), the sign of life and the
+switch-off function. Your driver implements the class `PowerSupply` and calls
+`main`.
+[`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) is an
+example.
+
+## Tests
+
+```sh
+cargo build
+pip install -r requirements-dev.txt -e drivers/python
+pytest drivers/python/tests
+```
+
+They use a simulated DPS-150. After a change of the driver protocol,
+`drivers/python/generate.sh` generates the messages again.

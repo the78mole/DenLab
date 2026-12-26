@@ -36,9 +36,30 @@ pub struct Instrument {
     /// The service rejects every set value above a limit.
     #[serde(default)]
     pub limits: Limits,
+    /// How the driver finds the instrument.
+    #[serde(
+        default,
+        deserialize_with = "stated_connection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Connection")]
+    pub connection: Option<Connection>,
     /// What the driver "simulated" simulates. Other drivers ignore it.
     #[serde(default)]
     pub simulation: Simulation,
+}
+
+/// How a driver finds its instrument: exactly one of these.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Connection {
+    /// Serial number of the instrument, regardless of the port.
+    SerialNumber(String),
+    /// USB slot, such as "1-4.2". For instruments without a unique serial
+    /// number.
+    UsbSlot(String),
+    /// Serial port, such as "/dev/ttyUSB0" or "COM3".
+    Port(String),
 }
 
 /// Kind of an instrument. It determines what DenLab can do with it.
@@ -133,6 +154,11 @@ impl<'de> Deserialize<'de> for Driver {
 /// Without this, `current:` without a value would mean that there is no limit.
 fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
+}
+
+/// The parser expects a YAML tag for an enum otherwise.
+fn stated_connection<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Connection>, D::Error> {
+    serde_yaml_ng::with::singleton_map::deserialize(d).map(Some)
 }
 
 /// Without this, the last of two instruments with the same name would win, and
@@ -279,6 +305,24 @@ mod tests {
         assert_eq!(supply.limits.current, Some(Ampere(0.5)));
     }
 
+    /// @relation(MOD-006, MOD-009, scope=function)
+    #[test]
+    fn instrument_is_named_by_serial_number_or_usb_slot() {
+        for (text, connection) in [
+            (
+                "serial_number: \"0012\"",
+                Connection::SerialNumber("0012".into()),
+            ),
+            ("usb_slot: 1-4.2", Connection::UsbSlot("1-4.2".into())),
+        ] {
+            let setup = read(&format!(
+                "instruments:\n  supply:\n    class: PowerSupply\n    driver: [x]\n    connection: {{{text}}}\n"
+            ))
+            .unwrap();
+            assert_eq!(setup.instruments["supply"].connection, Some(connection));
+        }
+    }
+
     /// @relation(MOD-002, MOD-005, scope=function)
     #[test]
     fn error_names_file_line_and_reason() {
@@ -298,6 +342,8 @@ mod tests {
                 6,
                 "a value with the unit A",
             ),
+            ("    connection: {slot: 1-1}\n", 5, "unknown variant `slot`"),
+            ("    connection: {port: COM3, usb_slot: 1-1}\n", 5, ""),
             (&start["instruments:\n".len()..], 5, "used twice"),
         ] {
             let error = read(&format!("{start}{rest}")).unwrap_err();

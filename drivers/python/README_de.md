@@ -1,0 +1,66 @@
+# Treiber in Python
+
+> 🇬🇧 English version: [README.md](README.md)
+
+Das Paket `denlab-drivers` enthält die Treiber für DenLab, die in Python
+geschrieben sind. Es braucht Python 3.11 oder neuer.
+
+```sh
+pip install "denlab-drivers @ git+https://github.com/the78mole/DenLab#subdirectory=drivers/python"
+```
+
+## FNIRSI DPS-150
+
+Verbinde die **Micro-USB**-Buchse mit dem Rechner. Die USB-C-Buchse versorgt
+das Gerät nur.
+
+1. Seriennummer und USB-Steckplatz anzeigen: `denlab-fnirsi-dps-150 list`
+2. Das Gerät im Aufbau eintragen:
+
+   ```yaml
+   instruments:
+     supply:
+       class: PowerSupply
+       driver: [denlab-fnirsi-dps-150]
+       connection:
+         serial_number: "0123456789AB"  # oder usb_slot: 1-4.2
+       limits:
+         voltage: 12 V
+         current: 1 A
+   ```
+
+   Bei nur einem DPS-150 kann `connection` entfallen.
+
+Gut zu wissen:
+
+- **Der Ausgang bleibt eingeschaltet**, wenn die USB-Verbindung abbricht.
+  DenLab kann ihn dann nicht mehr abschalten.
+- Laut Anleitung sind die Tasten gesperrt, solange ein Rechner verbunden ist.
+  `denlab release supply` soll sie freigeben.
+- Das Protokoll stammt aus
+  [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
+  Messungen, nicht vom Hersteller.
+
+Kopiere unter Linux [`udev/70-denlab.rules`](udev/70-denlab.rules) nach
+`/etc/udev/rules.d/`. Die Datei gibt Dir Zugriff auf den Port und hält den
+ModemManager davon ab, Befehle an das Gerät zu senden.
+
+## Eigenen Treiber schreiben
+
+[`denlab_drivers/driver.py`](denlab_drivers/driver.py) kümmert sich um das
+[Treiberprotokoll](../../docs/driver-protocol_de.md), das Lebenszeichen und die
+Abschaltfunktion. Dein Treiber implementiert die Klasse `PowerSupply` und ruft
+`main` auf.
+[`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) ist ein
+Beispiel.
+
+## Tests
+
+```sh
+cargo build
+pip install -r requirements-dev.txt -e drivers/python
+pytest drivers/python/tests
+```
+
+Sie benutzen ein simuliertes DPS-150. Nach einer Änderung am Treiberprotokoll
+erzeugt `drivers/python/generate.sh` die Nachrichten neu.

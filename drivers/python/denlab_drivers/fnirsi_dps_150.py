@@ -1,0 +1,217 @@
+"""Driver for the power supply FNIRSI DPS-150 (0 to 30 V, 5 A, 150 W).
+
+The instrument is connected with its Micro-USB socket. The USB-C socket only
+supplies it.
+
+The manufacturer does not publish the protocol. This driver follows the
+description by the project cho45/fnirsi-dps-150 (MIT license) and own
+measurements on the instrument. A frame consists of a direction, a command, a
+register, the length of the data, the data and a checksum.
+
+@relation(INS-015, scope=file)
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+import time
+from typing import Any
+
+from denlab_drivers import driver
+from denlab_drivers.driver import Info, Lost, Refused, State
+
+TO_INSTRUMENT, FROM_INSTRUMENT = 0xF1, 0xF0
+GET, SET, SESSION = 0xA1, 0xB1, 0xC1
+
+SET_VOLT, SET_AMPERE = 0xC1, 0xC2
+OVP, OCP, OPP = 0xD1, 0xD2, 0xD3
+OUTPUT, MODEL, EVERYTHING = 0xDB, 0xDE, 0xFF
+
+#: Highest thresholds of the instrument for OVP, OCP and OPP.
+HIGHEST_PROTECTION = (30.0, 5.1, 150.0)
+PROTECTIONS = (None, "OVP", "OCP", "OPP", "OTP", "LVP", "REP")
+
+#: The answer usually comes after 20 ms. Sometimes there is none.
+ANSWER_TIMEOUT = 0.1
+ATTEMPTS = 5
+MODEL_NAME = "DPS-150"
+
+
+def frame(direction: int, command: int, register: int, data: bytes) -> bytes:
+    content = bytes([register, len(data)]) + data
+    return bytes([direction, command]) + content + bytes([sum(content) & 0xFF])
+
+
+class Receiver:
+    """Finds the frames in the received bytes."""
+
+    def __init__(self) -> None:
+        self._buffer = bytearray()
+
+    def add(self, data: bytes) -> list[tuple[int, bytes]]:
+        """Returns register and data of every complete frame."""
+        self._buffer += data
+        frames = []
+        while (start := self._buffer.find(FROM_INSTRUMENT)) >= 0:
+            del self._buffer[:start]
+            if len(self._buffer) < 4:
+                return frames
+            end = 5 + self._buffer[3]
+            known = self._buffer[1] in (GET, SET, SESSION)
+            if known and len(self._buffer) < end:
+                return frames
+            content = bytes(self._buffer[2 : end - 1])
+            if known and sum(content) & 0xFF == self._buffer[end - 1]:
+                frames.append((content[0], content[2:]))
+                del self._buffer[:end]
+            else:
+                # Not the start of a frame, but the same byte somewhere else.
+                del self._buffer[0]
+        self._buffer.clear()
+        return frames
+
+
+class Dps150(driver.PowerSupply):
+    RESOLUTION = (0.01, 0.001)
+
+    def __init__(self, config: driver.Config) -> None:
+        super().__init__(config)
+        self._port: Any = None
+        self._receiver = Receiver()
+        self._session = False
+
+    def connect(self) -> Info:
+        from denlab_drivers.serial_port import open_port
+
+        self._port, serial_number = open_port(self.config, fits, baudrate=9600, timeout=0.01, write_timeout=0.5)
+        self._open_session()
+        model = self._get(MODEL).rstrip(b"\0").decode("ascii", "replace")
+        # Many instruments with a chip of the same manufacturer have the same
+        # USB identification.
+        if model != MODEL_NAME:
+            raise Lost(f"the instrument is a {model!r} and not a {MODEL_NAME}")
+        return Info("FNIRSI", model, serial_number, output_stays_on=True)
+
+    def read(self) -> State:
+        values = self._get(EVERYTHING)
+        if len(values) < 110:
+            raise Lost(f"the instrument has sent {len(values)} instead of 139 bytes")
+        set_volt, set_ampere, volt, ampere = struct.unpack_from("<4f", values, 4)
+        on = values[107] == 1
+        tripped = values[108]
+        return State(
+            output_on=on,
+            set_volt=set_volt,
+            set_ampere=set_ampere,
+            volt=volt,
+            ampere=ampere,
+            regulation=("CV" if values[109] else "CC") if on else None,
+            tripped=PROTECTIONS[tripped] if tripped < len(PROTECTIONS) else "other",
+            controls_locked=self._session,
+        )
+
+    def set(self, volt: float | None, ampere: float | None) -> None:
+        self._open_session()
+        self._set_floats([(SET_VOLT, 4, 0.006, volt), (SET_AMPERE, 8, 0.0006, ampere)])
+
+    def set_protection(self, volt: float | None, ampere: float | None, watt: float | None) -> None:
+        self._open_session()
+        wanted = [
+            None if value is None else min(value, highest)
+            for value, highest in zip((volt, ampere, watt), HIGHEST_PROTECTION)
+        ]
+        self._set_floats(list(zip((OVP, OCP, OPP), (76, 80, 84), (0.006, 0.006, 0.06), wanted)))
+
+    def switch(self, on: bool) -> None:
+        self._open_session()
+        self._send(SET, OUTPUT, bytes([on]))
+        for _ in range(ATTEMPTS):
+            answer = self._get(OUTPUT, interruptible=on)
+            if answer[:1] == bytes([on]):
+                return
+            time.sleep(0.01)
+            # A command may get lost like an answer. Only switching off is
+            # repeated: a protection may have switched off again already.
+            if not on:
+                self._send(SET, OUTPUT, b"\0")
+        raise Refused(f"the output did not switch {'on' if on else 'off'}")
+
+    def release(self) -> None:
+        self._send(SESSION, 0, b"\0")
+        self._session = False
+
+    def _open_session(self) -> None:
+        if not self._session:
+            self._send(SESSION, 0, b"\1")
+            self._session = True
+
+    def _set_floats(self, values: list[tuple[int, int, float, float | None]]) -> None:
+        """Sets registers and reads them back.
+
+        `values` holds register, offset in the whole state, tolerance and value.
+
+        The instrument does not acknowledge set values. The caller only
+        compares voltage and current, so this checks the thresholds too.
+
+        @relation(INS-016, scope=function)
+        """
+        wanted = [entry for entry in values if entry[3] is not None]
+        for _ in range(ATTEMPTS):
+            for register, _, _, value in wanted:
+                self._send(SET, register, struct.pack("<f", value))
+            state = self._get(EVERYTHING)
+            if all(
+                abs(struct.unpack_from("<f", state, offset)[0] - value) < tolerance
+                for _, offset, tolerance, value in wanted
+            ):
+                return
+        raise Refused("the instrument has not taken over the set values")
+
+    def _send(self, command: int, register: int, data: bytes) -> None:
+        try:
+            self._port.write(frame(TO_INSTRUMENT, command, register, data))
+        except OSError as error:
+            raise Lost(f"the connection is lost: {error}") from error
+
+    def _get(self, register: int, interruptible: bool = True) -> bytes:
+        """Reads a register. A request to switch off interrupts this."""
+        for _ in range(ATTEMPTS):
+            self._send(GET, register, b"\0")
+            deadline = time.monotonic() + ANSWER_TIMEOUT
+            answer = None
+            while answer is None and time.monotonic() < deadline:
+                if interruptible and self.hurry():
+                    raise Refused("interrupted by switching off")
+                try:
+                    received = self._port.read(max(1, self._port.in_waiting))
+                except OSError as error:
+                    raise Lost(f"the connection is lost: {error}") from error
+                for found, data in self._receiver.add(received):
+                    if found == register:
+                        # The last one: earlier ones may be from before.
+                        answer = data
+            if answer is not None:
+                return answer
+        raise Lost("the instrument does not answer")
+
+
+def fits(port: Any) -> bool:
+    """Whether a USB device can be a DPS-150. The name is checked later."""
+    return (port.vid, port.pid) == (0x2E3C, 0x5740)
+
+
+def main() -> None:
+    if sys.argv[1:] == ["list"]:
+        from serial.tools import list_ports
+
+        from denlab_drivers.serial_port import describe
+
+        found = [port for port in list_ports.comports() if fits(port)]
+        print(describe(found) if found else "No DPS-150 found")
+        return
+    driver.main(Dps150)
+
+
+if __name__ == "__main__":
+    main()

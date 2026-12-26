@@ -22,6 +22,7 @@ pub struct Instrument {
     pub set_ampere: f64,
     pub ovp_volt: Option<f64>,
     pub ocp_ampere: Option<f64>,
+    pub opp_watt: Option<f64>,
     pub tripped: Option<Trip>,
     pub controls_locked: bool,
 }
@@ -30,6 +31,7 @@ pub struct Instrument {
 pub enum Trip {
     Ovp,
     Ocp,
+    Opp,
 }
 
 /// File of the simulated instrument `name`.
@@ -70,7 +72,7 @@ impl Instrument {
     }
 
     /// Voltage and current at the output with a load of `ohm`, and whether the
-    /// current is limited. Trips OVP and OCP.
+    /// current is limited. Trips OVP, OCP and OPP.
     fn measure(&mut self, ohm: Option<f64>) -> (f64, f64, bool) {
         if !self.output_on {
             return (0.0, 0.0, false);
@@ -86,6 +88,8 @@ impl Instrument {
             self.tripped = Some(Trip::Ovp);
         } else if self.ocp_ampere.is_some_and(|limit| ampere > limit) {
             self.tripped = Some(Trip::Ocp);
+        } else if self.opp_watt.is_some_and(|limit| volt * ampere > limit) {
+            self.tripped = Some(Trip::Opp);
         } else {
             return (volt, ampere, limited);
         }
@@ -165,6 +169,7 @@ impl PowerSupply for Simulated {
             None => pb::Protection::Unspecified,
             Some(Trip::Ovp) => pb::Protection::OverVoltage,
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
+            Some(Trip::Opp) => pb::Protection::OverPower,
         };
         Ok(pb::PowerSupplyState {
             output_on: instrument.output_on,
@@ -188,10 +193,16 @@ impl PowerSupply for Simulated {
         })
     }
 
-    fn set_protection(&mut self, volt: Option<f64>, ampere: Option<f64>) -> Result<(), Failure> {
+    fn set_protection(
+        &mut self,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        watt: Option<f64>,
+    ) -> Result<(), Failure> {
         self.change(|instrument| {
             instrument.ovp_volt = volt.or(instrument.ovp_volt);
             instrument.ocp_ampere = ampere.or(instrument.ocp_ampere);
+            instrument.opp_watt = watt.or(instrument.opp_watt);
         })
     }
 

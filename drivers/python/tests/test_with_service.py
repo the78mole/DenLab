@@ -1,0 +1,148 @@
+"""Service and driver together, with a simulated DPS-150.
+
+Needs the program `denlab` from `cargo build`, or its path in DENLAB.
+
+@relation(INS-004, INS-015, scope=file)
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[3]
+PROGRAM = os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab")
+
+
+class Lab:
+    def __init__(self, folder, instrument):
+        self.folder = folder
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        self.environment = {
+            **os.environ,
+            "DENLAB_PORT": str(port),
+            "DENLAB_STATE_DIR": str(folder / "state"),
+        }
+        self.environment.pop("DENLAB_SETUP", None)
+        setup = {
+            "instruments": {
+                "supply": {
+                    "class": "PowerSupply",
+                    "driver": [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"],
+                    "connection": {"port": instrument.port},
+                    "limits": {"voltage": "12 V", "current": "1 A", "power": "10 W"},
+                }
+            }
+        }
+        (folder / "denlab.yaml").write_text(json.dumps(setup))
+
+    def start(self, *arguments):
+        return subprocess.Popen([PROGRAM, *arguments], cwd=self.folder, env=self.environment)
+
+    def run(self, *arguments):
+        return subprocess.run(
+            [PROGRAM, "--json", *arguments], cwd=self.folder, env=self.environment, capture_output=True, text=True
+        )
+
+    def ok(self, *arguments):
+        result = self.run(*arguments)
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
+    def switch_on(self):
+        self.ok("set", "supply", "--voltage", "5 V", "--current", "1 A")
+        self.ok("on", "supply")
+
+
+@pytest.fixture
+def lab(tmp_path, instrument):
+    lab = Lab(tmp_path, instrument)
+    yield lab
+    lab.run("stop")
+
+
+def time_until_off(instrument, limit=5.0):
+    started = time.monotonic()
+    while instrument.on:
+        assert time.monotonic() - started < limit, "the output is still on"
+        time.sleep(0.001)
+    return time.monotonic() - started
+
+
+def test_operated_with_the_command_line(lab, instrument):
+    view = lab.ok("status", "supply")
+    assert view["connection"] == "connected", view
+    assert view["info"]["model"] == "DPS-150"
+    # The values that were on the instrument before are above the limits.
+    assert lab.run("on", "supply").returncode == 4
+    lab.switch_on()
+    assert instrument.on
+    # @relation(SAF-003, scope=line)
+    assert [instrument.values[register] for register in (0xD1, 0xD2, 0xD3)] == [12.0, 1.0, 10.0]
+    state = lab.ok("measure", "supply")["state"]
+    assert (state["volt"], state["ampere"], state["regulation"]) == (5.0, 0.5, "CV")
+    lab.ok("off", "supply")
+    assert not instrument.on
+
+
+def test_all_outputs_off_in_time(lab, instrument):
+    """@relation(SAF-010, SAF-012, scope=function)"""
+    lab.switch_on()
+    all_off = lab.start("all-off")
+    normal = time_until_off(instrument)
+    assert all_off.wait() == 0
+
+    print(f"off after {normal * 1000:.0f} ms")
+    assert normal < 0.2
+
+
+def test_switch_off_function_when_the_driver_was_ended(lab, instrument):
+    """@relation(SAF-007, SAF-010, scope=function)"""
+    lab.switch_on()
+    # The instrument is silent until the driver counts as failed. Then the
+    # switch-off function tries it again with a connection of its own.
+    instrument.silent = True
+    deadline = time.monotonic() + 5
+    while lab.ok("status", "supply")["connection"] == "connected":
+        assert time.monotonic() < deadline
+    instrument.silent = False
+    time_until_off(instrument)
+
+
+def test_driver_switches_off_without_the_service(lab, instrument):
+    """@relation(SAF-009, scope=function)"""
+    service = lab.start("serve")
+    deadline = time.monotonic() + 10
+    while lab.run("status").returncode or service.poll() is not None:
+        assert time.monotonic() < deadline
+    lab.switch_on()
+    time.sleep(1.5)
+    assert instrument.on
+    service.kill()
+    service.wait()
+    assert 0.5 < time_until_off(instrument) < 2
+
+
+def test_stopping_switches_off_and_releases(lab, instrument):
+    """@relation(SAF-013, scope=function)"""
+    lab.switch_on()
+    lab.ok("stop")
+    assert not instrument.on
+    assert not instrument.session
+
+
+def test_generated_messages_are_current(tmp_path):
+    """After a change of the schema, ``generate.sh`` updates them."""
+    from grpc_tools import protoc
+
+    schema = ROOT / "proto" / "denlab" / "driver" / "v1"
+    assert protoc.main(["protoc", f"-I{schema}", f"--python_out={tmp_path}", "driver.proto"]) == 0
+    published = ROOT / "drivers" / "python" / "denlab_drivers" / "driver_pb2.py"
+    assert (tmp_path / "driver_pb2.py").read_text() == published.read_text()

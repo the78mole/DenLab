@@ -66,6 +66,7 @@ SOURCE_GLOBS = (
     "web/tests/**/*.tsx",
     "tests/**/*.py",
     "tools/**/*.py",
+    "drivers/python/**/*.py",
 )
 
 # The marker name is assembled so that StrictDoc does not take this file

@@ -63,7 +63,7 @@ jobs:
         with:
           python-version: "3.15"
       - name: Install tools
-        run: pip install -r requirements-dev.txt
+        run: pip install -r requirements-dev.txt -e drivers/python
       - name: Tools for test report and coverage (Rust)
         uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
@@ -108,10 +108,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           mkdir -p reports
-          coverage run -m pytest tests --junitxml=reports/python.xml
+          # The tests of the drivers start the program.
+          cargo build --locked
+          coverage run -m pytest tests drivers/python/tests --junitxml=reports/python.xml
       - name: Coverage of the Python tests
         if: ${{ !cancelled() }}
         run: |
+          coverage combine
           coverage html -d reports/coverage-python
           coverage json -o reports/coverage-python.json
           coverage report | tail -n 1 | tee -a "$GITHUB_STEP_SUMMARY"
@@ -163,6 +166,18 @@ jobs:
         # signals differ on the others.
         if: matrix.platform != 'linux-x86_64'
         run: cargo test --locked
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: matrix.platform != 'linux-x86_64'
+        with:
+          python-version: "3.15"
+      - name: Tests of the drivers in Python
+        if: matrix.platform != 'linux-x86_64'
+        shell: bash
+        run: |
+          pip install --only-binary grpcio,grpcio-tools,pyzmq,protobuf \
+            -r requirements-dev.txt -e drivers/python
+          cargo build --locked
+          pytest drivers/python/tests
       - name: Build
         shell: bash
         run: |

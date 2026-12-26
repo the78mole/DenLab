@@ -1,7 +1,16 @@
-# Coverage of the Python tests (tools), see README.md.
+# Coverage of the Python tests (tools and drivers), see README.md.
 [run]
 source =
     tools
+    drivers/python/denlab_drivers
+omit =
+    # Generated from the schema of the driver protocol.
+    */driver_pb2.py
+# The service starts the drivers as programs of their own, and they end with
+# os._exit.
+patch =
+    subprocess
+    _exit
 
 [html]
 title = DenLab: Test-Coverage Python

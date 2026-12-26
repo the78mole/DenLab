@@ -499,6 +499,7 @@ impl Service {
             class: instrument.config.class,
             state_dir: self.state_dir.clone(),
             simulation: instrument.config.simulation.clone(),
+            connection: instrument.config.connection.clone(),
         };
         command
             .arg(mode)
@@ -1002,6 +1003,7 @@ impl Service {
                 set_ampere: state.set_ampere,
                 ovp_volt: Some(limits.voltage.0),
                 ocp_ampere: limits.current.map(|limit| limit.0),
+                opp_watt: limits.power.map(|limit| limit.0),
             });
             self.send(&token, id, on).await.map_err(not_carried_out)?;
         }

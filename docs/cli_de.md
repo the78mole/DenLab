@@ -80,6 +80,18 @@ instruments:
       load: 10 Ohm
 ```
 
+Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
+`driver: [denlab-fnirsi-dps-150]` (siehe
+[Treiber in Python](../drivers/python/README_de.md)). `connection` sagt ihm,
+welches Gerät er benutzen soll, mit genau einer dieser Angaben:
+
+```yaml
+    connection:
+      serial_number: "0123456789AB"  # unabhängig vom Port
+      # usb_slot: 1-4.2              # ohne eindeutige Seriennummer
+      # port: /dev/ttyUSB0           # oder COM3
+```
+
 Die Leistung wird als eingestellte Spannung mal eingestellter Strom geprüft,
 also als höchste Leistung, die die Werte zulassen. Eine geänderte Datei gilt
 nach `denlab stop`.
@@ -89,7 +101,7 @@ nach `denlab stop`.
 - **Verbinden** ändert nichts am Gerät. Ist ein Ausgang schon eingeschaltet und
   über einem Limit, gibt es eine Warnung.
 - **Einschalten:** Der Dienst prüft zuerst die Sollwerte am Gerät gegen die
-  Limits. Der Treiber setzt dann OVP und OCP auf die Limits, liest die
+  Limits. Der Treiber setzt dann OVP, OCP und OPP auf die Limits, liest die
   Sollwerte zurück und schaltet ein.
 - **Verbindung verloren oder Treiber ausgefallen:** Der Zustand ist unbekannt,
   der Dienst versucht diesen Ausgang abzuschalten und schaltet alle anderen
