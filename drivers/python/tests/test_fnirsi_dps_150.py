@@ -3,10 +3,11 @@
 @relation(INS-015, INS-006, scope=file)
 """
 
+import time
 from types import SimpleNamespace
 
 import pytest
-from denlab_drivers import serial_port
+from denlab_drivers import fnirsi_dps_150, serial_port
 from denlab_drivers.driver import Config, Lost, Refused
 from denlab_drivers.fnirsi_dps_150 import FROM_INSTRUMENT, GET, SESSION, SET, Dps150, Receiver, frame
 
@@ -73,13 +74,45 @@ def test_output_is_switched(instrument):
         assert driver.read().output_on == on
 
 
-def test_controls_are_released(instrument):
+def test_controls_are_released(instrument, monkeypatch):
     """@relation(INS-012, scope=function)"""
     driver = connect(instrument)
     assert driver.read().controls_locked
     driver.release()
     assert not driver.read().controls_locked
+    time.sleep(0.05)
     assert not instrument.session
+    # Without a session the instrument does not answer, so the driver opens a
+    # short one now and then.
+    instrument.values[0xC1] = 7.0
+    assert driver.read().set_volt == 20.0
+    monkeypatch.setattr(fnirsi_dps_150, "RELEASED_INTERVAL", 0.0)
+    state = driver.read()
+    assert (state.set_volt, state.controls_locked) == (7.0, False)
+    time.sleep(0.05)
+    assert not instrument.session
+    driver.switch(True)
+    assert instrument.on
+    assert driver.read().controls_locked
+
+
+def test_old_protection_is_not_reported(instrument):
+    driver = connect(instrument)
+    driver.switch(True)
+    assert driver.read().tripped is None
+    instrument.on, instrument.tripped = False, 1
+    assert driver.read().tripped == "OVP"
+    # Switching off once more does not hide the reason.
+    driver.switch(False)
+    assert driver.read().tripped == "OVP"
+    driver.switch(True)
+    assert driver.read().tripped is None
+    driver.switch(False)
+    assert driver.read().tripped is None
+    driver.switch(True)
+    driver.read()
+    instrument.on = False
+    assert driver.read().tripped == "OVP"
 
 
 def test_missing_instrument_is_lost(instrument):

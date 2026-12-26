@@ -1,8 +1,9 @@
 """DPS-150 behind a TCP port, for ``port: socket://127.0.0.1:PORT``.
 
 It behaves the way the real instrument was measured: set values are not
-acknowledged, some requests get no answer, measurements arrive without a
-request, and the output stays on when the connection ends.
+acknowledged, some requests get no answer, nothing answers without a session,
+measurements arrive without a request, a protection that has tripped stays in
+the state, and the output stays on when the connection ends.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ class SimulatedDps150:
         self.load = load
         self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
         self.on = False
+        self.tripped = 0
         self.session = False
         self.model = b"DPS-150"
         #: Every frame that arrived: command, register, data.
@@ -66,6 +68,7 @@ class SimulatedDps150:
         for register, offset in FLOATS.items():
             struct.pack_into("<f", data, offset, self.values[register])
         data[107] = self.on
+        data[108] = self.tripped
         data[109] = volt >= self.values[0xC1] - 0.001
         return bytes(data)
 
@@ -106,6 +109,8 @@ class SimulatedDps150:
     def answer(self, command: int, register: int, data: bytes) -> bytes | None:
         if command == SESSION:
             self.session = data == b"\1"
+        elif not self.session:
+            return None
         elif command == SET and register == 0xDB:
             self.on = data == b"\1"
             return data

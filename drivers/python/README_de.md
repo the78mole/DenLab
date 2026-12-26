@@ -36,7 +36,10 @@ Gut zu wissen:
 - **Der Ausgang bleibt eingeschaltet**, wenn die USB-Verbindung abbricht.
   DenLab kann ihn dann nicht mehr abschalten.
 - Laut Anleitung sind die Tasten gesperrt, solange ein Rechner verbunden ist.
-  `denlab release supply` soll sie freigeben.
+  `denlab release supply` soll sie freigeben. DenLab liest das Gerät dann nur
+  noch einmal pro Sekunde und sperrt es dabei jeweils kurz.
+- Hat eine Schutzfunktion ausgelöst, schaltet das Gerät auf Anforderung wieder
+  ein, auch wenn die Ursache noch besteht.
 - Das Protokoll stammt aus
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.

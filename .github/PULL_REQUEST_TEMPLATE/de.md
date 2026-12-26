@@ -36,7 +36,7 @@ was fehlt). Neue Anforderungen beginnen mit Proposed.
 
 - [ ] `cargo test --locked`
 - [ ] in `web`: `npm test` und `npm run build`
-- [ ] `pytest tests`
+- [ ] `pytest tests drivers/python/tests`
 - [ ] `cargo fmt --all -- --check` und `cargo clippy --workspace --locked --all-targets -- -D warnings`
 - [ ] `strictdoc export . --output-dir output` (bei Änderungen an den Anforderungen oder an `@relation`-Markern)
 - [ ] Mit echter Hardware geprüft. Geräte und Betriebssystem:

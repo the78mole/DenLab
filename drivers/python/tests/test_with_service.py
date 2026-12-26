@@ -92,6 +92,19 @@ def test_operated_with_the_command_line(lab, instrument):
     assert not instrument.on
 
 
+def test_released_controls(lab, instrument):
+    """@relation(INS-012, scope=function)"""
+    lab.switch_on()
+    assert not lab.ok("release", "supply")["state"]["controls_locked"]
+    # Longer than the driver goes without reading.
+    for _ in range(6):
+        time.sleep(0.3)
+        view = lab.ok("measure", "supply")
+        assert (view["connection"], view["state"]["output_on"]) == ("connected", True)
+    lab.ok("off", "supply")
+    assert not instrument.on
+
+
 def test_all_outputs_off_in_time(lab, instrument):
     """@relation(SAF-010, SAF-012, scope=function)"""
     lab.switch_on()

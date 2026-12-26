@@ -16,6 +16,7 @@ from __future__ import annotations
 import struct
 import sys
 import time
+from dataclasses import replace
 from typing import Any
 
 from denlab_drivers import driver
@@ -35,6 +36,9 @@ PROTECTIONS = (None, "OVP", "OCP", "OPP", "OTP", "LVP", "REP")
 #: The answer usually comes after 20 ms. Sometimes there is none.
 ANSWER_TIMEOUT = 0.1
 ATTEMPTS = 5
+#: Without a session the instrument does not answer. Seconds between two short
+#: sessions for reading while the controls are released.
+RELEASED_INTERVAL = 1.0
 MODEL_NAME = "DPS-150"
 
 
@@ -80,6 +84,11 @@ class Dps150(driver.PowerSupply):
         self._port: Any = None
         self._receiver = Receiver()
         self._session = False
+        self._last: State | None = None
+        self._last_time = 0.0
+        #: The instrument still reports a protection after the output was
+        #: switched on and off again. Then it is not the reason any more.
+        self._switched_off = False
 
     def connect(self) -> Info:
         from denlab_drivers.serial_port import open_port
@@ -94,13 +103,22 @@ class Dps150(driver.PowerSupply):
         return Info("FNIRSI", model, serial_number, output_stays_on=True)
 
     def read(self) -> State:
+        if self._session:
+            return self._read()
+        if self._last is None or time.monotonic() - self._last_time >= RELEASED_INTERVAL:
+            self._open_session()
+            self.release()
+        return self._last
+
+    def _read(self) -> State:
         values = self._get(EVERYTHING)
         if len(values) < 110:
             raise Lost(f"the instrument has sent {len(values)} instead of 139 bytes")
         set_volt, set_ampere, volt, ampere = struct.unpack_from("<4f", values, 4)
         on = values[107] == 1
-        tripped = values[108]
-        return State(
+        tripped = 0 if on or self._switched_off else values[108]
+        self._last_time = time.monotonic()
+        self._last = State(
             output_on=on,
             set_volt=set_volt,
             set_ampere=set_ampere,
@@ -110,6 +128,7 @@ class Dps150(driver.PowerSupply):
             tripped=PROTECTIONS[tripped] if tripped < len(PROTECTIONS) else "other",
             controls_locked=self._session,
         )
+        return self._last
 
     def set(self, volt: float | None, ampere: float | None) -> None:
         self._open_session()
@@ -125,6 +144,10 @@ class Dps150(driver.PowerSupply):
 
     def switch(self, on: bool) -> None:
         self._open_session()
+        if on:
+            self._switched_off = False
+        elif self._last and self._last.output_on:
+            self._switched_off = True
         self._send(SET, OUTPUT, bytes([on]))
         for _ in range(ATTEMPTS):
             answer = self._get(OUTPUT, interruptible=on)
@@ -138,6 +161,7 @@ class Dps150(driver.PowerSupply):
         raise Refused(f"the output did not switch {'on' if on else 'off'}")
 
     def release(self) -> None:
+        self._last = replace(self._read(), controls_locked=False)
         self._send(SESSION, 0, b"\0")
         self._session = False
 
