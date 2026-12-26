@@ -47,7 +47,9 @@ denlab stop
 ## Web UI
 
 While the service is running, it offers the web UI at <http://localhost:7370>
-on this computer. There is a panel for every instrument in the setup:
+on this computer. **Test bench** shows the device under test, the instruments
+and their connections with live values. The instruments can be operated there, a
+double click opens all settings. **Panels** shows a panel for every instrument:
 
 - It shows measurements, CV or CC, a protection that has tripped, and warnings.
   They follow the instrument without reloading, also when the command line or
@@ -93,6 +95,20 @@ instruments:
       load: 10 Ohm
 ```
 
+`dut` and `connections` are optional. They describe what is connected, and the
+web UI draws it:
+
+```yaml
+dut:
+  name: Relay board
+connections:        # nets by name, each joins two or more terminals
+  supply: [supply.+, dut.VIN]
+  ground: [supply.-, dut.GND]
+```
+
+A power supply has the terminals `+` and `-`. The names of the terminals of the
+device under test are free. A terminal belongs to one net only.
+
 A driver for a real instrument is a command, for example
 `driver: [denlab-fnirsi-dps-150]` (see
 [Drivers in Python](../drivers/python/README.md)). `connection` tells it which
@@ -131,6 +147,7 @@ and watts.
 | --- | --- |
 | `GET /api/v1/service` | version and setup |
 | `GET /api/v1/status` | all instruments |
+| `GET /api/v1/setup` | device under test and connections |
 | `GET /api/v1/instruments/NAME` | one instrument |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |

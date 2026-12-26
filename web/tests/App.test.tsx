@@ -59,6 +59,7 @@ function supply(
 
 /** Requests to change something, and what the service answers to them. */
 let requests: [string, unknown][];
+let setup: object;
 let answer: () => Promise<Response> | Response;
 
 const send = (...instruments: Instrument[]) =>
@@ -76,12 +77,14 @@ const enter = (name: string, value: string) =>
 beforeEach(() => {
   FakeSocket.all = [];
   requests = [];
+  setup = { dut: { name: "" }, connections: {} };
   answer = () => Response.json({});
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", async (address: URL, options: RequestInit) => {
     if (address.pathname === "/api/v1/service") {
       return Response.json({ version: "1", setup: "/lab.yaml", setup_changed: true });
     }
+    if (address.pathname === "/api/v1/setup") return Response.json(setup);
     const body = options.body ? JSON.parse(String(options.body)) : null;
     requests.push([`${options.method} ${address.pathname}`, body]);
     return answer();
@@ -286,4 +289,81 @@ test("all outputs off reports what may still be on", async () => {
   expect(status.textContent).toBe("All outputs are off.");
   act(() => vi.advanceTimersByTime(5000));
   expect(status.textContent).toBe("");
+});
+
+/** What React Flow needs and jsdom does not have. */
+function withLayout() {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+}
+
+/** @relation(MOD-010, scope=function) */
+test("the test bench shows and operates the setup", async () => {
+  withLayout();
+  setup = {
+    dut: { name: "Board" },
+    connections: { vin: ["supply.+", "dut.VIN"], gnd: ["supply.-", "dut.GND"] },
+  };
+  render(<App />);
+  send(supply());
+  const dut = await screen.findByRole("article", { name: "Device under test" });
+  within(dut).getByText("Board");
+  within(dut).getByText("VIN");
+  within(dut).getByText("GND");
+  within(dut).getByText("Not supplied");
+
+  await click("On");
+  expect(requests.at(-1)![0]).toBe("POST /api/v1/instruments/supply/on");
+  send(supply({ output_on: true, volt: 5, ampere: 0.5, regulation: "CV" }));
+  within(dut).getByText("Supplied");
+  within(dut).getByText("supply: 5.00 V, 0.500 A");
+  expect(button("On").getAttribute("aria-pressed")).toBe("true");
+  // Once more would be a second command for an output that is on.
+  const count = requests.length;
+  await click("On");
+  expect(requests).toHaveLength(count);
+  await click("Off");
+  expect(requests.at(-1)![0]).toBe("POST /api/v1/instruments/supply/off");
+
+  send(supply(null, { connection: "lost", error: "no answer" }));
+  within(dut).getByText("supply: unknown");
+  within(dut).getByText("Unknown");
+  expect(button("Off").disabled).toBe(false);
+
+  await click("Panels");
+  screen.getByRole("region", { name: "supply" });
+});
+
+/** @relation(SAF-015, scope=function) */
+test("a device on the bench shows that its output stays on", async () => {
+  withLayout();
+  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  render(<App />);
+  const info = { ...supply().info!, output_stays_on: true };
+  send(supply({}, { info }));
+  await screen.findByText("Output stays on if the connection is lost.");
+});
+
+test("a double click opens all settings of a device", async () => {
+  withLayout();
+  HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  render(<App />);
+  send(supply());
+  const device = await screen.findByRole("article", { name: "supply" });
+  fireEvent.doubleClick(within(device).getByRole("textbox", { name: /Volt/ }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.doubleClick(device);
+  const dialog = screen.getByRole("dialog");
+  within(dialog).getByText("Limits: 12 V, 1 A");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

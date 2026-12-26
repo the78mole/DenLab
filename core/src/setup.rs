@@ -25,7 +25,30 @@ pub struct Setup {
     #[serde(deserialize_with = "unique_instruments")]
     #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
     pub instruments: BTreeMap<String, Instrument>,
+    /// The device under test.
+    #[serde(default)]
+    pub dut: Dut,
+    /// Nets by name. A net joins two or more terminals, each written as
+    /// "supply.+" for an instrument or "dut.VIN" for the device under test.
+    // @relation(MOD-007, scope=line)
+    #[serde(default)]
+    #[schemars(extend("additionalProperties" = {
+        "type": "array", "minItems": 2, "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*\\.\\S"}
+    }))]
+    pub connections: BTreeMap<String, Vec<String>>,
 }
+
+/// The device under test. Its terminals are those that a net names.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Dut {
+    /// Name to show, such as "DC/DC converter 5 V".
+    pub name: String,
+}
+
+/// Name of the device under test in a net.
+const DUT: &str = "dut";
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -68,6 +91,15 @@ pub enum Connection {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub enum Class {
     PowerSupply,
+}
+
+impl Class {
+    /// Terminals that a net can name.
+    pub fn terminals(self) -> &'static [&'static str] {
+        match self {
+            Class::PowerSupply => &["+", "-"],
+        }
+    }
 }
 
 impl fmt::Display for Class {
@@ -247,10 +279,164 @@ impl<T> serde::de::Visitor<'_> for NewName<'_, T> {
                 "the name \"{name}\" is not valid, it may contain a-z, 0-9, - and _"
             )));
         }
+        if name == DUT {
+            return Err(E::custom("\"dut\" is the device under test"));
+        }
         if self.0.contains_key(name) {
             return Err(E::custom(format!("the name \"{name}\" is used twice")));
         }
         Ok(name.to_string())
+    }
+}
+
+/// Checks the nets with all instruments known. It reads the text once more, so
+/// that an error gets the line of the terminal.
+///
+/// @relation(MOD-002, MOD-007, scope=class)
+struct Nets<'a> {
+    instruments: &'a BTreeMap<String, Instrument>,
+    /// Net of every terminal so far.
+    used: BTreeMap<String, String>,
+    names: Vec<String>,
+}
+
+impl<'de> serde::de::Visitor<'de> for Nets<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a setup")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(mut self, mut m: A) -> Result<(), A::Error> {
+        while let Some(key) = m.next_key::<String>()? {
+            if key == "connections" {
+                m.next_value_seed(NetMap(&mut self))?;
+            } else {
+                m.next_value::<serde::de::IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct NetMap<'a, 'b>(&'a mut Nets<'b>);
+struct NetName<'a, 'b>(&'a mut Nets<'b>);
+struct Net<'a, 'b>(&'a mut Nets<'b>);
+struct Terminal<'a, 'b>(&'a mut Nets<'b>);
+
+impl<'de> serde::de::DeserializeSeed<'de> for NetMap<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for NetMap<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("nets by name")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<(), A::Error> {
+        while m.next_key_seed(NetName(self.0))?.is_some() {
+            m.next_value_seed(Net(self.0))?;
+        }
+        Ok(())
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for NetName<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl serde::de::Visitor<'_> for NetName<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("the name of a net")
+    }
+    fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<(), E> {
+        if self.0.names.iter().any(|other| other == name) {
+            return Err(E::custom(format!("the net \"{name}\" is there twice")));
+        }
+        self.0.names.push(name.to_string());
+        Ok(())
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Net<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Net<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a list of terminals")
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> Result<(), A::Error> {
+        let mut count = 0;
+        while s.next_element_seed(Terminal(self.0))?.is_some() {
+            count += 1;
+        }
+        if count < 2 {
+            let net = self.0.names.last().expect("the name comes first");
+            return Err(serde::de::Error::custom(format!(
+                "the net \"{net}\" needs at least two terminals"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Terminal<'_, '_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl serde::de::Visitor<'_> for Terminal<'_, '_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a terminal such as supply.+ or dut.VIN")
+    }
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<(), E> {
+        let nets = self.0;
+        let Some((owner, terminal)) = text
+            .split_once('.')
+            .filter(|(_, terminal)| !terminal.is_empty() && terminal.trim() == *terminal)
+        else {
+            return Err(E::custom(format!(
+                "\"{text}\" is not a terminal such as supply.+ or dut.VIN"
+            )));
+        };
+        let net = nets.names.last().expect("the name comes first").clone();
+        if owner != DUT {
+            let Some(instrument) = nets.instruments.get(owner) else {
+                return Err(E::custom(format!("there is no instrument \"{owner}\"")));
+            };
+            let terminals = instrument.class.terminals();
+            if !terminals.contains(&terminal) {
+                return Err(E::custom(format!(
+                    "\"{owner}\" has no terminal \"{terminal}\", only {}",
+                    terminals.join(" and ")
+                )));
+            }
+            let other = |t: &&&str| nets.used.get(&format!("{owner}.{t}")) == Some(&net);
+            if let Some(other) = terminals.iter().find(other).filter(|t| **t != terminal) {
+                return Err(E::custom(format!(
+                    "the net \"{net}\" shorts {owner}.{other} and {text}"
+                )));
+            }
+        }
+        if let Some(other) = nets.used.insert(text.to_string(), net) {
+            return Err(E::custom(format!(
+                "\"{text}\" is already in the net \"{other}\""
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -271,7 +457,7 @@ impl SetupFile {
         let shown = path.display();
         let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
         // JSON is read by the same parser, because YAML contains it.
-        let setup = serde_yaml_ng::from_str(&text).map_err(|error| {
+        let place = |error: serde_yaml_ng::Error| {
             let place = error
                 .location()
                 .map_or(String::new(), |l| format!(":{}:{}", l.line(), l.column()));
@@ -280,7 +466,16 @@ impl SetupFile {
                 reason.truncate(end);
             }
             format!("{shown}{place}: {reason}")
-        })?;
+        };
+        let setup: Setup = serde_yaml_ng::from_str(&text).map_err(place)?;
+        let nets = Nets {
+            instruments: &setup.instruments,
+            used: BTreeMap::new(),
+            names: Vec::new(),
+        };
+        serde_yaml_ng::Deserializer::from_str(&text)
+            .deserialize_map(nets)
+            .map_err(place)?;
         let path = std::path::absolute(path).map_err(|e| format!("{shown}: {e}"))?;
         // The same file must have the same path, whichever way it was named.
         #[cfg(not(windows))]
@@ -337,6 +532,41 @@ mod tests {
         assert_eq!(supply.limits.current, Some(Ampere(0.5)));
     }
 
+    /// @relation(MOD-007, scope=function)
+    #[test]
+    fn nets_join_terminals() {
+        let start = "instruments:\n  a: {class: PowerSupply, driver: simulated}\n  \
+                     b: {class: PowerSupply, driver: simulated}\n\
+                     dut: {name: Board}\nconnections:\n";
+        let nets = "  vin: [a.+, dut.VIN]\n  gnd: [a.-, b.-, dut.J1.2]\n";
+        let setup = read(&format!("{start}{nets}")).unwrap();
+        assert_eq!(setup.dut.name, "Board");
+        assert_eq!(setup.connections["gnd"], ["a.-", "b.-", "dut.J1.2"]);
+        for (net, line, reason) in [
+            ("  x: [b.+, c.+]\n", 8, "no instrument \"c\""),
+            (
+                "  x: [b.+, b.OUT]\n",
+                8,
+                "no terminal \"OUT\", only + and -",
+            ),
+            ("  x: [b.+, dut]\n", 8, "\"dut\" is not a terminal"),
+            (
+                "  x:\n    - b.+\n    - a.+\n",
+                10,
+                "already in the net \"vin\"",
+            ),
+            ("  vin: [b.+, dut.X]\n", 8, "\"vin\" is there twice"),
+            ("  x: [b.+]\n", 8, "at least two"),
+        ] {
+            let error = read(&format!("{start}{nets}{net}")).unwrap_err();
+            assert!(error.contains(reason), "{error} does not contain {reason}");
+            let place = format!("denlab.yaml:{line}:");
+            assert!(error.contains(&place), "{error} does not name line {line}");
+        }
+        let error = read(&format!("{start}  x: [a.+, dut.X, a.-]\n")).unwrap_err();
+        assert!(error.contains("shorts a.+ and a.-"), "{error}");
+    }
+
     /// @relation(MOD-006, MOD-009, scope=function)
     #[test]
     fn instrument_is_named_by_serial_number_or_usb_slot() {
@@ -387,6 +617,7 @@ mod tests {
         for wrong in [
             "instruments: {}",
             "instruments: {Supply: {class: PowerSupply, driver: simulated}}",
+            "instruments: {dut: {class: PowerSupply, driver: simulated}}",
             "instruments: {../x: {class: PowerSupply, driver: simulated}}",
             "instruments: {supply: {class: Lamp, driver: simulated}}",
             "instruments: {supply: {class: PowerSupply, driver: other}}",

@@ -43,6 +43,12 @@ export interface ServiceInfo {
   setup_changed: boolean;
 }
 
+/** Terminals are written as `supply.+` or `dut.VIN`. */
+export interface Setup {
+  dut: { name: string };
+  connections: Record<string, string[]>;
+}
+
 export interface OffResult {
   name: string;
   off: boolean;
@@ -111,14 +117,27 @@ export function useInstruments(): Instrument[] | null {
 }
 
 /** Version and setup of the service, or `null` as long as it is unknown. */
-export function useServiceInfo(connected: boolean): ServiceInfo | null {
-  const [info, setInfo] = useState<ServiceInfo | null>(null);
+export const useServiceInfo = (connected: boolean) =>
+  useAnswer<ServiceInfo>("service", connected);
+
+/** What is connected to what, or `null` as long as it is unknown. */
+export const useSetup = (connected: boolean) =>
+  useAnswer<Setup>("setup", connected);
+
+function useAnswer<T>(path: string, connected: boolean): T | null {
+  const [answer, setAnswer] = useState<T | null>(null);
   useEffect(() => {
     if (!connected) return;
     let ended = false;
     const read = () =>
-      request<ServiceInfo>("service").then(
-        (answer) => ended || setInfo(answer),
+      request<T>(path).then(
+        // The same object as long as nothing changes, so that nothing is
+        // drawn again.
+        (now) =>
+          ended ||
+          setAnswer((old) =>
+            JSON.stringify(old) === JSON.stringify(now) ? old : now,
+          ),
         () => {}, // The live values show that the service is gone.
       );
     void read();
@@ -127,8 +146,8 @@ export function useServiceInfo(connected: boolean): ServiceInfo | null {
       ended = true;
       clearInterval(interval);
     };
-  }, [connected]);
-  return info;
+  }, [path, connected]);
+  return answer;
 }
 
 /** Sends a command. Fails with the reason in words. */

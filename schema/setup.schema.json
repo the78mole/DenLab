@@ -4,6 +4,27 @@
   "description": "Setup of a test station for DenLab, in YAML or JSON.",
   "type": "object",
   "properties": {
+    "connections": {
+      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument or \"dut.VIN\" for the device under test.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*\\.\\S"
+        },
+        "minItems": 2,
+        "uniqueItems": true
+      },
+      "default": {}
+    },
+    "dut": {
+      "description": "The device under test.",
+      "$ref": "#/$defs/Dut",
+      "default": {
+        "name": ""
+      }
+    },
     "instruments": {
       "description": "The instruments by name.",
       "type": "object",
@@ -100,6 +121,18 @@
           "minItems": 1
         }
       ]
+    },
+    "Dut": {
+      "description": "The device under test. Its terminals are those that a net names.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name to show, such as \"DC/DC converter 5 V\".",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
     },
     "Instrument": {
       "type": "object",
