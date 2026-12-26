@@ -514,6 +514,17 @@ fn live_values_arrive_without_a_request() {
     }
 }
 
+/// @relation(MOD-010, scope=function)
+#[test]
+fn web_ui_gets_the_connections() {
+    let nets = "connections: {vin: [supply.+, dut.VIN]}\ndut: {name: Board}\n";
+    let lab = Lab::new(&format!("{ONE}{nets}"));
+    lab.ok(&["status"]);
+    let answer = lab.get("/api/v1/setup");
+    let expected = r#"{"connections":{"vin":["supply.+","dut.VIN"]},"dut":{"name":"Board"}}"#;
+    assert!(answer.ends_with(expected), "{answer}");
+}
+
 /// @relation(ARCH-003, OPS-003, scope=function)
 #[test]
 fn service_delivers_the_web_ui_unless_switched_off() {

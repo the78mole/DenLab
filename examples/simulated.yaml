@@ -11,3 +11,8 @@ instruments:
       power: 10 W
     simulation:
       load: 10 Ohm
+dut:
+  name: Heating element 10 Ohm
+connections:
+  heater: [supply.+, dut.IN]
+  ground: [supply.-, dut.GND]
