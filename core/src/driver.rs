@@ -285,11 +285,19 @@ async fn run<T: PowerSupply>(
     });
 
     let mut limit = WELCOME_TIMEOUT;
+    let mut last_message = Instant::now();
     loop {
         // Everything except the sign of life waits in the thread of the
         // instrument, so an instrument that hangs does not delay this.
-        let frames = match timeout(limit, receiver.recv()).await {
+        let remaining = limit.saturating_sub(last_message.elapsed());
+        let frames = match timeout(remaining, receiver.recv()).await {
             Ok(Ok(frames)) => frames,
+            // A connection that was reset, as on Windows when the service is
+            // gone. The time without a sign of life counts all the same.
+            Ok(Err(_)) if last_message.elapsed() < limit => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            }
             Ok(Err(_)) | Err(_) => {
                 eprintln!("{}: the service does not respond", config.name);
                 if connected.load(Ordering::Acquire) {
@@ -304,6 +312,7 @@ async fn run<T: PowerSupply>(
         else {
             continue;
         };
+        last_message = Instant::now();
         clock.set(message.service_time_ns);
         match message.body {
             Some(Request::Welcome(welcome)) => {
