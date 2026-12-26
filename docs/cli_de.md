@@ -49,8 +49,12 @@ denlab stop
 ## Weboberfläche
 
 Solange der Dienst läuft, bietet er auf diesem Rechner unter
-<http://localhost:7370> die Weboberfläche an. Für jedes Gerät im Aufbau gibt es
-ein Bedienfeld:
+<http://localhost:7370> die Weboberfläche an. **Test bench** zeigt den Prüfling,
+die Geräte und ihre Verbindungen mit Live-Werten. Die Geräte lassen sich dort
+bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
+Gerät ein Bedienfeld:
+
+![Prüfplatz in der Weboberfläche mit zwei simulierten Netzgeräten und dem Prüfling](images/test-bench.png)
 
 - Es zeigt Messwerte, CV oder CC, eine ausgelöste Schutzfunktion und Warnungen.
   Sie folgen dem Gerät ohne Neuladen, auch wenn die Kommandozeile oder jemand
@@ -98,6 +102,20 @@ instruments:
       load: 10 Ohm
 ```
 
+`dut` und `connections` sind optional. Sie beschreiben, was angeschlossen ist,
+und die Weboberfläche zeichnet es:
+
+```yaml
+dut:
+  name: Relaisplatine
+connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüsse
+  supply: [supply.+, dut.VIN]
+  ground: [supply.-, dut.GND]
+```
+
+Ein Netzgerät hat die Anschlüsse `+` und `-`. Die Namen der Anschlüsse am
+Prüfling (DUT) sind frei. Ein Anschluss gehört nur zu einem Netz.
+
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
 `driver: [denlab-fnirsi-dps-150]` (siehe
 [Treiber in Python](../drivers/python/README_de.md)). `connection` sagt ihm,
@@ -138,6 +156,7 @@ in Volt, Ampere und Watt.
 | --- | --- |
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
+| `GET /api/v1/setup` | Prüfling und Verbindungen |
 | `GET /api/v1/instruments/NAME` | ein Gerät |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |

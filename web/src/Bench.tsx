@@ -1,0 +1,310 @@
+import {
+  ConnectionMode,
+  Controls,
+  Handle,
+  Position,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { DEVICE, DUT_WIDTH, layout, type Layout } from "./layout";
+import { Field, Panel } from "./Panel";
+import { show } from "./quantity";
+import type { Instrument, Setup } from "./service";
+import { useSupply } from "./supply";
+
+type DeviceNode = Node<
+  { instrument: Instrument; open: (name: string) => void },
+  "device"
+>;
+type DutNode = Node<
+  { name: string; pads: Layout["dut"]["pads"]; supplies: Instrument[] },
+  "dut"
+>;
+
+/**
+ * The setup as a test bench: device under test in the middle, sources on its
+ * left. Shows live values, the basic functions are on the devices.
+ *
+ * @relation(MOD-010, ARCH-007, scope=function)
+ */
+export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
+  const { instruments, setup } = props;
+  const [open, setOpen] = useState<string | null>(null);
+  const names = instruments.map(({ name }) => name).join(" ");
+  // Values change ten times per second, the arrangement does not.
+  const plan = useMemo(
+    () => layout(names.split(" ").map((name) => ({ name })), setup),
+    [names, setup],
+  );
+  const part = (name: string) => instruments.find((i) => i.name === name)!;
+
+  const joined = new Set(
+    plan.cables.filter((c) => c.to.part === "dut").map((c) => c.from.part),
+  );
+  // By default, parts that cannot be moved do not react to the pointer.
+  const fixed = { className: "nopan", style: { pointerEvents: "all" } } as const;
+  const nodes: (DeviceNode | DutNode)[] = [
+    ...plan.devices.map(({ name, x, y }): DeviceNode => ({
+      id: name,
+      type: "device",
+      ...fixed,
+      position: { x, y },
+      width: DEVICE.width,
+      height: DEVICE.height,
+      data: { instrument: part(name), open: setOpen },
+    })),
+    {
+      id: "dut",
+      type: "dut",
+      ...fixed,
+      position: { x: plan.dut.x, y: plan.dut.y },
+      width: DUT_WIDTH,
+      height: plan.dut.height,
+      data: {
+        name: setup.dut.name || "Device under test",
+        pads: plan.dut.pads,
+        supplies: instruments.filter(({ name }) => joined.has(name)),
+      },
+    },
+  ];
+  const edges: Edge[] = plan.cables.map(({ id, net, from, to }) => ({
+    id,
+    source: from.part,
+    sourceHandle: from.terminal,
+    target: to.part,
+    targetHandle: to.terminal,
+    className: from.terminal === "+" ? "plus" : "minus",
+    ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
+  }));
+  const details = instruments.find(({ name }) => name === open);
+
+  return (
+    <>
+      {plan.cables.length === 0 && (
+        <p className="note">
+          The setup file has no connections yet. They are described in the
+          documentation of the setup file.
+        </p>
+      )}
+      <ReactFlow
+        // Fits everything into the window again when a part is added.
+        key={`${names} ${plan.dut.height}`}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={NODE_TYPES}
+        connectionMode={ConnectionMode.Loose}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        nodesFocusable={false}
+        edgesFocusable={false}
+        elementsSelectable={false}
+        deleteKeyCode={null}
+        zoomOnDoubleClick={false}
+        minZoom={0.2}
+        maxZoom={1.5}
+        fitView
+        fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
+      >
+        <Controls showInteractive={false} />
+      </ReactFlow>
+      {details && (
+        <Details
+          key={details.name}
+          instrument={details}
+          close={() => setOpen(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function Details(props: { instrument: Instrument; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  // Not modal: "All Outputs Off" must stay within reach.
+  useEffect(() => dialog.current?.show(), []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={`Details of ${props.instrument.name}`}
+      onClose={props.close}
+      onKeyDown={(event) => event.key === "Escape" && props.close()}
+    >
+      <button type="button" onClick={props.close}>
+        Close
+      </button>
+      <Panel instrument={props.instrument} />
+    </dialog>
+  );
+}
+
+const JACKS = [
+  { terminal: "+", top: 130 },
+  { terminal: "-", top: 170 },
+];
+
+/** Stylised power supply with its basic functions. */
+function Device({ data }: NodeProps<DeviceNode>) {
+  const { instrument, open } = data;
+  const { name, info, state, connection } = instrument;
+  const supply = useSupply(instrument);
+  const messages = [
+    supply.error,
+    instrument.error &&
+      `${instrument.error}${state ? "" : ". The output may still be on."}`,
+    state?.tripped && `${state.tripped} has switched off the output.`,
+    ...instrument.warnings,
+  ].filter(Boolean);
+  const status = state
+    ? (state.tripped ?? state.regulation ?? "")
+    : connection === "connecting"
+      ? "Connecting"
+      : "Unknown";
+
+  return (
+    <article
+      className="device"
+      aria-label={name}
+      onDoubleClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (!target.closest("button, input")) open(name);
+      }}
+    >
+      <header>
+        <h2>{name}</h2>
+        <span>{info?.model}</span>
+        <button type="button" className="link nodrag" onClick={() => open(name)}>
+          Details
+        </button>
+      </header>
+      <div className="case">
+        <div className="lcd">
+          <p>
+            <span data-testid="volt">{show(state?.volt, 3)}</span> V
+          </p>
+          <p>
+            <span data-testid="ampere">{show(state?.ampere, 3)}</span> A
+          </p>
+          <strong data-tripped={!state || !!state.tripped}>{status}</strong>
+        </div>
+        <div className="switch" role="group" aria-label="Output">
+          <button
+            type="button"
+            className="nodrag"
+            aria-pressed={state?.output_on === true}
+            disabled={!supply.canSwitchOn && !state?.output_on}
+            title={
+              supply.entered
+                ? "Set or discard the entered values first"
+                : undefined
+            }
+            // Pressing the lit button again must not do anything.
+            onClick={() => supply.canSwitchOn && supply.on()}
+          >
+            On
+          </button>
+          <button
+            type="button"
+            className="nodrag"
+            aria-pressed={state?.output_on === false}
+            onClick={supply.off}
+          >
+            Off
+          </button>
+        </div>
+        <form className="nodrag" onSubmit={supply.set}>
+          <Field
+            label="Voltage"
+            unit="V"
+            entry={supply.volt}
+            current={state?.set_volt}
+            invalid={supply.voltInvalid}
+            onChange={supply.enterVolt}
+          />
+          <Field
+            label="Current"
+            unit="A"
+            entry={supply.ampere}
+            current={state?.set_ampere}
+            invalid={supply.ampereInvalid}
+            onChange={supply.enterAmpere}
+          />
+          <button
+            disabled={
+              supply.busy || !supply.entered || !state || !supply.valid
+            }
+          >
+            Set
+          </button>
+        </form>
+        {info?.output_stays_on && (
+          <small>Output stays on if the connection is lost.</small>
+        )}
+      </div>
+      {messages.length > 0 && (
+        <p className="message" role="alert">
+          {messages.join(" ")}
+        </p>
+      )}
+      {JACKS.map(({ terminal, top }) => (
+        <Handle
+          key={terminal}
+          id={terminal}
+          type="source"
+          position={Position.Right}
+          className={terminal === "+" ? "jack plus" : "jack minus"}
+          style={{ top }}
+        />
+      ))}
+    </article>
+  );
+}
+
+/** Stylised circuit board. */
+function Dut({ data }: NodeProps<DutNode>) {
+  // Whether current flows depends on the whole circuit, so it only tells what
+  // the outputs do.
+  const on = data.supplies.some((supply) => supply.state?.output_on);
+  const unknown = data.supplies.some((supply) => !supply.state);
+  return (
+    <article className="dut" aria-label="Device under test">
+      <h2>{data.name}</h2>
+      <div className="chip" aria-hidden="true" />
+      <ul>
+        {data.supplies.map(({ name, state }) => (
+          <li key={name}>
+            {name}:{" "}
+            {!state
+              ? "unknown"
+              : state.output_on
+                ? `${show(state.volt, 2)} V, ${show(state.ampere, 3)} A`
+                : "off"}
+          </li>
+        ))}
+      </ul>
+      <p className="led" data-on={on}>
+        {on ? "Output on" : unknown ? "Unknown" : "Outputs off"}
+      </p>
+      {data.pads.map(({ terminal, top }) => (
+        <div key={terminal}>
+          <span className="pad" style={{ top }}>
+            {terminal}
+          </span>
+          <Handle
+            id={terminal}
+            type="source"
+            position={Position.Left}
+            className="gold"
+            style={{ top }}
+          />
+        </div>
+      ))}
+    </article>
+  );
+}
+
+const NODE_TYPES = { device: Device, dut: Dut };

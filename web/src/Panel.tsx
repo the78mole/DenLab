@@ -1,9 +1,10 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId } from "react";
 
-import { brief, parse, show } from "./quantity";
-import { command, type Instrument } from "./service";
+import { brief, show } from "./quantity";
+import type { Instrument } from "./service";
+import { useSupply } from "./supply";
 
-const CONNECTION = {
+export const CONNECTION = {
   connecting: "Connecting",
   connected: "Connected",
   lost: "Connection lost",
@@ -19,45 +20,8 @@ const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { name, info, limits, state } = instrument;
   const title = useId();
-  // What the user has entered but not set yet.
-  const [volt, setVolt] = useState<string | null>(null);
-  const [ampere, setAmpere] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const entered = volt !== null || ampere !== null;
-  const voltValue = volt === null ? undefined : parse(volt, "V");
-  const ampereValue = ampere === null ? undefined : parse(ampere, "A");
-  const valid = voltValue !== null && ampereValue !== null;
-
-  async function run(action: () => Promise<unknown>) {
-    setError(null);
-    try {
-      await action();
-    } catch (reason) {
-      setError((reason as Error).message);
-    }
-  }
-  async function change(action: () => Promise<unknown>) {
-    setBusy(true);
-    await run(action);
-    setBusy(false);
-  }
-  function discard() {
-    setVolt(null);
-    setAmpere(null);
-    setError(null);
-  }
-  function set(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !entered || !state || !valid) return;
-    void change(async () => {
-      await command(name, "set", { volt: voltValue, ampere: ampereValue });
-      // Keeps what was entered in the meantime.
-      setVolt((now) => (now === volt ? null : now));
-      setAmpere((now) => (now === ampere ? null : now));
-    });
-  }
+  const supply = useSupply(instrument);
+  const { volt, ampere, busy, error, entered, valid } = supply;
 
   const output = state ? (state.output_on ? "on" : "off") : "unknown";
   const lit = [state?.regulation, state?.tripped].filter((lamp) => !!lamp);
@@ -128,25 +92,25 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         </p>
       ))}
 
-      <form onSubmit={set}>
+      <form onSubmit={supply.set}>
         <Field
           label="Voltage"
           unit="V"
           entry={volt}
           current={state?.set_volt}
-          invalid={voltValue === null}
-          onChange={setVolt}
+          invalid={supply.voltInvalid}
+          onChange={supply.enterVolt}
         />
         <Field
           label="Current"
           unit="A"
           entry={ampere}
           current={state?.set_ampere}
-          invalid={ampereValue === null}
-          onChange={setAmpere}
+          invalid={supply.ampereInvalid}
+          onChange={supply.enterAmpere}
         />
         <button disabled={busy || !entered || !state || !valid}>Set</button>
-        <button type="button" disabled={!entered} onClick={discard}>
+        <button type="button" disabled={!entered} onClick={supply.discard}>
           Discard
         </button>
         <p className="limits">Limits: {limit.join(", ")}</p>
@@ -166,9 +130,9 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <button
           type="button"
           className="on"
-          disabled={busy || !state || state.output_on || entered}
+          disabled={!supply.canSwitchOn}
           title={entered ? "Set or discard the entered values first" : undefined}
-          onClick={() => change(() => command(name, "on"))}
+          onClick={supply.on}
         >
           On
         </button>
@@ -176,7 +140,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <button
           type="button"
           className="off"
-          onClick={() => run(() => command(name, "off"))}
+          onClick={supply.off}
         >
           Off
         </button>
@@ -188,7 +152,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           <button
             type="button"
             disabled={busy}
-            onClick={() => change(() => command(name, "release"))}
+            onClick={supply.release}
           >
             Release
           </button>
@@ -203,7 +167,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   );
 }
 
-function Field(props: {
+export function Field(props: {
   label: string;
   unit: string;
   entry: string | null;

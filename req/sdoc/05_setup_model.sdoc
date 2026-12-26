@@ -197,7 +197,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 8f20802433fe469fa3e8b4c4341221bf
 UID: MOD-007
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Connections as nets
 STATEMENT: >>>
@@ -208,7 +208,7 @@ A ground line often joins many terminals. An edge in React Flow joins exactly tw
 <<<
 ORIGIN: Brainstorming BS-01
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude of 23.12.2026. Implemented after the78mole missed the device under test in the web UI on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Verbindungen als Netze
@@ -217,7 +217,7 @@ Aussage: Das Modell muss Verbindungen als Netze speichern, die beliebig viele An
 
 Begründung: Eine Masseleitung verbindet oft viele Anschlüsse. Eine Kante in React Flow verbindet genau zwei.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026. Umgesetzt, nachdem the78mole am 26.12.2026 den Prüfling in der Weboberfläche vermisst hat.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -249,7 +249,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e6f738e6bc244a80bf4524a3b27b0d22
 UID: MOD-010
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: View of a setup
 STATEMENT: >>>
@@ -257,14 +257,14 @@ The web UI must show a setup from its files as a diagram.
 <<<
 ORIGIN: Brainstorming BS-02
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole of 23.12.2026. Implemented after the78mole missed the device under test in the web UI on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ansicht eines Aufbaus
 
 Aussage: Die Weboberfläche muss einen Aufbau aus seinen Dateien als Diagramm zeigen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen. Umgesetzt, nachdem the78mole am 26.12.2026 den Prüfling in der Weboberfläche vermisst hat.
 <<<
 RELATIONS:
 - TYPE: Parent

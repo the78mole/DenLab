@@ -109,6 +109,14 @@ async fn service_info(State(app): State<App>) -> Json<ServiceInfo> {
     Json(info(&app.service))
 }
 
+/// What is connected to what: part of the setup that the web UI draws.
+///
+/// @relation(MOD-010, scope=function)
+async fn setup(State(app): State<App>) -> Json<serde_json::Value> {
+    let setup = &app.service.setup.setup;
+    Json(json!({ "dut": setup.dut, "connections": setup.connections }))
+}
+
 async fn status(State(app): State<App>) -> Json<Status> {
     Json(Status {
         service: info(&app.service),
@@ -266,6 +274,7 @@ fn router(app: App, web: bool) -> Router {
     let router = Router::new()
         .route("/api/v1/live", get(live))
         .route("/api/v1/service", get(service_info))
+        .route("/api/v1/setup", get(setup))
         .route("/api/v1/status", get(status))
         .route("/api/v1/all-off", post(all_off))
         .route("/api/v1/stop", post(stop))
