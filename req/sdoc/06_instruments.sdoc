@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 92ad3bb6d2bb4eb4936e13e1ffdfbe8e
 UID: INS-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Instrument classes
 STATEMENT: >>>
@@ -33,14 +33,14 @@ DenLab must operate instruments of the same kind through a common instrument cla
 <<<
 ORIGIN: Brainstorming BS-03
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräteklassen
 
 Aussage: DenLab muss gleichartige Geräte über eine gemeinsame Geräteklasse bedienen. Die erste Klasse muss ``PowerSupply`` sein.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -78,7 +78,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3beb99da89b04c0893cc67a61a1fd64f
 UID: INS-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Drivers as separate processes
 STATEMENT: >>>
@@ -86,14 +86,14 @@ Every driver on the computer of the service must run as a process of its own. If
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Treiber als eigene Prozesse
 
 Aussage: Jeder Treiber auf dem Rechner des Dienstes muss als eigener Prozess laufen. Stürzt ein Treiber ab, müssen der Kern und die anderen Treiber weiterlaufen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -102,7 +102,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f214f1730a6043a487878db96772bbde
 UID: INS-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Drivers in any language
 STATEMENT: >>>
@@ -126,7 +126,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: ed878d7a579349cca38024a2b3a2f7ad
 UID: INS-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Templates for drivers
 STATEMENT: >>>
@@ -134,14 +134,14 @@ DenLab must provide a template for a driver in Python and one in Rust.
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vorlagen für Treiber
 
 Aussage: DenLab muss eine Vorlage für einen Treiber in Python und eine in Rust bereitstellen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -294,21 +294,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 0285935a1967431dbf51ce7910c0c98c
 UID: INS-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Show and release remote control
 STATEMENT: >>>
 DenLab must show when it has locked the controls on an instrument by remote control. The user must be able to release them.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Fernsteuerung zeigen und freigeben
 
 Aussage: DenLab muss zeigen, wenn es die Bedienung am Gerät durch die Fernsteuerung gesperrt hat. Der Nutzer muss sie wieder freigeben können.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

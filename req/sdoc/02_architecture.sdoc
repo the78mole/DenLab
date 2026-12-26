@@ -25,21 +25,21 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 4cd322ae7dae471ab3d816386fd4c36a
 UID: ARCH-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Core close to the device under test
 STATEMENT: >>>
 The core must be a program of its own that runs on hardware close to the device under test and the instruments.
 <<<
 COMMENT: >>>
-[Claude] Derived from the project description when the repository was set up.
+[Claude] Derived from the project description when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Kern nahe am Prüfling
 
 Aussage: Der Kern muss ein eigenes Programm sein, das auf Hardware nahe am Prüfling (DUT) und an den Geräten läuft.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -48,7 +48,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5b2e1f0d2a7d47948a749438730592b6
 UID: ARCH-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Core in Rust
 STATEMENT: >>>
@@ -76,7 +76,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 08b8205ef80645c1aeab6a670441a194
 UID: ARCH-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: User interface with web technology
 STATEMENT: >>>
@@ -99,21 +99,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1f346129922942a7ada605c4b79869ba
 UID: ARCH-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Platforms of the core
 STATEMENT: >>>
 The core must run on Linux (x86_64 and aarch64), Windows (x86_64) and macOS (Intel and Apple Silicon).
 <<<
 COMMENT: >>>
-[Claude] Taken over from DenTiler when the repository was set up.
+[Claude] Taken over from DenTiler when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Plattformen des Kerns
 
 Aussage: Der Kern muss unter Linux (x86_64 und aarch64), Windows (x86_64) und macOS (Intel und Apple Silicon) laufen.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -122,21 +122,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: dfc0562f094f48ba936271364801b70b
 UID: ARCH-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Version of the core
 STATEMENT: >>>
 The core must report its name, version, operating system and processor architecture as JSON when called with ``--version``.
 <<<
 COMMENT: >>>
-[Claude] Taken over from DenTiler when the repository was set up.
+[Claude] Taken over from DenTiler when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Version des Kerns
 
 Aussage: Der Kern muss beim Aufruf mit ``--version`` seinen Namen, seine Version, das Betriebssystem und die Prozessorarchitektur als JSON melden.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e3f3b056f7de45beb088ac7fb53b1909
 UID: ARCH-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Rust for performance, Python for contributions
 STATEMENT: >>>
@@ -272,7 +272,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 53f6e4c8b4274c02a38804ad5d09a293
 UID: ARCH-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: One clock for tests and drivers
 STATEMENT: >>>
@@ -282,7 +282,7 @@ RATIONALE: >>>
 In a simulation the clock runs in simulated time. This is hard to add to an existing protocol later.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Eine Uhr für Tests und Treiber
@@ -291,7 +291,7 @@ Aussage: Der Kern muss die Zeit für Tests und Treiber vorgeben. Jede Nachricht 
 
 Begründung: In einer Simulation läuft die Uhr in simulierter Zeit. In ein bestehendes Protokoll lässt sich das später nur schwer einbauen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -300,21 +300,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 357fec66c79140d8947e92ab663db59e
 UID: ARCH-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Version of the driver protocol
 STATEMENT: >>>
 The core and a driver must exchange the version of the protocol when they connect. If the versions do not match, the core must reject the driver with a message that names both versions.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Version des Treiberprotokolls
 
 Aussage: Der Kern und ein Treiber müssen beim Verbinden die Version des Protokolls austauschen. Passen die Versionen nicht zusammen, muss der Kern den Treiber mit einer Meldung ablehnen, die beide Versionen nennt.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -323,7 +323,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4e9a280c45954a41978a96156cb4f622
 UID: ARCH-013
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: One program for service and command line
 STATEMENT: >>>
@@ -331,14 +331,14 @@ The core must be one program ``denlab`` that works as command line and, with ``d
 <<<
 ORIGIN: Brainstorming BS-06, BS-16
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ein Programm für Dienst und Kommandozeile
 
 Aussage: Der Kern muss ein Programm ``denlab`` sein, das als Kommandozeile und mit ``denlab serve`` als Dienst arbeitet.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -347,7 +347,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e10806b66a274cf58fb602d2b7185a70
 UID: ARCH-014
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Only open source components
 STATEMENT: >>>
@@ -355,14 +355,14 @@ DenLab must only use components under an open source license. The build must fai
 <<<
 ORIGIN: Brainstorming BS-17
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Nur Open-Source-Komponenten
 
 Aussage: DenLab darf nur Komponenten unter einer Open-Source-Lizenz verwenden. Der Build muss fehlschlagen, wenn eine Abhängigkeit eine nicht erlaubte Lizenz hat.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -371,7 +371,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 953c3b4b1a2845c19166019ea98d093c
 UID: ARCH-015
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Operation without screen and internet
 STATEMENT: >>>
@@ -379,14 +379,14 @@ The core must run without a screen and without a connection to the internet.
 <<<
 ORIGIN: Brainstorming BS-14
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Betrieb ohne Bildschirm und Internet
 
 Aussage: Der Kern muss ohne Bildschirm und ohne Verbindung zum Internet laufen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -395,7 +395,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4017e91b53cc4768b506a9006bd527b9
 UID: ARCH-016
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Linux first
 STATEMENT: >>>
@@ -403,14 +403,14 @@ Every driver must be checked with its real instrument on Linux. On Windows and m
 <<<
 ORIGIN: Brainstorming BS-14
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Linux zuerst
 
 Aussage: Jeder Treiber muss unter Linux mit seinem echten Gerät geprüft werden. Unter Windows und macOS reicht eine Prüfung mit den Mock-Treibern.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

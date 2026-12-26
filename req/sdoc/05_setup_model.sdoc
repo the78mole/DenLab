@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 59ab440e359a402296fcd2bc4233c933
 UID: MOD-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: YAML and JSON
 STATEMENT: >>>
@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7ba6ce75088b4df3bafcadf020583fef
 UID: MOD-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Parts as in ATML
 STATEMENT: >>>
@@ -99,21 +99,21 @@ RELATIONS:
 [REQUIREMENT]
 MID: 91c4f1f833bd4551a75cfef55743fbdc
 UID: MOD-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Small setups stay small
 STATEMENT: >>>
 A test station with one instrument must be a valid definition. The other parts must only be required when a test uses them. The user must be able to write all parts in one file.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Kleine Aufbauten bleiben klein
 
 Aussage: Ein Prüfplatz mit einem Gerät muss eine gültige Definition sein. Die übrigen Teile dürfen erst Pflicht sein, wenn ein Test sie verwendet. Der Nutzer muss alle Teile in eine Datei schreiben können.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

@@ -58,21 +58,21 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abg
 [REQUIREMENT]
 MID: 2c9a4e507a9645bd9e3882b4acc9ee1c
 UID: UR-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Control instruments by hand
 STATEMENT: >>>
 The user must be able to control the instruments of a test setup by hand, on the command line and in the web UI.
 <<<
 COMMENT: >>>
-[Claude] Derived from the project description when the repository was set up.
+[Claude] Derived from the project description when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräte von Hand steuern
 
 Aussage: Der Nutzer muss die Geräte eines Testaufbaus von Hand steuern können, über die Kommandozeile und in der Weboberfläche.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet, von the78mole am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
@@ -98,21 +98,21 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abg
 [REQUIREMENT]
 MID: 10d82a7f1fd94f51aae3222a8b554e6a
 UID: UR-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Connect different hardware
 STATEMENT: >>>
 The user must be able to connect laboratory and test equipment with different interfaces through local services.
 <<<
 COMMENT: >>>
-[Claude] Derived from the project description when the repository was set up.
+[Claude] Derived from the project description when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Unterschiedliche Hardware anbinden
 
 Aussage: Der Nutzer muss Labor- und Messgeräte mit unterschiedlichen Schnittstellen über lokale Dienste anbinden können.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abgeleitet, von the78mole am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
@@ -138,47 +138,47 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus der Projektbeschreibung abg
 [REQUIREMENT]
 MID: 502d50e73f95458989e480bbc90aed9e
 UID: UR-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Install without building
 STATEMENT: >>>
 The user must be able to install DenLab without building it from source.
 <<<
 COMMENT: >>>
-[Claude] Taken over from DenTiler when the repository was set up.
+[Claude] Taken over from DenTiler when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Installation ohne eigenen Build
 
 Aussage: Der Nutzer muss DenLab installieren können, ohne es selbst aus dem Quelltext zu bauen.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von the78mole am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
 MID: 582b57d65f3641adb1db3cc2206f15f4
 UID: UR-007
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: See the state of the project
 STATEMENT: >>>
 The user must be able to see which requirements are implemented and which tests have passed.
 <<<
 COMMENT: >>>
-[Claude] Taken over from DenTiler when the repository was set up.
+[Claude] Taken over from DenTiler when the repository was set up, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Stand des Projekts sehen
 
 Aussage: Der Nutzer muss sehen können, welche Anforderungen umgesetzt sind und welche Tests bestanden wurden.
 
-Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen.
+Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von the78mole am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
 MID: 36aa544203514f7abbd379d0f184678f
 UID: UR-008
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Describe test setups as text
 STATEMENT: >>>
@@ -239,7 +239,7 @@ Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
 [REQUIREMENT]
 MID: 853bd38065ed45bda872686b08b37a0d
 UID: UR-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Record measurements
 STATEMENT: >>>
@@ -247,20 +247,20 @@ The user must be able to record measurements and to process them in other progra
 <<<
 ORIGIN: Brainstorming BS-08
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Messwerte aufzeichnen
 
 Aussage: Der Nutzer muss Messwerte aufzeichnen und in anderen Programmen weiterverarbeiten können.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
 MID: 6289291698934a1fbef865fa98642986
 UID: UR-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Protection against wrong outputs
 STATEMENT: >>>
@@ -268,14 +268,14 @@ DenLab must protect the user, the device under test and the instruments against 
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Schutz vor falschen Ausgängen
 
 Aussage: DenLab muss den Nutzer, den Prüfling (DUT) und die Geräte vor Ausgängen schützen, die zu hoch eingestellt sind oder nach einem Fehler eingeschaltet bleiben.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
@@ -302,7 +302,7 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernomm
 [REQUIREMENT]
 MID: 7a9bb86d10354ebf9a2a64d182fc4fdb
 UID: UR-014
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Independent of vendors and clouds
 STATEMENT: >>>
@@ -310,20 +310,20 @@ The user must be able to run DenLab completely on their own hardware, without a 
 <<<
 ORIGIN: Brainstorming BS-14, BS-17
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Unabhängig von Herstellern und Clouds
 
 Aussage: Der Nutzer muss DenLab vollständig auf eigener Hardware betreiben können, ohne Cloud-Dienst und ohne proprietäre Software.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 
 [REQUIREMENT]
 MID: d914c6287f6d48be9191389ef69d1d29
 UID: UR-015
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Add own drivers
 STATEMENT: >>>
@@ -331,12 +331,12 @@ The user must be able to add a driver for an instrument without changing the cor
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Wish of the78mole of 23.12.2026, details not agreed yet.
+[Claude] Wish of the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Eigene Treiber ergänzen
 
 Aussage: Der Nutzer muss einen Treiber für ein Gerät ergänzen können, ohne den Kern zu ändern.
 
-Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole, am 26.12.2026 bestätigt.
 <<<

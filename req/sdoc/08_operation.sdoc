@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: d1041998575f48da843efc5049cde148
 UID: OPS-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Single actions on the command line
 STATEMENT: >>>
@@ -33,14 +33,14 @@ The user must be able to set and read every function of an instrument class with
 <<<
 ORIGIN: Brainstorming BS-04
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Einzelaktionen auf der Kommandozeile
 
 Aussage: Der Nutzer muss jede Funktion einer Geräteklasse mit einem einzelnen Befehl setzen und lesen können. Mit ``--json`` muss der Befehl das Ergebnis als JSON ausgeben.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -49,7 +49,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5cee64f99b5241a2b24117a9b49b16ba
 UID: OPS-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Exit codes
 STATEMENT: >>>
@@ -57,14 +57,14 @@ A command must end with exit code 0 only if the instrument has carried it out. T
 <<<
 ORIGIN: Brainstorming BS-04
 COMMENT: >>>
-[Claude] Proposal by Claude of 23.12.2026, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Exit-Codes
 
 Aussage: Ein Befehl darf nur mit Exit-Code 0 enden, wenn das Gerät ihn ausgeführt hat. Die Dokumentation muss die übrigen Exit-Codes auflisten.
 
-Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 512cec0d5aa94621981948e392131ad7
 UID: OPS-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Command line without web UI
 STATEMENT: >>>
@@ -81,14 +81,14 @@ The command line and the service must work when the web UI is not installed or i
 <<<
 ORIGIN: Brainstorming BS-16
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Kommandozeile ohne Weboberfläche
 
 Aussage: Die Kommandozeile und der Dienst müssen funktionieren, wenn die Weboberfläche nicht installiert oder abgeschaltet ist.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 10043674e3934c969c2456fbe7f6ba19
 UID: OPS-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Base
 TITLE: Record as JSON and CSV
 STATEMENT: >>>
@@ -153,14 +153,14 @@ DenLab must record measurements as JSON and CSV. Every recording must contain ti
 <<<
 ORIGIN: Brainstorming BS-08
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole of 23.12.2026, not agreed yet.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
 <<<
 COMMENT: >>>
 [DE] Aufzeichnung als JSON und CSV
 
 Aussage: DenLab muss Messwerte als JSON und CSV aufzeichnen. Jede Aufzeichnung muss Zeitstempel, Gerät, Einheit und die Version des Aufbaus enthalten.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernommen, noch nicht abgestimmt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
