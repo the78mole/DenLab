@@ -167,6 +167,34 @@ RELATIONS:
   VALUE: UR-008
 
 [REQUIREMENT]
+MID: 4405a746dbde40f19aa85abeae102c67
+UID: MOD-009
+STATUS: Agreed
+STAGE: Base
+TITLE: Identify an instrument by its USB slot
+STATEMENT: >>>
+If an instrument has no unique serial number, the user must be able to identify it in the setup by the USB slot it is connected to.
+<<<
+RATIONALE: >>>
+Some USB serial converters, such as the CH340, have no serial number, and [LINK: MOD-006] does not work for them.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Gerät am USB-Steckplatz erkennen
+
+Aussage: Hat ein Gerät keine eindeutige Seriennummer, muss der Nutzer es im Aufbau über den USB-Steckplatz angeben können, an dem es angeschlossen ist.
+
+Begründung: Manche USB-Seriell-Wandler wie der CH340 haben keine Seriennummer, [LINK: MOD-006] geht dann nicht.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
 MID: 8f20802433fe469fa3e8b4c4341221bf
 UID: MOD-007
 STATUS: Proposed

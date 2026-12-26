@@ -371,3 +371,59 @@ RELATIONS:
   VALUE: UR-009
 - TYPE: Parent
   VALUE: UR-015
+
+[REQUIREMENT]
+MID: c73d50b97e7c48eb8ebd64c98411c631
+UID: INS-015
+STATUS: Agreed
+STAGE: Base
+TITLE: Driver for FNIRSI DPS-150
+STATEMENT: >>>
+DenLab must contain a driver in Python for the power supply FNIRSI DPS-150. It must set voltage and current, switch the output and read measurements and status.
+<<<
+RATIONALE: >>>
+Two different instruments show early whether the instrument class ``PowerSupply`` is suitable. The protocol was tried on a real instrument on 26.12.2026.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Treiber für FNIRSI DPS-150
+
+Aussage: DenLab muss einen Treiber in Python für das Netzteil FNIRSI DPS-150 enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
+
+Begründung: Zwei verschiedene Geräte zeigen früh, ob die Geräteklasse ``PowerSupply`` taugt. Das Protokoll wurde am 26.12.2026 an einem echten Gerät erprobt.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: e530d0f0c3a14e12b09a078b59df5b11
+UID: INS-016
+STATUS: Agreed
+STAGE: Base
+TITLE: Read back set values
+STATEMENT: >>>
+A driver must read back every set value from the instrument if the instrument allows it. It must only switch on an output if the values read back match the set values.
+<<<
+RATIONALE: >>>
+Some instruments, such as the FNIRSI DPS-150, do not acknowledge set values. A lost command could otherwise put a wrong voltage on the device under test.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Sollwerte zurücklesen
+
+Aussage: Ein Treiber muss jeden Sollwert vom Gerät zurücklesen, wenn das Gerät es erlaubt. Er darf einen Ausgang nur einschalten, wenn die zurückgelesenen Werte mit den Sollwerten übereinstimmen.
+
+Begründung: Manche Geräte wie das FNIRSI DPS-150 bestätigen Sollwerte nicht. Ein verlorener Befehl könnte sonst eine falsche Spannung an den Prüfling legen.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012

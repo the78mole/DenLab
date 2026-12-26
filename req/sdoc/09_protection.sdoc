@@ -381,6 +381,34 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: 217ae51f7daa433eb510f80e5059c5b4
+UID: SAF-015
+STATUS: Agreed
+STAGE: Base
+TITLE: Show outputs that stay on after a lost connection
+STATEMENT: >>>
+If the output of an instrument stays on when the connection is lost, its driver must state this. DenLab must show it to the user before the output is switched on.
+<<<
+RATIONALE: >>>
+After a broken cable or a failure of the computer, DenLab cannot switch off such an instrument. The user must be able to provide protection in hardware.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+<<<
+COMMENT: >>>
+[DE] Ausgänge anzeigen, die nach Verbindungsabbruch eingeschaltet bleiben
+
+Aussage: Bleibt der Ausgang eines Geräts bei Verbindungsabbruch eingeschaltet, muss dessen Treiber das angeben. DenLab muss es dem Nutzer anzeigen, bevor der Ausgang eingeschaltet wird.
+
+Begründung: Nach einem Kabelbruch oder Ausfall des Rechners kann DenLab ein solches Gerät nicht abschalten. Der Nutzer muss einen Schutz in Hardware vorsehen können.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 95c244dd177e4209a9bf3e978cff35f1
 UID: SAF-020
 STATUS: Agreed
