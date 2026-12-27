@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -174,19 +174,35 @@ impl Queue {
 }
 
 /// Clock of the service, derived from the time in its messages (ARCH-011).
+///
+/// A message is always late, sometimes more than the one before. So the message
+/// that says the latest time is the most exact one. Otherwise the clock would
+/// jump back, and a new state would look older than the one before.
 struct Clock {
     started: Instant,
-    offset: AtomicI64,
+    /// Own time of the most exact message, and by how much the service is ahead.
+    best: Mutex<(i64, i64)>,
 }
+
+/// By this part of the time, a message loses exactness. It is more than two
+/// clocks can differ, and still the clock never goes back.
+const DRIFT: i64 = 1000;
 
 impl Clock {
     fn set(&self, service_time_ns: u64) {
+        let mut best = self.best.lock().unwrap();
         let own = self.started.elapsed().as_nanos() as i64;
-        self.offset
-            .store(service_time_ns as i64 - own, Ordering::Relaxed);
+        let service = service_time_ns as i64;
+        if service > Self::at(*best, own) {
+            *best = (own, service - own);
+        }
+    }
+    fn at((set, offset): (i64, i64), own: i64) -> i64 {
+        own + offset - (own - set) / DRIFT
     }
     fn now(&self) -> u64 {
-        (self.started.elapsed().as_nanos() as i64 + self.offset.load(Ordering::Relaxed)) as u64
+        let best = self.best.lock().unwrap();
+        Self::at(*best, self.started.elapsed().as_nanos() as i64) as u64
     }
 }
 
@@ -279,7 +295,7 @@ async fn run<T: PowerSupply>(
 
     let clock = Arc::new(Clock {
         started: Instant::now(),
-        offset: AtomicI64::new(0),
+        best: Mutex::default(),
     });
     let queue = Arc::new(Queue::default());
     let connected = Arc::new(AtomicBool::new(false));
@@ -400,4 +416,26 @@ async fn switch_off_alone(queue: &Queue) -> std::io::Result<()> {
         .arg("switch-off")
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// @relation(ARCH-011, scope=function)
+    #[test]
+    fn clock_does_not_go_back_after_a_late_message() {
+        let clock = Clock {
+            started: Instant::now(),
+            best: Mutex::default(),
+        };
+        const SENT: u64 = 1_800_000_000_000_000_000;
+        clock.set(SENT);
+        let before = clock.now();
+        // It was sent 50 ms ago.
+        clock.set(SENT - 50_000_000);
+        assert!(clock.now() >= before);
+        clock.set(SENT + 50_000_000);
+        assert!(clock.now() >= SENT + 50_000_000);
+    }
 }

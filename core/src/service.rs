@@ -984,8 +984,12 @@ impl Service {
     fn state_of(&self, instrument: &Instrument, answer: pb::ToService) -> Result<InstrumentView> {
         match answer.body {
             Some(Answer::PowerSupply(state)) => {
-                instrument.store(State::new(&state, answer.service_time_ns));
-                Ok(instrument.view())
+                let state = State::new(&state, answer.service_time_ns);
+                instrument.store(state.clone());
+                let mut view = instrument.view();
+                // What this command has done, also if another answer is newer.
+                view.state = view.state.and(Some(state));
+                Ok(view)
             }
             Some(Answer::Failed(failed)) => Err(not_carried_out(failed.reason)),
             _ => Err(not_carried_out("the driver gave a wrong answer")),
