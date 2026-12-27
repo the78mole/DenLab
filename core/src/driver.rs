@@ -167,7 +167,11 @@ impl Queue {
         if let Job::Request(_, Request::SwitchOff(_)) | Job::Internal(Request::SwitchOff(_), _) =
             job
         {
-            replaced.extend(jobs.drain(..).filter_map(|job| match job {
+            // What a simulation is connected to has nothing to do with the output.
+            let stays = |job: &Job| matches!(job, Job::Request(_, Request::Simulate(_)));
+            let (stay, go): (Vec<Job>, Vec<Job>) = jobs.drain(..).partition(stays);
+            jobs.extend(stay);
+            replaced.extend(go.into_iter().filter_map(|job| match job {
                 Job::Request(id, _) => Some(id),
                 Job::Internal(..) => None,
             }));
