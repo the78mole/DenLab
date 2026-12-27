@@ -20,6 +20,13 @@ export interface Step {
    * Without it, a simulation does not evaluate the expected values.
    */
   model?: Record<string, Model>;
+  /** Other models, with which the step must pass or fail. */
+  variants?: Record<string, Variant>;
+}
+
+export interface Variant {
+  must: "pass" | "fail";
+  model: Record<string, Model>;
 }
 
 export interface Model {

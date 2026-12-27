@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -36,7 +37,7 @@ pub struct Step {
     /// At its end, the outputs of all signals are switched off.
     pub duration: Second,
     /// Signals by name.
-    #[serde(deserialize_with = "unique_signals")]
+    #[serde(deserialize_with = "unique")]
     #[schemars(extend("minProperties" = 1))]
     pub signals: BTreeMap<String, Signal>,
     /// What is measured if the device under test is good.
@@ -47,11 +48,53 @@ pub struct Step {
     /// not evaluate the expected values.
     #[serde(
         default,
-        deserialize_with = "stated",
+        deserialize_with = "stated_models",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "BTreeMap<String, Model>")]
-    pub model: Option<BTreeMap<String, Model>>,
+    #[schemars(with = "Models")]
+    pub model: Option<Models>,
+    /// Other models by name, for example of a device under test with a fault.
+    /// A simulation also runs the step with each of them.
+    #[serde(
+        default,
+        deserialize_with = "unique",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub variants: BTreeMap<String, Variant>,
+}
+
+/// Parts of the device under test in a simulation, by name.
+pub type Models = BTreeMap<String, Model>;
+
+/// Another model for a step. It shows whether the expected values find a fault.
+///
+/// @relation(TST-013, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Variant {
+    /// What the step has to do with this model.
+    pub must: Must,
+    /// As the model of the step, which it replaces.
+    #[serde(deserialize_with = "unique")]
+    pub model: Models,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Must {
+    /// All measured values are as expected.
+    Pass,
+    /// At least one measured value is not as expected.
+    Fail,
+}
+
+impl fmt::Display for Must {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+        })
+    }
 }
 
 /// Limits for everything that is measured at a signal in a part of the step.
@@ -187,30 +230,36 @@ impl Transition {
     }
 }
 
-/// Without this, the last of two signals with the same name would win.
-fn unique_signals<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Signal>, D::Error> {
-    struct Visitor;
-    impl<'de> serde::de::Visitor<'de> for Visitor {
-        type Value = BTreeMap<String, Signal>;
+/// Without this, the last of two entries with the same name would win.
+fn unique<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Visitor<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
+        type Value = BTreeMap<String, T>;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("signals by name")
+            f.write_str("entries by name")
         }
         fn visit_map<A: serde::de::MapAccess<'de>>(
             self,
             mut m: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut signals = BTreeMap::new();
-            while let Some((name, signal)) = m.next_entry::<String, Signal>()? {
-                if signals.contains_key(&name) {
-                    let message = format!("the signal \"{name}\" is there twice");
+            let mut entries = BTreeMap::new();
+            while let Some((name, entry)) = m.next_entry::<String, T>()? {
+                if entries.contains_key(&name) {
+                    let message = format!("\"{name}\" is there twice");
                     return Err(serde::de::Error::custom(message));
                 }
-                signals.insert(name, signal);
+                entries.insert(name, entry);
             }
-            Ok(signals)
+            Ok(entries)
         }
     }
-    d.deserialize_map(Visitor)
+    d.deserialize_map(Visitor(PhantomData))
+}
+
+fn stated_models<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Models>, D::Error> {
+    unique(d).map(Some)
 }
 
 impl Test {
@@ -308,8 +357,23 @@ impl Step {
                 .check(self)
                 .map_err(|e| format!("expected value for \"{}\": {e}", expected.signal))?;
         }
+        self.model.iter().try_for_each(|m| self.check_models(m))?;
+        for (name, variant) in &self.variants {
+            let error = |e| format!("variant \"{name}\": {e}");
+            if self.model.is_none() {
+                return Err(error("the step itself has no model".into()));
+            }
+            if self.expected.is_empty() {
+                return Err(error("the step has no expected values".into()));
+            }
+            self.check_models(&variant.model).map_err(error)?;
+        }
+        Ok(())
+    }
+
+    fn check_models(&self, models: &Models) -> Result<(), String> {
         let mut places = Vec::new();
-        for (name, model) in self.model.iter().flatten() {
+        for (name, model) in models {
             let error = |e| {
                 Err(format!(
                     "model \"{name}\": {e} {} and {}",
@@ -327,14 +391,14 @@ impl Step {
         }
         Ok(())
     }
+}
 
-    /// The resistance that the model has at a signal.
-    pub fn load(&self, signal: &Signal) -> Option<f64> {
-        let mut models = self.model.iter().flat_map(BTreeMap::values);
-        models
-            .find(|model| model.hi == signal.hi && model.lo == signal.lo)
-            .map(|model| model.resistance.0)
-    }
+/// The resistance that a model has at a signal.
+pub fn load(models: &Models, signal: &Signal) -> Option<f64> {
+    let mut models = models.values();
+    models
+        .find(|model| model.hi == signal.hi && model.lo == signal.lo)
+        .map(|model| model.resistance.0)
 }
 
 /// Into so many parts, the time between two events is divided to find the values
@@ -571,6 +635,7 @@ connections:
                 signals: signals.collect(),
                 expected: vec![],
                 model: None,
+                variants: BTreeMap::new(),
             }],
         }
     }
@@ -714,7 +779,9 @@ connections:
             );
             let test: Test = serde_yaml_ng::from_str(&text).map_err(|e| e.to_string())?;
             test.check(&Setup::parse(SETUP).unwrap())?;
-            Ok::<_, String>(test.steps[0].load(&test.steps[0].signals["vin"]))
+            let step = &test.steps[0];
+            let model = step.model.as_ref();
+            Ok::<_, String>(model.and_then(|model| load(model, &step.signals["vin"])))
         };
         let load = "{type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}";
         let expected = "signal: vin, from: 1 s, to: 2 s";
@@ -762,6 +829,56 @@ connections:
         }
     }
 
+    /// @relation(TST-013, scope=function)
+    #[test]
+    fn variant_needs_a_model_of_the_step_and_expected_values() {
+        let checked = |more: &str| {
+            let text = format!(
+                "name: a\nsteps:\n- {{name: b, duration: 30 s, signals: {{vin: {{type: dc_supply, \
+                 hi: dut.VIN, lo: dut.GND, events: [{RAMP}]}}}}, {more}}}"
+            );
+            let test: Test = serde_yaml_ng::from_str(&text).map_err(|e| e.to_string())?;
+            test.check(&Setup::parse(SETUP).unwrap())
+        };
+        let expected = "expected: [{signal: vin, from: 1 s, to: 2 s, current: {max: 1 A}}]";
+        let open = "variants: {open: {must: fail, model: {}}}";
+        assert_eq!(checked(&format!("model: {{}}, {expected}, {open}")), Ok(()));
+        let elsewhere = "variants: {open: {must: pass, model: {a: {type: load, hi: dut.COIL, \
+                         lo: dut.GND, resistance: 1 Ohm}}}}";
+        let load = "a: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 1 Ohm}";
+        let models = format!("{{{load}, {load}}}");
+        let twice = "variants: {open: {must: fail, model: {}}, open: {must: pass, model: {}}}";
+        for (more, reason) in [
+            (
+                format!("{expected}, {open}"),
+                "the step itself has no model",
+            ),
+            (format!("model: {{}}, {open}"), "no expected values"),
+            (
+                format!("model: {{}}, {expected}, {elsewhere}"),
+                "variant \"open\": model \"a\": the step has no signal at",
+            ),
+            (format!("model: {{}}, {expected}, {twice}"), "there twice"),
+            (
+                format!("model: {models}, {expected}"),
+                "\"a\" is there twice",
+            ),
+            (
+                format!(
+                    "model: {{}}, {expected}, variants: {{b: {{must: fail, model: {models}}}}}"
+                ),
+                "\"a\" is there twice",
+            ),
+            (
+                format!("model: {{}}, {expected}, variants: {{open: {{model: {{}}}}}}"),
+                "missing field `must`",
+            ),
+        ] {
+            let error = checked(&more).unwrap_err();
+            assert!(error.contains(reason), "{error} instead of {reason}");
+        }
+    }
+
     #[test]
     fn error_names_the_line() {
         let directory = tempfile::tempdir().unwrap();
@@ -794,6 +911,14 @@ connections:
                 signals: [("on".to_string(), signal(RAMP))].into(),
                 expected: vec![],
                 model: Some(BTreeMap::new()),
+                variants: [(
+                    "open".to_string(),
+                    Variant {
+                        must: Must::Fail,
+                        model: BTreeMap::new(),
+                    },
+                )]
+                .into(),
             }],
         };
         let text = test.yaml(&["first\nsteps: []".into()]);

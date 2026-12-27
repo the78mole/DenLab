@@ -259,6 +259,8 @@ steps:
       - {signal: eingang, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
     model:
       platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      Platine braucht zu viel: {must: fail, model: {platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
 ```
 
 - **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
@@ -275,6 +277,16 @@ steps:
   als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
   Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
   Erwartungswerte aber nicht. Es leitet sie nie aus dem Modell ab.
+- **Varianten** (`variants`) sind weitere Modelle, etwa von einem defekten
+  Prüfling. Eine Simulation führt den Schritt mit jedem davon noch einmal aus,
+  dauert also länger. `must` sagt, ob der Schritt mit diesem Modell bestehen
+  (`pass`) oder fehlschlagen (`fail`) muss. Finden die Erwartungswerte den Fehler
+  nicht, ist der ganze Test nicht bestanden. Ein Schritt mit Varianten braucht
+  selbst ein Modell und Erwartungswerte. Der Editor zeigt Varianten noch nicht,
+  behält sie aber.
+
+  ![Ergebnis: Die Erwartungswerte finden eine offene Verbindung nicht](images/test-variants.png)
+
 - **Schritte** beginnen mit abgeschalteten Ausgängen, und an ihrem Ende werden
   alle abgeschaltet.
 
@@ -299,7 +311,7 @@ wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus s
 Dieselbe Datei läuft in einer Simulation und an echten Geräten, je nach den
 Treibern im Aufbau. Ist einer davon nicht `simulated`, startet der Test nur mit
 `--real`. Prüfe dann, dass der Prüfling so angeschlossen ist, wie es im Aufbau
-steht. Das Modell ignoriert DenLab dort.
+steht. Das Modell ignoriert DenLab dort, und die Varianten laufen nicht.
 
 - Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.
 - Solange ein Test läuft, kann nur er seine Geräte einstellen, einschalten und

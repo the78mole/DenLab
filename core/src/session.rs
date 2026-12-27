@@ -141,6 +141,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             signals,
             expected: Vec::new(),
             model: None,
+            variants: Default::default(),
         }],
     };
     if let Err(error) = test.check(&setup) {

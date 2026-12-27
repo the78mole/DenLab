@@ -17,7 +17,7 @@ use tokio::time::{sleep_until, timeout};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::setup::{BuiltIn, Driver};
-use crate::test_file::{Expected, Range, Settings, Signal, Step, Test};
+use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
 use crate::units::{Ampere, Volt};
 
 /// Time between two set values of a ramp and between two looks at the
@@ -143,6 +143,59 @@ impl Check {
     }
 }
 
+/// What a step has shown with one of its other models.
+///
+/// @relation(TST-013, scope=class)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VariantResult {
+    /// Number of the step, from 1.
+    pub step: usize,
+    pub step_name: String,
+    pub name: String,
+    pub must: Must,
+    /// Passed if the step does with this model what it must. So that is also
+    /// the case if it must fail and a check has failed. Without a measurement,
+    /// nobody knows whether the fault was found, so that is never good.
+    pub verdict: Verdict,
+    pub checks: Vec<Check>,
+}
+
+impl VariantResult {
+    fn evaluated(mut self) -> Self {
+        let is = |verdict| move |check: &Check| check.verdict == verdict;
+        let found = if self.checks.iter().any(is(Verdict::Failed)) {
+            Some(Must::Fail)
+        } else if !self.checks.is_empty() && self.checks.iter().all(is(Verdict::Passed)) {
+            Some(Must::Pass)
+        } else {
+            None
+        };
+        self.verdict = match found {
+            _ if self.unmeasured() => Verdict::Failed,
+            Some(found) if found == self.must => Verdict::Passed,
+            Some(_) => Verdict::Failed,
+            None => Verdict::NotEvaluated,
+        };
+        self
+    }
+
+    fn unmeasured(&self) -> bool {
+        self.checks.iter().any(|check| check.measurements == 0)
+    }
+
+    /// What was wrong with the step or the model, in words.
+    pub fn result(&self) -> &'static str {
+        match (self.verdict, self.must) {
+            (Verdict::Passed, Must::Fail) => "it fails, as it must",
+            (Verdict::Passed, Must::Pass) => "it passes, as it must",
+            (Verdict::Failed, _) if self.unmeasured() => "a measurement is missing",
+            (Verdict::Failed, Must::Fail) => "it passes, but it must fail",
+            (Verdict::Failed, Must::Pass) => "it fails, but it must pass",
+            (Verdict::NotEvaluated, _) => "not evaluated",
+        }
+    }
+}
+
 /// The test that is running, or the last one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TestRun {
@@ -154,6 +207,9 @@ pub struct TestRun {
     pub step: usize,
     pub steps: usize,
     pub step_name: String,
+    /// The other model with which the step is running.
+    #[serde(default)]
+    pub variant: Option<String>,
     /// Longest time in seconds by which a change was started too late.
     pub delay: f64,
     /// Why the test was aborted.
@@ -173,6 +229,8 @@ pub struct TestRun {
     /// Results of the steps that are over.
     #[serde(default)]
     pub checks: Vec<Check>,
+    #[serde(default)]
+    pub variants: Vec<VariantResult>,
 }
 
 impl fmt::Display for Verdict {
@@ -217,16 +275,18 @@ impl TestRun {
         }
     }
 
-    /// A test has only passed if everything that it expects was evaluated.
+    /// A test has only passed if everything that it expects was evaluated, and
+    /// if its steps do with their other models what they must.
     ///
-    /// @relation(TST-012, TST-014, scope=function)
+    /// @relation(TST-012, TST-013, TST-014, scope=function)
     fn verdict(&self) -> Verdict {
-        let is = |verdict| move |check: &Check| check.verdict == verdict;
-        if self.checks.iter().any(is(Verdict::Failed)) {
+        let checks = self.checks.iter().map(|check| check.verdict);
+        let mut verdicts = checks.chain(self.variants.iter().map(|variant| variant.verdict));
+        if verdicts.clone().any(|verdict| verdict == Verdict::Failed) {
             Verdict::Failed
         } else if self.progress == Progress::Completed
             && !self.checks.is_empty()
-            && self.checks.iter().all(is(Verdict::Passed))
+            && verdicts.all(|verdict| verdict == Verdict::Passed)
         {
             Verdict::Passed
         } else {
@@ -361,6 +421,7 @@ impl Service {
                 step: 1,
                 steps: test.steps.len(),
                 step_name: test.steps[0].name.clone(),
+                variant: None,
                 delay: 0.0,
                 error: None,
                 outputs_off: None,
@@ -368,6 +429,7 @@ impl Service {
                 ended: None,
                 verdict: Verdict::NotEvaluated,
                 checks: Vec::new(),
+                variants: Vec::new(),
             });
             let abort = watch::Sender::new(None);
             let receiver = abort.subscribe();
@@ -496,11 +558,50 @@ impl Service {
             run.send_modify(|run| {
                 run.step = i + 1;
                 run.step_name = step.name.clone();
+                run.variant = None;
             });
-            let result = self.play_step(step, run, abort).await;
+            let result = self.play_step(step, step.model.as_ref(), run, abort).await;
             // A command that fails because of the abort is not the reason.
             aborted(abort)?;
-            result.map_err(|e| format!("step \"{}\": {e}", step.name))?;
+            let checks = result.map_err(|e| format!("step \"{}\": {e}", step.name))?;
+            run.send_modify(|run| run.checks.extend(checks));
+            self.play_variants(step, run, abort).await?;
+        }
+        Ok(())
+    }
+
+    /// Runs a step again with each of its other models. A real instrument has
+    /// the real device under test, so there is no other one.
+    ///
+    /// @relation(TST-013, scope=function)
+    async fn play_variants(
+        &self,
+        step: &Step,
+        run: &watch::Sender<TestRun>,
+        abort: &Abort,
+    ) -> Result<(), String> {
+        for signal in step.signals.values() {
+            if !self.simulated(signal.instrument(&self.setup.setup)?) {
+                return Ok(());
+            }
+        }
+        for (name, variant) in &step.variants {
+            run.send_modify(|run| run.variant = Some(name.clone()));
+            let result = self.play_step(step, Some(&variant.model), run, abort).await;
+            aborted(abort)?;
+            let checks =
+                result.map_err(|e| format!("step \"{}\", variant \"{name}\": {e}", step.name))?;
+            run.send_modify(|run| {
+                let result = VariantResult {
+                    step: run.step,
+                    step_name: step.name.clone(),
+                    name: name.clone(),
+                    must: variant.must,
+                    verdict: Verdict::NotEvaluated,
+                    checks,
+                };
+                run.variants.push(result.evaluated());
+            });
         }
         Ok(())
     }
@@ -508,16 +609,17 @@ impl Service {
     async fn play_step(
         &self,
         step: &Step,
+        model: Option<&Models>,
         run: &watch::Sender<TestRun>,
         abort: &Abort,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Check>, String> {
         let mut signals = BTreeMap::new();
         let mut measurements = BTreeMap::new();
         let setup = &self.setup.setup;
         for (signal_name, signal) in &step.signals {
             let name = signal.instrument(setup)?;
-            let load = match step.model {
-                Some(_) => step.load(signal),
+            let load = match model {
+                Some(model) => test_file::load(model, signal),
                 None => setup.instruments[name].simulation.load.map(|load| load.0),
             };
             if self.simulated(name) {
@@ -614,7 +716,7 @@ impl Service {
             let check = |quantity, min, max| Check {
                 step: run.borrow().step,
                 step_name: step.name.clone(),
-                mode: match step.model {
+                mode: match model {
                     _ if !self.simulated(instrument) => Mode::Real,
                     Some(_) => Mode::Simulation,
                     None => Mode::DryRun,
@@ -640,8 +742,7 @@ impl Service {
                 checks.push(check.evaluated(states.map(|state| state.ampere)));
             }
         }
-        run.send_modify(|run| run.checks.extend(checks));
-        Ok(())
+        Ok(checks)
     }
 
     /// Brings an instrument to what applies at this time.
@@ -730,6 +831,32 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(TST-013, scope=function)
+    #[test]
+    fn a_fault_must_be_found() {
+        let verdict = |must, checks| {
+            let result = VariantResult {
+                step: 1,
+                step_name: "One".into(),
+                name: "Open".into(),
+                must,
+                verdict: Verdict::NotEvaluated,
+                checks,
+            };
+            result.evaluated().verdict
+        };
+        let good = || check(Mode::Simulation, &[1.5]);
+        let bad = || check(Mode::Simulation, &[3.0]);
+        assert_eq!(verdict(Must::Fail, vec![good(), bad()]), Verdict::Passed);
+        assert_eq!(verdict(Must::Fail, vec![good(), good()]), Verdict::Failed);
+        assert_eq!(verdict(Must::Pass, vec![good(), bad()]), Verdict::Failed);
+        assert_eq!(verdict(Must::Pass, vec![good(), good()]), Verdict::Passed);
+        let nothing = check(Mode::Simulation, &[]);
+        assert_eq!(verdict(Must::Fail, vec![nothing, bad()]), Verdict::Failed);
+        let dry = check(Mode::DryRun, &[3.0]);
+        assert_eq!(verdict(Must::Fail, vec![dry]), Verdict::NotEvaluated);
     }
 
     /// @relation(TST-012, TST-014, scope=function)

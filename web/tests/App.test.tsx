@@ -492,11 +492,13 @@ test("a running test can be stopped and its result is shown", async () => {
     step: 1,
     steps: 2,
     step_name: "Rises",
+    variant: null as string | null,
     delay: 0,
     error: null as string | null,
     outputs_off: null as boolean | null,
     verdict: "not_evaluated",
     checks: [] as object[],
+    variants: [] as object[],
   };
   const live = (change: Partial<typeof run>) =>
     act(() =>
@@ -530,6 +532,23 @@ test("a running test can be stopped and its result is shown", async () => {
   const cells = within(result()).getAllByRole("cell").map((cell) => cell.textContent);
   expect(cells).toEqual([
     "1", "vin, voltage", "1 s to 2 s", "at least 4.9 V", "4.5 V to 5 V", "Failed", "Simulation",
+  ]);
+  // @relation(TST-013, scope=line)
+  live({ id: 2, variant: "open" });
+  expect(result().textContent).toContain("step 1 of 2: Rises, model open");
+  live({
+    id: 2, progress: "completed", outputs_off: true, verdict: "failed",
+    variants: [
+      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check] },
+      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check] },
+      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }] },
+    ],
+  });
+  const items = within(result()).getAllByRole("listitem").map((item) => item.textContent);
+  expect(items).toEqual([
+    "Step 1 with the model open: Passed, it fails, as it must",
+    "Step 1 with the model short: Failed, it passes, but it must fail",
+    "Step 2 with the model open: Failed, a measurement is missing",
   ]);
   await click("Close result");
   expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::player::{Check, Progress, TestRun, Verdict};
+use crate::player::{Check, Progress, TestRun, VariantResult, Verdict};
 use crate::units::Second;
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -71,11 +71,13 @@ fn problems(run: &TestRun) -> Vec<String> {
 /// check. So an aborted test is never green, although all checks until then have
 /// passed.
 fn junit(run: &TestRun) -> String {
-    let count = |verdict| run.checks.iter().filter(|c| c.verdict == verdict).count();
+    let verdicts = run.checks.iter().map(|check| check.verdict);
+    let verdicts = verdicts.chain(run.variants.iter().map(|variant| variant.verdict));
+    let count = |verdict| verdicts.clone().filter(|v| *v == verdict).count();
     let problems = problems(run);
     let counts = format!(
         "tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\" time=\"{:.3}\"",
-        run.checks.len() + 1,
+        verdicts.clone().count() + 1,
         count(Verdict::Failed),
         usize::from(!problems.is_empty()),
         count(Verdict::NotEvaluated),
@@ -114,7 +116,7 @@ fn junit(run: &TestRun) -> String {
         let _ = writeln!(
             xml,
             "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
-            escaped(&step(check)),
+            escaped(&step(check.step, &check.step_name)),
             escaped(&format!("{} of {} {}", check.quantity, check.signal, time(check))),
             escaped(&format!(
                 "Expected {}, measured {} in {} measurements with {} ({})",
@@ -126,11 +128,40 @@ fn junit(run: &TestRun) -> String {
             )),
         );
     }
+    for variant in &run.variants {
+        let result = match variant.verdict {
+            Verdict::Passed => String::new(),
+            Verdict::Failed => format!("<failure message=\"{}\"/>", variant.result()),
+            Verdict::NotEvaluated => "<skipped/>".into(),
+        };
+        let _ = writeln!(
+            xml,
+            "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
+            escaped(&step(variant.step, &variant.step_name)),
+            escaped(&format!("must {} with the model {}", variant.must, variant.name)),
+            escaped(&measured(variant)),
+        );
+    }
     xml + "  </testsuite>\n</testsuites>\n"
 }
 
-fn step(check: &Check) -> String {
-    format!("{} {}", check.step, check.step_name)
+fn step(number: usize, name: &str) -> String {
+    format!("{number} {name}")
+}
+
+/// All checks with one of the other models, in one line.
+fn measured(variant: &VariantResult) -> String {
+    let checks = variant.checks.iter().map(|check| {
+        format!(
+            "{} of {} {}: expected {}, measured {}",
+            check.quantity,
+            check.signal,
+            time(check),
+            check.expected(),
+            check.measured()
+        )
+    });
+    checks.collect::<Vec<_>>().join("; ")
 }
 
 fn time(check: &Check) -> String {
@@ -189,7 +220,7 @@ fn html(run: &TestRun) -> String {
         let _ = writeln!(
             html,
             "<tr><td>{}<td>{}, {}<td>{}<td>{}<td>{}<td>{}<td>{} ({})<td class=\"{}\"><strong>{}</strong>",
-            escaped(&step(check)),
+            escaped(&step(check.step, &check.step_name)),
             escaped(&check.signal),
             check.quantity,
             time(check),
@@ -200,6 +231,26 @@ fn html(run: &TestRun) -> String {
             check.mode,
             class(check.verdict),
             check.verdict,
+        );
+    }
+    html.push_str("</tbody>\n</table>\n");
+    if run.variants.is_empty() {
+        return html;
+    }
+    html.push_str(
+        "<h2>Other models of the device under test</h2>\n<table>\n\
+         <thead><tr><th>Step<th>Model<th>Measured<th>Result</thead>\n<tbody>\n",
+    );
+    for variant in &run.variants {
+        let _ = writeln!(
+            html,
+            "<tr><td>{}<td>{}<td>{}<td class=\"{}\"><strong>{}</strong>: {}",
+            escaped(&step(variant.step, &variant.step_name)),
+            escaped(&variant.name),
+            escaped(&measured(variant)),
+            class(variant.verdict),
+            variant.verdict,
+            variant.result(),
         );
     }
     html + "</tbody>\n</table>\n"
@@ -217,6 +268,7 @@ fn class(verdict: Verdict) -> &'static str {
 mod tests {
     use super::*;
     use crate::player::{Mode, Quantity};
+    use crate::test_file::Must;
 
     fn run(verdict: Verdict) -> TestRun {
         TestRun {
@@ -226,6 +278,7 @@ mod tests {
             step: 2,
             steps: 2,
             step_name: "Off".into(),
+            variant: None,
             delay: 0.002,
             error: None,
             outputs_off: Some(true),
@@ -248,7 +301,33 @@ mod tests {
                 measurements: 5,
                 verdict,
             }],
+            variants: vec![],
         }
+    }
+
+    /// @relation(TST-013, scope=function)
+    #[test]
+    fn a_fault_that_is_not_found_is_a_failure() {
+        let mut run = run(Verdict::Passed);
+        run.variants = vec![VariantResult {
+            step: 1,
+            step_name: "On".into(),
+            name: "<open>".into(),
+            must: Must::Fail,
+            verdict: Verdict::Failed,
+            checks: run.checks.clone(),
+        }];
+        let xml = Format::Junit.report(&run);
+        for part in [
+            "tests=\"3\" failures=\"1\"",
+            "name=\"must fail with the model &lt;open&gt;\"",
+            "<failure message=\"it passes, but it must fail\"/>",
+        ] {
+            assert!(xml.contains(part), "{part} is missing in {xml}");
+        }
+        let html = Format::Html.report(&run);
+        assert!(html.contains("&lt;open&gt;"), "{html}");
+        assert!(html.contains("it passes, but it must fail"), "{html}");
     }
 
     #[test]

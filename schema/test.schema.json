@@ -159,6 +159,20 @@
         }
       ]
     },
+    "Must": {
+      "oneOf": [
+        {
+          "description": "All measured values are as expected.",
+          "type": "string",
+          "const": "pass"
+        },
+        {
+          "description": "At least one measured value is not as expected.",
+          "type": "string",
+          "const": "fail"
+        }
+      ]
+    },
     "Ohm": {
       "description": "Value with the unit Ohm, such as \"10 Ohm\"",
       "type": "string",
@@ -269,6 +283,13 @@
             "$ref": "#/$defs/Signal"
           },
           "minProperties": 1
+        },
+        "variants": {
+          "description": "Other models by name, for example of a device under test with a fault.\nA simulation also runs the step with each of them.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Variant"
+          }
         }
       },
       "additionalProperties": false,
@@ -290,6 +311,28 @@
           "type": "string",
           "const": "linear"
         }
+      ]
+    },
+    "Variant": {
+      "description": "Another model for a step. It shows whether the expected values find a fault.\n\n@relation(TST-013, scope=class)",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "As the model of the step, which it replaces.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Model"
+          }
+        },
+        "must": {
+          "description": "What the step has to do with this model.",
+          "$ref": "#/$defs/Must"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "must",
+        "model"
       ]
     },
     "Volt": {

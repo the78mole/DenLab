@@ -250,6 +250,8 @@ steps:
       - {signal: input, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
     model:
       board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      board too thirsty: {must: fail, model: {board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
 ```
 
 - **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
@@ -266,6 +268,15 @@ steps:
   resistor (`load`). `model: {}` means that nothing is connected. Without a model,
   a simulation is a dry run: DenLab measures, but does not evaluate the expected
   values. It never derives them from the model.
+- **Variants** are other models, for example of a device under test with a fault.
+  A simulation runs the step again with each of them, so it takes longer. `must`
+  says whether the step has to `pass` or to `fail` with this model. If the
+  expected values do not find the fault, the whole test has failed. A step with
+  variants needs a model and expected values of its own. The editor does not show
+  variants yet, but keeps them.
+
+  ![Result: the expected values do not find an open connection](images/test-variants.png)
+
 - **Steps** begin with all outputs off, and all are switched off at their end.
 
 `denlab test check` also checks the limits of the setup, during a ramp too.
@@ -288,7 +299,7 @@ was aborted. The outputs of the test must be off at the beginning.
 The same file runs in a simulation and on real instruments, depending on the
 drivers in the setup. If one of them is not `simulated`, the test only starts
 with `--real`. Check then that the device under test is connected as the setup
-says. DenLab ignores the model there.
+says. DenLab ignores the model there and does not run the variants.
 
 - During a ramp, DenLab sets new values about 10 times per second.
 - While a test is running, only the test can set its instruments, switch them on
