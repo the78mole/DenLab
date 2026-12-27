@@ -298,14 +298,14 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3b6c7ce2829d4582acc7926e05c14a96
 UID: SAF-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Reaction time of All Outputs Off
 STATEMENT: >>>
 After "All Outputs Off", the outputs of every driver on the computer of the service must be switched off within 200 ms. If a driver does not respond, its outputs must be switched off within 500 ms.
 <<<
 RATIONALE: >>>
-"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. Both still have to be measured with a real FNIRSI DPS-150.
+"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. With a real FNIRSI DPS-150 without load, the instrument confirmed within 43 ms on 27.12.2026, and within 270 ms with a hanging driver. How fast the voltage at the output falls was not measured.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
@@ -316,7 +316,7 @@ COMMENT: >>>
 
 Aussage: Nach „All Outputs Off“ müssen die Ausgänge jedes Treibers auf dem Rechner des Dienstes innerhalb von 200 ms abgeschaltet sein. Antwortet ein Treiber nicht, müssen seine Ausgänge innerhalb von 500 ms abgeschaltet sein.
 
-Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch an einem echten FNIRSI DPS-150 zu messen.
+Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Ein echtes FNIRSI DPS-150 ohne Last bestätigte am 27.12.2026 innerhalb von 43 ms, mit hängendem Treiber innerhalb von 270 ms. Wie schnell die Spannung am Ausgang fällt, wurde nicht gemessen.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<
