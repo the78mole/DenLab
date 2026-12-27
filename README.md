@@ -32,6 +32,7 @@ the [requirements](https://the78mole.github.io/DenLab/requirements/).
 | [`web`](web) | Web UI in TypeScript with React, built with Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Builds the overview page for GitHub Pages |
 | [`tools/check_licenses.py`](tools/check_licenses.py) | Checks the licenses of all dependencies |
+| [`tools/third_party_licenses.py`](tools/third_party_licenses.py) | Collects the license texts for the release |
 | [`req`](req) | Requirements as StrictDoc documents |
 | [`tests`](tests) | Python tests for the tools |
 
@@ -77,7 +78,8 @@ GitHub Pages:
 
 - **Release:** `denlab-<version>-<platform>` for Linux (x86_64,
   aarch64), Windows (x86_64) and macOS (Intel and Apple Silicon), and
-  `DenLab-Requirements-v<version>.html` (requirements in one file).
+  `DenLab-Requirements-v<version>.html` (requirements in one file). Every
+  archive also contains the license texts of the components.
 - **GitHub Pages:** the [overview page](https://the78mole.github.io/DenLab/)
   with requirements, test report and coverage.
 
