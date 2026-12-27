@@ -8,5 +8,5 @@ publish = false
 [dependencies]
 # CHANGE: the release of your service, so that both have the same version of the
 # driver protocol.
-denlab-core = { git = "https://github.com/the78mole/DenLab", tag = "v0.8.0" }
+denlab-core = { git = "https://github.com/the78mole/DenLab", tag = "v0.17.0" }
 serial2 = "0.2"

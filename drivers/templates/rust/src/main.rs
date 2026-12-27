@@ -11,7 +11,7 @@ mod tests;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use denlab_core::driver::{Config, Failure, PowerSupply};
+use denlab_core::driver::{Config, Failure, PowerSupply, Values};
 use denlab_core::protocol::{Connected, PowerSupplyState, Protection, Regulation};
 use denlab_core::setup::{Class, Connection};
 
@@ -20,6 +20,10 @@ use link::{Link, ANSWER_TIMEOUT};
 /// CHANGE: how the answer to `*IDN?` starts.
 const IDENTITY: &str = "ExampleCorp,PS-3005";
 const BAUD_RATE: u32 = 115_200;
+
+/// CHANGE: highest set values of the instrument.
+const HIGHEST_VOLT: f64 = 30.0;
+const HIGHEST_AMPERE: f64 = 5.0;
 
 /// CHANGE: highest thresholds of the instrument for OVP and OCP.
 const HIGHEST_OVP: f64 = 33.0;
@@ -35,6 +39,25 @@ struct MySupply {
 impl PowerSupply for MySupply {
     /// CHANGE: smallest step of the set values in volts and amperes.
     const RESOLUTION: (f64, f64) = (0.01, 0.001);
+
+    /// CHANGE: remove this and `check` if you do not know what the instrument
+    /// accepts.
+    const CHECKS_VALUES: bool = true;
+
+    /// Checks set values without the instrument, while a test is edited.
+    fn check(_config: &Config, values: Values) -> Result<(), String> {
+        for (value, highest, unit) in [
+            (values.volt, HIGHEST_VOLT, "V"),
+            (values.ampere, HIGHEST_AMPERE, "A"),
+        ] {
+            if let Some(value) = value.filter(|value| *value > highest) {
+                return Err(format!(
+                    "{value} {unit} is more than the {highest} {unit} of the instrument"
+                ));
+            }
+        }
+        Ok(())
+    }
 
     /// Opens the connection. This must not change anything on the instrument.
     fn connect(config: &Config) -> Outcome<(Self, Connected)> {

@@ -75,19 +75,20 @@ fn serve(instrument: &Mutex<Instrument>, stream: TcpStream) -> std::io::Result<(
     Ok(())
 }
 
-fn connect(instrument: Instrument) -> (Arc<Mutex<Instrument>>, MySupply, Connected) {
-    let instrument = Arc::new(Mutex::new(instrument));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let config = Config {
+fn config(port: &str) -> Config {
+    Config {
         name: "supply".into(),
         class: Class::PowerSupply,
         state_dir: std::env::temp_dir(),
         simulation: Default::default(),
-        connection: Some(Connection::Port(format!(
-            "socket://{}",
-            listener.local_addr().unwrap()
-        ))),
-    };
+        connection: Some(Connection::Port(port.into())),
+    }
+}
+
+fn connect(instrument: Instrument) -> (Arc<Mutex<Instrument>>, MySupply, Connected) {
+    let instrument = Arc::new(Mutex::new(instrument));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = config(&format!("socket://{}", listener.local_addr().unwrap()));
     let simulated = instrument.clone();
     std::thread::spawn(move || {
         // An error only means that the driver has ended.
@@ -110,6 +111,17 @@ fn new() -> Instrument {
         values: values.map(|(name, value)| (name.into(), value)).into(),
         ..Default::default()
     }
+}
+
+#[test]
+fn values_are_checked_without_the_instrument() {
+    let check = |volt, ampere| MySupply::check(&config("missing"), Values { volt, ampere });
+    assert_eq!(check(Some(30.0), Some(5.0)), Ok(()));
+    assert_eq!(check(None, None), Ok(()));
+    let error = check(Some(31.0), None).unwrap_err();
+    assert_eq!(error, "31 V is more than the 30 V of the instrument");
+    let error = check(None, Some(5.5)).unwrap_err();
+    assert_eq!(error, "5.5 A is more than the 5 A of the instrument");
 }
 
 #[test]
