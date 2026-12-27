@@ -43,6 +43,20 @@ export interface ServiceInfo {
   setup_changed: boolean;
 }
 
+/** The recording that is running, `Running` in `core/src/recording.rs`. */
+export interface Recording {
+  id: string;
+  started: string;
+  /** Why nothing is recorded any more. */
+  error: string | null;
+}
+
+/** Message on `/api/v1/live`. */
+export interface Live {
+  instruments: Instrument[];
+  recording: Recording | null;
+}
+
 /** Terminals are written as `supply.+` or `dut.VIN`. */
 export interface Setup {
   dut: { name: string };
@@ -63,13 +77,13 @@ const INFO_INTERVAL = 5000;
 const ANSWER_TIMEOUT = 15000;
 
 /**
- * All instruments, or `null` if the values are not up to date because the
+ * All instruments and the recording, or `null` if they are not up to date because the
  * service does not send any.
  *
  * @relation(OPS-005, scope=function)
  */
-export function useInstruments(): Instrument[] | null {
-  const [instruments, setInstruments] = useState<Instrument[] | null>(null);
+export function useLive(): Live | null {
+  const [live, setLive] = useState<Live | null>(null);
   useEffect(() => {
     let socket: WebSocket;
     let stale: ReturnType<typeof setTimeout>;
@@ -80,7 +94,7 @@ export function useInstruments(): Instrument[] | null {
       clearTimeout(stale);
       clearTimeout(reconnect);
       if (ended) return;
-      setInstruments(null);
+      setLive(null);
       const old = socket;
       reconnect = setTimeout(connect, RECONNECT_AFTER);
       old.onclose = null;
@@ -98,7 +112,7 @@ export function useInstruments(): Instrument[] | null {
       socket.onclose = lost;
       socket.onmessage = (message) => {
         wait();
-        setInstruments(JSON.parse(String(message.data)).instruments);
+        setLive(JSON.parse(String(message.data)));
       };
       wait();
     };
@@ -113,7 +127,7 @@ export function useInstruments(): Instrument[] | null {
       socket.close();
     };
   }, []);
-  return instruments;
+  return live;
 }
 
 /** Version and setup of the service, or `null` as long as it is unknown. */
@@ -124,7 +138,8 @@ export const useServiceInfo = (connected: boolean) =>
 export const useSetup = (connected: boolean) =>
   useAnswer<Setup>("setup", connected);
 
-function useAnswer<T>(path: string, connected: boolean) {
+/** Reads an address again and again while there is a connection. */
+export function useAnswer<T>(path: string, connected: boolean) {
   const [answer, setAnswer] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

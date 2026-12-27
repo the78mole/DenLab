@@ -4,11 +4,13 @@
 //! @relation(ARCH-010, scope=file)
 
 use std::future::Future;
+use std::io::{BufWriter, Write};
 use std::net::Ipv4Addr;
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Request, State};
 use axum::http::{header, StatusCode};
@@ -18,8 +20,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, watch};
 
+use crate::recording::{self, Entry, Format, Running};
 use crate::service::{Error, ErrorKind, InstrumentView, OffResult, Service};
 use crate::setup::SetupFile;
 
@@ -39,13 +42,24 @@ pub struct ServiceInfo {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Status {
     pub service: ServiceInfo,
+    /// `null` if nothing is recorded.
+    pub recording: Option<Running>,
     pub instruments: Vec<InstrumentView>,
 }
 
 /// Message on `GET /api/v1/live`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Live {
+    pub recording: Option<Running>,
     pub instruments: Vec<InstrumentView>,
+}
+
+/// Answer to `GET /api/v1/recordings`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Recordings {
+    pub running: Option<Running>,
+    /// With the one that is running, the newest first.
+    pub recordings: Vec<Entry>,
 }
 
 /// How often clients get new values at most.
@@ -53,6 +67,9 @@ const LIVE_INTERVAL: Duration = Duration::from_millis(100);
 /// Without a change, they get a message after this time anyway. So they notice
 /// if the service hangs.
 const LIVE_REPEAT: Duration = Duration::from_millis(500);
+
+/// How long the service waits for requests that are running when it stops.
+const LAST_REQUESTS: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +88,7 @@ pub struct OffResults {
 #[derive(Clone)]
 struct App {
     service: Arc<Service>,
-    stop: Arc<Notify>,
+    stop: Arc<watch::Sender<bool>>,
 }
 
 impl IntoResponse for Error {
@@ -120,6 +137,7 @@ async fn setup(State(app): State<App>) -> Json<serde_json::Value> {
 async fn status(State(app): State<App>) -> Json<Status> {
     Json(Status {
         service: info(&app.service),
+        recording: app.service.recording(),
         instruments: app.service.status().await,
     })
 }
@@ -168,11 +186,100 @@ async fn all_off(State(app): State<App>) -> Json<OffResults> {
 async fn stop(State(app): State<App>) -> Json<OffResults> {
     let outputs = complete(async move {
         let outputs = app.service.stop().await;
-        app.stop.notify_one();
+        app.stop.send_replace(true);
         outputs
     })
     .await;
     Json(OffResults { outputs })
+}
+
+async fn start_recording(State(app): State<App>) -> Result<Json<Running>, Error> {
+    complete(async move { app.service.start_recording().await })
+        .await
+        .map(Json)
+}
+
+async fn stop_recording(State(app): State<App>) -> Result<Json<Running>, Error> {
+    complete(async move { app.service.stop_recording().await })
+        .await
+        .map(Json)
+}
+
+/// Why a recording cannot be read.
+fn unreadable(error: std::io::Error) -> Response {
+    let status = match error.kind() {
+        std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    let message = format!("the recording cannot be read: {error}");
+    (status, message).into_response()
+}
+
+async fn recordings(State(app): State<App>) -> Response {
+    let running = app.service.recording();
+    let folder = recording::folder(&app.service.state_dir);
+    let read = tokio::task::spawn_blocking(move || recording::list(&folder)).await;
+    match read.expect("listing recordings does not panic") {
+        Ok(recordings) => Json(Recordings {
+            running,
+            recordings,
+        })
+        .into_response(),
+        Err(error) => unreadable(error),
+    }
+}
+
+/// Sends a recording piece by piece, because it may be long.
+///
+/// @relation(OPS-006, scope=function)
+async fn download(State(app): State<App>, Path((id, format)): Path<(String, Format)>) -> Response {
+    let folder = recording::folder(&app.service.state_dir);
+    let file = match recording::open(&folder, &id) {
+        Ok(file) => file,
+        Err(error) => return unreadable(error),
+    };
+    let (sender, receiver) = mpsc::channel(4);
+    tokio::task::spawn_blocking(move || {
+        let mut out = BufWriter::with_capacity(1 << 16, Pieces(sender.clone()));
+        let result = recording::export(file, format, &mut out).and_then(|()| out.flush());
+        if let Err(error) = result {
+            // Breaks off, so that the browser does not take it as complete.
+            let _ = sender.blocking_send(Err(error));
+        }
+    });
+    let pieces = futures_util::stream::unfold(receiver, |mut receiver| async {
+        receiver.recv().await.map(|piece| (piece, receiver))
+    });
+    let content_type = match format {
+        Format::Json => "application/json",
+        Format::Csv => "text/csv; charset=utf-8",
+    };
+    let name = format!("attachment; filename=\"denlab-{id}.{format}\"");
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, name.as_str()),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        Body::from_stream(pieces),
+    )
+        .into_response()
+}
+
+/// Passes on what is written to it.
+struct Pieces(mpsc::Sender<std::io::Result<Vec<u8>>>);
+
+impl Write for Pieces {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        // The client has gone away.
+        let gone = |_| std::io::ErrorKind::BrokenPipe;
+        self.0.blocking_send(Ok(data.to_vec())).map_err(gone)?;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Sends the state of all instruments whenever it has changed.
@@ -189,7 +296,10 @@ async fn send_live(service: Arc<Service>, mut socket: WebSocket) {
     loop {
         tokio::select! {
             _ = interval.tick() => {
-                let live = Live { instruments: service.views() };
+                let live = Live {
+                    recording: service.recording(),
+                    instruments: service.views(),
+                };
                 let text = serde_json::to_string(&live).expect("a view is valid JSON");
                 if text == last.0 && last.1.elapsed() < LIVE_REPEAT {
                     continue;
@@ -277,6 +387,10 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/setup", get(setup))
         .route("/api/v1/status", get(status))
         .route("/api/v1/all-off", post(all_off))
+        .route("/api/v1/recordings", get(recordings))
+        .route("/api/v1/recordings/start", post(start_recording))
+        .route("/api/v1/recordings/stop", post(stop_recording))
+        .route("/api/v1/recordings/{id}/{format}", get(download))
         .route("/api/v1/stop", post(stop))
         .route("/api/v1/instruments/{name}", get(status_of))
         .route("/api/v1/instruments/{name}/read", post(read))
@@ -344,16 +458,25 @@ pub async fn serve(
         crate::VERSION,
         service.setup.path.display()
     );
-    let stop = Arc::new(Notify::new());
+    let stop = Arc::new(watch::Sender::new(false));
     let app = App {
         service: service.clone(),
         stop: stop.clone(),
     };
     let server = tokio::spawn(async move {
-        let stopped = stop.clone();
-        axum::serve(listener, router(app, web))
-            .with_graceful_shutdown(async move { stopped.notified().await })
-            .await
+        let stopped = |mut stop: watch::Receiver<bool>| async move {
+            let _ = stop.wait_for(|stop| *stop).await;
+        };
+        let requests = axum::serve(listener, router(app, web))
+            .with_graceful_shutdown(stopped(stop.subscribe()));
+        tokio::select! {
+            result = requests => result,
+            // A download that nobody continues must not keep the service.
+            _ = async {
+                stopped(stop.subscribe()).await;
+                tokio::time::sleep(LAST_REQUESTS).await;
+            } => Ok(()),
+        }
     });
     tokio::pin!(server);
     let off = tokio::select! {
