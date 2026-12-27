@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 import { Bench } from "./Bench";
 import { brief, parse, type Unit } from "./quantity";
@@ -25,11 +25,14 @@ import {
   ticks,
   withLimit,
   withLoad,
+  withNewVariant,
   withSignal,
   withUnit,
+  withVariant,
   type Event,
   type Expected,
   type Signal,
+  type Variant,
   type Step,
   type Test,
 } from "./test";
@@ -113,7 +116,9 @@ export function useEditor() {
     },
     read: (name: string) =>
       run(async () => {
-        const { test, version } = await get<Stored>(`tests/${name}`);
+        const { test, version } = await get<Stored>(
+          `tests/${encodeURIComponent(name)}`,
+        );
         show(test, { saved: test, file: { name, version }, target: name });
       }),
     /** @relation(TST-005, scope=function) */
@@ -397,6 +402,7 @@ function Bar(props: {
       <div>
         <Entry
           label="Test"
+          hint="A test needs a name"
           value={test.name}
           read={(text) => text.trim() || null}
           commit={(name) => editor.edit((test) => ({ ...test, name }))}
@@ -442,6 +448,7 @@ function Bar(props: {
         <Entry
           key={`name ${open.step}`}
           label="Name of the step"
+          hint="A step needs a name"
           value={step.name}
           read={(text) => text.trim() || null}
           commit={(name) => editStep((step) => ({ ...step, name }))}
@@ -451,6 +458,7 @@ function Bar(props: {
           label="Duration"
           value={step.duration}
           short
+          hint="A time of more than 0 s, such as 1.5 s"
           read={(text) => {
             const value = parse(text, "s");
             return value ? withUnit(value, "s") : null;
@@ -532,6 +540,12 @@ function Bar(props: {
           </button>
         </div>
       )}
+      {Object.keys(step.signals).length === 0 && (
+        <p className="note">
+          This step does nothing yet. Set a value on an instrument to add the
+          first event.
+        </p>
+      )}
       <p role="status" className={problem ? "warning" : "note"}>
         {problem ??
           `Editing: nothing is set on the instruments. ${
@@ -601,9 +615,12 @@ function Entry(props: {
   label: string;
   value: string;
   short?: boolean;
+  /** What can be entered. Shown for a wrong value. */
+  hint: string;
   read: (text: string) => string | null;
   commit: (value: string) => void;
 }) {
+  const hint = useId();
   const [text, setText] = useState<string | null>(null);
   const value = text === null ? props.value : props.read(text);
   const apply = () => {
@@ -612,20 +629,28 @@ function Entry(props: {
     setText(null);
   };
   return (
-    <label>
-      {props.label}
-      <input
-        className={props.short ? "short" : undefined}
-        value={text ?? props.value}
-        aria-invalid={value === null}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={apply}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") apply();
-          if (event.key === "Escape") setText(null);
-        }}
-      />
-    </label>
+    <div className="entry">
+      <label>
+        {props.label}
+        <input
+          className={props.short ? "short" : undefined}
+          value={text ?? props.value}
+          aria-invalid={value === null}
+          aria-describedby={value === null ? hint : undefined}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={apply}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") apply();
+            if (event.key === "Escape") setText(null);
+          }}
+        />
+      </label>
+      {value === null && (
+        <small id={hint} role="alert">
+          {props.hint}
+        </small>
+      )}
+    </div>
   );
 }
 
@@ -697,6 +722,7 @@ function Timeline(props: {
           label="Time"
           value={seconds(time)}
           short
+          hint={`A time from 0 s to ${seconds(duration)}`}
           read={(text) => {
             const value = parse(text, "s");
             return value === null || value > duration ? null : seconds(value);
@@ -960,6 +986,7 @@ function ExpectedValues(props: {
             label={label}
             short
             value={one[quantity]?.[limit] ?? ""}
+            hint={`A value in ${quantity === "voltage" ? "V" : "A"}, or empty`}
             read={optional(quantity === "voltage" ? "V" : "A")}
             commit={(value) =>
               replace(i, withLimit(one, quantity, limit, value || null))
@@ -971,6 +998,7 @@ function ExpectedValues(props: {
             label={label}
             short
             value={one[end]}
+            hint="A time in the step, such as 1.5 s"
             read={(text) => optional("s")(text) || null}
             commit={(value) => replace(i, { ...one, [end]: value })}
           />
@@ -1003,9 +1031,9 @@ function ExpectedValues(props: {
 }
 
 /**
- * The device under test at a signal in a simulation.
+ * The device under test at a signal in a simulation, also with faults.
  *
- * @relation(TST-011, scope=function)
+ * @relation(TST-011, TST-013, scope=function)
  */
 function Simulated(props: {
   step: Step;
@@ -1013,6 +1041,7 @@ function Simulated(props: {
   editStep: (update: (step: Step) => Step) => void;
 }) {
   const { step, signal, editStep } = props;
+  const variants = Object.entries(step.variants ?? {});
   return (
     <>
       <h3>Device under test in a simulation</h3>
@@ -1026,16 +1055,20 @@ function Simulated(props: {
             )
           }
         />
-        This step has a model
+        This step has a model, for all signals
       </label>
       {step.model ? (
         <Entry
           label="Resistance here, empty if nothing is connected"
           short
-          value={loadOf(step, signal) ?? ""}
+          value={loadOf(step.model, signal) ?? ""}
+          hint="A value in Ohm, or empty"
           read={optional("Ohm")}
           commit={(value) =>
-            editStep((step) => withLoad(step, signal, value || null))
+            editStep((step) => ({
+              ...step,
+              model: withLoad(step.model ?? {}, signal, value || null),
+            }))
           }
         />
       ) : (
@@ -1043,6 +1076,76 @@ function Simulated(props: {
           Without a model, a simulation measures but does not evaluate the
           expected values.
         </p>
+      )}
+      {/* Also without a model, which is an error that must be visible. */}
+      {(step.model || variants.length > 0) && (
+        <>
+          <h3>Other models, such as a fault</h3>
+          {variants.map(([name, { must, model }], i) => (
+            <fieldset key={`${variants.length} ${i}`}>
+              <legend>Model {i + 1}</legend>
+              <Entry
+                label="Name"
+                short
+                value={name}
+                hint="A name that no other model has"
+                read={(text) => {
+                  const other = text.trim();
+                  const taken = variants.some(([name], j) => j !== i && name === other);
+                  return other === "" || taken ? null : other;
+                }}
+                commit={(value) =>
+                  editStep((step) => withVariant(step, name, { name: value }))
+                }
+              />
+              <label>
+                The step must
+                <select
+                  value={must}
+                  onChange={({ target }) =>
+                    editStep((step) =>
+                      withVariant(step, name, {
+                        must: target.value as Variant["must"],
+                      }),
+                    )
+                  }
+                >
+                  <option value="fail">fail</option>
+                  <option value="pass">pass</option>
+                </select>
+              </label>
+              <Entry
+                label="Resistance here"
+                short
+                value={loadOf(model, signal) ?? ""}
+                hint="A value in Ohm, or empty"
+                read={optional("Ohm")}
+                commit={(value) =>
+                  editStep((step) =>
+                    withVariant(step, name, {
+                      model: withLoad(model, signal, value || null),
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  editStep((step) => withVariant(step, name, null))
+                }
+              >
+                Delete
+              </button>
+            </fieldset>
+          ))}
+          <p className="note">
+            A simulation also runs the step with each of them. So it shows
+            whether the expected values find the fault.
+          </p>
+          <button type="button" onClick={() => editStep(withNewVariant)}>
+            Add model
+          </button>
+        </>
       )}
     </>
   );

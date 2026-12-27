@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -55,7 +55,15 @@ struct Lab {
 
 impl Lab {
     fn new(setup: &str) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        // The simulated instruments are files. Right after compiling, Linux can
+        // stop for a second to write to the disk, and the drivers would answer
+        // too late. So the files are only in memory there.
+        let memory = Path::new("/dev/shm");
+        let directory = match cfg!(target_os = "linux") && memory.is_dir() {
+            true => tempfile::tempdir_in(memory),
+            false => tempfile::tempdir(),
+        };
+        let directory = directory.unwrap();
         std::fs::write(directory.path().join("denlab.yaml"), setup).unwrap();
         Self {
             directory,
@@ -72,6 +80,23 @@ impl Lab {
             .env("DENLAB_PORT", self.port.to_string())
             .env_remove("DENLAB_SETUP");
         command
+    }
+
+    /// Shows what the service says and does. Rarely, one does not answer on the
+    /// computers of GitHub, and nothing else would tell why.
+    fn explain(&self) {
+        let log = self.state().join(format!("service-{}.log", self.port));
+        let log = std::fs::read_to_string(log).unwrap_or_else(|error| error.to_string());
+        eprintln!("Log of the service:\n{log}");
+        if cfg!(target_os = "macos") {
+            let threads = format!(
+                "lsof -nP -iTCP:{0}; for pid in $(pgrep -f -- '--port {0}'); do sample $pid 1; done",
+                self.port
+            );
+            let output = Command::new("sh").args(["-c", &threads]).output();
+            let output = output.map(|output| output.stdout).unwrap_or_default();
+            eprintln!("{}", String::from_utf8_lossy(&output));
+        }
     }
 
     fn state(&self) -> PathBuf {
@@ -250,6 +275,9 @@ impl Live {
 
 impl Drop for Lab {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.explain();
+        }
         let _ = self.run(&["stop"]);
     }
 }
@@ -701,12 +729,70 @@ fn test_compares_measurements_with_expected_values() {
     assert_eq!(current["mode"], "simulation");
     assert!(current["measurements"].as_u64().unwrap() >= 2, "{current}");
 
+    // @relation(TST-021, scope=line)
+    let id = passed["id"].as_u64().unwrap();
+    let report = lab.get(&format!("/api/v1/test/{id}/junit"));
+    assert!(report.contains("failures=\"0\" errors=\"0\""), "{report}");
+    let report = lab.get(&format!("/api/v1/test/{id}/html"));
+    assert!(
+        report.contains("450 mA") || report.contains("0.45 A"),
+        "{report}"
+    );
+    let report = lab.get(&format!("/api/v1/test/{}/html", id + 1));
+    assert!(report.starts_with("HTTP/1.1 404"), "{report}");
+
     let failed = run(7, load, "460 mA");
     assert_eq!(failed["verdict"], "failed", "{failed}");
     assert_eq!(failed["checks"][0]["verdict"], "passed");
     assert_eq!(failed["checks"][1]["verdict"], "failed");
     // An empty model: nothing is connected.
     assert_eq!(run(7, "model: {}", "1 A")["checks"][1]["highest"], 0.0);
+
+    // A model with a fault, which the expected values find or do not find.
+    // @relation(TST-013, scope=line)
+    let open = |must| format!("{load}\n  variants: {{open: {{must: {must}, model: {{}}}}}}");
+    let found = run(0, &open("fail"), "550 mA");
+    assert_eq!(found["verdict"], "passed", "{found}");
+    assert_eq!(found["checks"].as_array().unwrap().len(), 2);
+    let variant = &found["variants"][0];
+    assert_eq!(variant["verdict"], "passed");
+    assert_eq!(variant["checks"][1]["highest"], 0.0);
+    let wrong = run(7, &open("pass"), "550 mA");
+    assert_eq!(wrong["variants"][0]["verdict"], "failed", "{wrong}");
+    // The fault takes more current, but not more than the highest one.
+    let more = "variants: {more: {must: fail, model: {relay: {type: load, hi: dut.A, \
+                lo: dut.GND, resistance: 9.5 Ohm}}}}";
+    let missed = run(7, &format!("{load}\n  {more}"), "550 mA");
+    assert_eq!(missed["verdict"], "failed", "{missed}");
+    assert_eq!(missed["checks"][1]["verdict"], "passed");
+    assert_eq!(missed["variants"][0]["verdict"], "failed");
+
+    // The reports are also there if the test fails.
+    run(7, load, "460 mA");
+    let (xml, html) = (file.with_extension("xml"), file.with_extension("html"));
+    let [test, xml, html] = [&file, &xml, &html].map(|path| path.to_str().unwrap());
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", html]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let report = std::fs::read_to_string(xml).unwrap();
+    assert!(report.contains("failures=\"1\""), "{report}");
+    let report = std::fs::read_to_string(html).unwrap();
+    assert!(report.contains(">Failed<"), "{report}");
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(std::fs::exists(xml).unwrap(), "it is not even tried");
+    // The test itself is never replaced.
+    let folder = lab.directory.path().file_name().unwrap().to_str().unwrap();
+    let detour = format!("{}/../{folder}/test.yaml", lab.directory.path().display());
+    let output = lab.run(&["test", "run", test, "--junit", &detour]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(file.exists());
+    // A test that does not start leaves no old report.
+    std::fs::write(xml, "old").unwrap();
+    lab.ok(&["on", "first"]);
+    let output = lab.run(&["test", "run", test, "--junit", xml]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(!std::path::Path::new(xml).exists());
+    lab.ok(&["off", "first"]);
 
     // Without a model, nothing can pass or fail. The setup says 5 Ohm.
     let dry = run(0, "", "550 mA");
@@ -771,6 +857,30 @@ fn test_with_an_error_switches_off() {
     lab.fault("other", "crash");
     let error = lab.aborted(test);
     assert!(error.contains("connection to other was lost"), "{error}");
+}
+
+/// @relation(SAF-001, TST-006, scope=function)
+#[test]
+fn old_values_do_not_prevent_a_test_that_is_within_the_limits() {
+    let lab = Lab::new(&TWO_CONNECTED.replace("voltage: 12 V", "voltage: 12 V, power: 10 W"));
+    let file = lab.directory.path().join("test.yaml");
+    let test = |ampere: &str| {
+        let text = format!(
+            "name: One after the other\nsteps:\n- name: On\n  duration: 300 ms\n  signals:\n    a:\n      \
+             {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 10 V}}, \
+             {{at: 0.1 s, current_limit: {ampere}, output: true}}]}}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap()
+    };
+    // 10 V at 4 A would be too much, but the output is still off.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.ok(&["test", "run", test("1 A")]);
+    let error = lab.fails(3, &["test", "run", test("2 A")]);
+    assert!(error.contains("limit of 10 W"), "{error}");
+    // Commands of a user are checked as before.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.fails(4, &["set", "first", "--voltage", "10 V"]);
 }
 
 /// @relation(TST-010, TST-015, scope=function)

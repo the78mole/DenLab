@@ -65,6 +65,16 @@ class Lab:
     def start(self, *arguments):
         return subprocess.Popen([PROGRAM, *arguments], cwd=self.folder, env=self.environment)
 
+    def wait_for_service(self):
+        address = ("127.0.0.1", int(self.environment["DENLAB_PORT"]))
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return socket.create_connection(address, timeout=1).close()
+            except OSError:
+                assert time.monotonic() < deadline, "the service does not start"
+                time.sleep(0.02)
+
     def run(self, *arguments):
         return subprocess.run(
             [PROGRAM, "--json", *arguments], cwd=self.folder, env=self.environment, capture_output=True, text=True
@@ -199,10 +209,10 @@ def test_switch_off_function_when_the_driver_was_ended(lab, instrument):
 def test_driver_switches_off_without_the_service(lab, instrument):
     """@relation(SAF-009, scope=function)"""
     service = lab.start("serve")
-    deadline = time.monotonic() + 10
-    while lab.run("status").returncode or service.poll() is not None:
-        assert time.monotonic() < deadline
+    # Every other command would start a service itself, which then has the port.
+    lab.wait_for_service()
     lab.switch_on()
+    assert service.poll() is None
     time.sleep(1.5)
     assert instrument.on
     service.kill()
@@ -226,3 +236,22 @@ def test_generated_messages_are_current(tmp_path):
     assert protoc.main(["protoc", f"-I{schema}", f"--python_out={tmp_path}", "driver.proto"]) == 0
     published = ROOT / "drivers" / "python" / "denlab_drivers" / "driver_pb2.py"
     assert (tmp_path / "driver_pb2.py").read_text() == published.read_text()
+
+
+@pytest.mark.parametrize("events", ["", ", {at: 0.2 s, output: false}"])
+def test_protection_that_trips_right_before_the_end_of_a_test(lab, instrument, events):
+    """@relation(TST-006, TST-010, SAF-003, scope=function)"""
+    setup = lab.folder / "denlab.yaml"
+    dut = {"dut": {"name": "Board"}}
+    connections = {"connections": {"vin": ["supply.+", "dut.VIN"], "ground": ["supply.-", "dut.GND"]}}
+    setup.write_text(json.dumps({**json.loads(setup.read_text()), **dut, **connections}))
+    first = "{at: 0 s, voltage: 5 V, current_limit: 1 A, output: true}"
+    signal = f"{{type: dc_supply, hi: dut.VIN, lo: dut.GND, events: [{first}{events}]}}"
+    test = f"name: Ends\nsteps: [{{name: On, duration: 0.4 s, signals: {{vin: {signal}}}}}]\n"
+    (lab.folder / "ends.yaml").write_text(test)
+    lab.ok("test", "run", "ends.yaml", "--real")
+    instrument.trips_at_the_end = True
+    result = lab.run("test", "run", "ends.yaml", "--real")
+    assert "OVP has switched off the output of supply" in result.stdout + result.stderr
+    assert result.returncode != 0
+    assert not instrument.on

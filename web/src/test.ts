@@ -20,6 +20,13 @@ export interface Step {
    * Without it, a simulation does not evaluate the expected values.
    */
   model?: Record<string, Model>;
+  /** Other models, with which the step must pass or fail. */
+  variants?: Record<string, Variant>;
+}
+
+export interface Variant {
+  must: "pass" | "fail";
+  model: Record<string, Model>;
 }
 
 export interface Model {
@@ -248,40 +255,86 @@ export function withSignal(
   const shared = Object.values(signals).some(
     ({ hi, lo }) => hi === signal.hi && lo === signal.lo,
   );
-  return shared ? rest : withLoad(rest, signal, null);
+  if (shared) return rest;
+  return {
+    ...rest,
+    ...(rest.model && { model: withLoad(rest.model, signal, null) }),
+    ...(rest.variants && {
+      variants: Object.fromEntries(
+        Object.entries(rest.variants).map(([name, variant]) => [
+          name,
+          { ...variant, model: withLoad(variant.model, signal, null) },
+        ]),
+      ),
+    }),
+  };
 }
 
 type Terminals = Pick<Signal, "hi" | "lo">;
 const at = (terminals: Terminals) => (model: Model) =>
   model.hi === terminals.hi && model.lo === terminals.lo;
 
-/** The resistance that the model has at a signal, if there is one. */
-export const loadOf = (step: Step, signal: Terminals): string | undefined =>
-  Object.values(step.model ?? {}).find(at(signal))?.resistance;
+export type Models = Record<string, Model>;
+
+/** The resistance that a model has at a signal, if there is one. */
+export const loadOf = (models: Models, signal: Terminals): string | undefined =>
+  Object.values(models).find(at(signal))?.resistance;
 
 /**
- * The step with another resistance at a signal, or none with `null`. Whether
- * the step has a model at all stays as it is.
+ * The model with another resistance at a signal, or none with `null`.
  *
  * @relation(TST-011, scope=function)
  */
 export function withLoad(
-  step: Step,
+  models: Models,
   signal: Terminals,
   resistance: string | null,
-): Step {
-  if (!step.model) return step;
-  const old = Object.entries(step.model).find(([, model]) => at(signal)(model));
-  const model = { ...step.model };
+): Models {
+  const old = Object.entries(models).find(([, model]) => at(signal)(model));
+  const model = { ...models };
   if (resistance === null) {
     if (old) delete model[old[0]];
-    return { ...step, model };
+    return model;
   }
   let name = old?.[0] ?? "load";
   if (!old) for (let i = 2; name in model; i++) name = `load ${i}`;
   const { hi, lo } = signal;
   model[name] = { ...(old?.[1] ?? { type: "load", hi, lo }), resistance };
-  return { ...step, model };
+  return model;
+}
+
+/**
+ * The step with another variant that begins as the model of the step and must
+ * fail, so that only the fault has to be entered.
+ *
+ * @relation(TST-013, scope=function)
+ */
+export function withNewVariant(step: Step): Step {
+  const variants = step.variants ?? {};
+  let name = "fault";
+  for (let i = 2; name in variants; i++) name = `fault ${i}`;
+  const variant: Variant = { must: "fail", model: step.model ?? {} };
+  return { ...step, variants: { ...variants, [name]: variant } };
+}
+
+/** The step with a variant changed, renamed, or removed with `null`. */
+export function withVariant(
+  step: Step,
+  name: string,
+  change: { name?: string; must?: Variant["must"]; model?: Models } | null,
+): Step {
+  const variants = Object.entries(step.variants ?? {}).flatMap(
+    ([old, variant]): [string, Variant][] => {
+      if (old !== name) return [[old, variant]];
+      if (!change) return [];
+      const { name: renamed = old, ...rest } = change;
+      return [[renamed, { ...variant, ...rest }]];
+    },
+  );
+  const { variants: _, ...others } = step;
+  return variants.length === 0
+    ? others
+    : { ...others, variants: Object.fromEntries(variants) };
 }
 
 /** The expected value with another limit, or without it. */

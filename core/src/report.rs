@@ -1,0 +1,393 @@
+//! Reports about a test: JUnit XML for programs, HTML for people.
+//!
+//! @relation(TST-021, scope=file)
+
+use std::fmt::Write;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::player::{Check, Progress, TestRun, VariantResult, Verdict};
+use crate::units::Second;
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    Junit,
+    Html,
+}
+
+impl Format {
+    /// Of a test that is over.
+    pub fn report(self, run: &TestRun) -> String {
+        match self {
+            Self::Junit => junit(run),
+            Self::Html => html(run),
+        }
+    }
+}
+
+/// For text and for attributes, in XML and HTML.
+fn escaped(text: &str) -> String {
+    let mut escaped = String::new();
+    for char in text.chars() {
+        match char {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\n' | '\t' | '\r' => escaped.push(' '),
+            // XML does not allow these, not even as a number.
+            '\0'..='\x1f' | '\u{fffe}' | '\u{ffff}' => escaped.push('\u{fffd}'),
+            _ => escaped.push(char),
+        }
+    }
+    escaped
+}
+
+fn duration(run: &TestRun) -> Duration {
+    let time = |text: &str| humantime::parse_rfc3339(text).ok();
+    let ended = run.ended.as_deref().and_then(time);
+    let duration = ended.zip(time(&run.started));
+    let duration = duration.and_then(|(ended, started)| ended.duration_since(started).ok());
+    duration.unwrap_or_default()
+}
+
+/// What went wrong apart from the measured values.
+fn problems(run: &TestRun) -> Vec<String> {
+    let aborted = run.progress != Progress::Completed;
+    let reason = run.error.as_deref().unwrap_or("the test has not ended");
+    let mut problems = Vec::new();
+    if aborted {
+        problems.push(format!("Aborted in step \"{}\": {reason}", run.step_name));
+    }
+    if run.outputs_off == Some(false) {
+        problems.push("Outputs may still be on".into());
+    }
+    problems
+}
+
+/// One case says whether the test has run to its end, and there is one for each
+/// check. So an aborted test is never green, although all checks until then have
+/// passed.
+fn junit(run: &TestRun) -> String {
+    let verdicts = run.checks.iter().map(|check| check.verdict);
+    let verdicts = verdicts.chain(run.variants.iter().map(|variant| variant.verdict));
+    let count = |verdict| verdicts.clone().filter(|v| *v == verdict).count();
+    let problems = problems(run);
+    let counts = format!(
+        "tests=\"{}\" failures=\"{}\" errors=\"{}\" skipped=\"{}\" time=\"{:.3}\"",
+        verdicts.clone().count() + 1,
+        count(Verdict::Failed),
+        usize::from(!problems.is_empty()),
+        count(Verdict::NotEvaluated),
+        duration(run).as_secs_f64(),
+    );
+    let name = escaped(&run.name);
+    // An older service does not say it.
+    let timestamp = match run.started.as_str() {
+        "" => String::new(),
+        started => format!(" timestamp=\"{}\"", escaped(started)),
+    };
+    let mut xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"DenLab\" {counts}>\n  \
+         <testsuite name=\"{name}\"{timestamp} {counts}>\n    \
+         <properties>\n      <property name=\"denlab\" value=\"{}\"/>\n    </properties>\n    \
+         <testcase classname=\"{name}\" name=\"The test runs to its end\"",
+        crate::VERSION,
+    );
+    match problems.is_empty() {
+        true => xml.push_str("/>\n"),
+        false => {
+            let message = escaped(&problems.join(". "));
+            let _ = writeln!(xml, "><error message=\"{message}\"/></testcase>");
+        }
+    }
+    for check in &run.checks {
+        let result = match check.verdict {
+            Verdict::Passed => String::new(),
+            Verdict::Failed => format!(
+                "<failure message=\"measured {}, expected {}\"/>",
+                check.measured(),
+                check.expected()
+            ),
+            Verdict::NotEvaluated => format!("<skipped message=\"{}\"/>", check.mode),
+        };
+        let _ = writeln!(
+            xml,
+            "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
+            escaped(&step(check.step, &check.step_name)),
+            escaped(&format!("{} of {} {}", check.quantity, check.signal, time(check))),
+            escaped(&format!(
+                "Expected {}, measured {} in {} measurements with {} ({})",
+                check.expected(),
+                check.measured(),
+                check.measurements,
+                check.instrument,
+                check.mode
+            )),
+        );
+    }
+    for variant in &run.variants {
+        let result = match variant.verdict {
+            Verdict::Passed => String::new(),
+            Verdict::Failed => format!("<failure message=\"{}\"/>", variant.result()),
+            Verdict::NotEvaluated => "<skipped/>".into(),
+        };
+        let _ = writeln!(
+            xml,
+            "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
+            escaped(&step(variant.step, &variant.step_name)),
+            escaped(&format!("must {} with the model {}", variant.must, variant.name)),
+            escaped(&measured(variant)),
+        );
+    }
+    xml + "  </testsuite>\n</testsuites>\n"
+}
+
+fn step(number: usize, name: &str) -> String {
+    format!("{number} {name}")
+}
+
+/// All checks with one of the other models, in one line.
+fn measured(variant: &VariantResult) -> String {
+    let checks = variant.checks.iter().map(|check| {
+        format!(
+            "{} of {} {}: expected {}, measured {}",
+            check.quantity,
+            check.signal,
+            time(check),
+            check.expected(),
+            check.measured()
+        )
+    });
+    checks.collect::<Vec<_>>().join("; ")
+}
+
+fn time(check: &Check) -> String {
+    format!("from {} to {}", Second(check.from), Second(check.to))
+}
+
+const STYLE: &str = "body{font:16px/1.5 system-ui,sans-serif;max-width:70rem;margin:2rem auto;\
+padding:0 1rem;color:#1c2430;background:#fff}table{border-collapse:collapse;width:100%}\
+th,td{text-align:left;vertical-align:top;padding:.4rem 1rem .4rem 0;border-bottom:1px solid #d5dae1}\
+dt{color:#566273}dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem 1.5rem}dd{margin:0}\
+.passed{color:#1f7a4d}.failed{color:#a32116}";
+
+/// One file without anything from elsewhere, so that it can be archived.
+fn html(run: &TestRun) -> String {
+    let (colour, result) = match run.outcome() {
+        text if run.progress != Progress::Completed => ("failed", text),
+        text => (class(run.verdict), text),
+    };
+    let name = escaped(&run.name);
+    let mut html = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width\">\n\
+         <title>{name}: {result}</title>\n<style>{STYLE}</style>\n\
+         <h1>{name}</h1>\n<p class=\"{colour}\"><strong>{result}</strong></p>\n"
+    );
+    for problem in problems(run) {
+        let _ = writeln!(html, "<p class=\"failed\">{}</p>", escaped(&problem));
+    }
+    let _ = writeln!(
+        html,
+        "<dl><dt>Started</dt><dd>{} UTC</dd><dt>Duration</dt><dd>{:.1} s</dd>\
+         <dt>Steps</dt><dd>{}</dd><dt>Longest delay of a change</dt><dd>{:.0} ms</dd>\
+         <dt>DenLab</dt><dd>{}</dd></dl>",
+        // Without the parts of a second.
+        escaped(
+            &run.started
+                .replace('T', " ")
+                .chars()
+                .take(19)
+                .collect::<String>()
+        ),
+        duration(run).as_secs_f64(),
+        run.steps,
+        run.delay * 1e3,
+        crate::VERSION,
+    );
+    if run.checks.is_empty() {
+        html.push_str("<p>No expected value was evaluated.</p>\n");
+        return html;
+    }
+    html.push_str(
+        "<table>\n<thead><tr><th>Step<th>Signal<th>Time<th>Expected<th>Measured\
+         <th>Measurements<th>Instrument<th>Result</thead>\n<tbody>\n",
+    );
+    for check in &run.checks {
+        let _ = writeln!(
+            html,
+            "<tr><td>{}<td>{}, {}<td>{}<td>{}<td>{}<td>{}<td>{} ({})<td class=\"{}\"><strong>{}</strong>",
+            escaped(&step(check.step, &check.step_name)),
+            escaped(&check.signal),
+            check.quantity,
+            time(check),
+            check.expected(),
+            check.measured(),
+            check.measurements,
+            escaped(&check.instrument),
+            check.mode,
+            class(check.verdict),
+            check.verdict,
+        );
+    }
+    html.push_str("</tbody>\n</table>\n");
+    if run.variants.is_empty() {
+        return html;
+    }
+    html.push_str(
+        "<h2>Other models of the device under test</h2>\n<table>\n\
+         <thead><tr><th>Step<th>Model<th>Measured<th>Result</thead>\n<tbody>\n",
+    );
+    for variant in &run.variants {
+        let _ = writeln!(
+            html,
+            "<tr><td>{}<td>{}<td>{}<td class=\"{}\"><strong>{}</strong>: {}",
+            escaped(&step(variant.step, &variant.step_name)),
+            escaped(&variant.name),
+            escaped(&measured(variant)),
+            class(variant.verdict),
+            variant.verdict,
+            variant.result(),
+        );
+    }
+    html + "</tbody>\n</table>\n"
+}
+
+fn class(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Passed => "passed",
+        Verdict::Failed => "failed",
+        Verdict::NotEvaluated => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::{Mode, Quantity};
+    use crate::test_file::Must;
+
+    fn run(verdict: Verdict) -> TestRun {
+        TestRun {
+            id: 1,
+            name: "R&D <board>".into(),
+            progress: Progress::Completed,
+            step: 2,
+            steps: 2,
+            step_name: "Off".into(),
+            variant: None,
+            delay: 0.002,
+            error: None,
+            outputs_off: Some(true),
+            verdict,
+            started: "2026-12-27T04:00:00.000Z".into(),
+            ended: Some("2026-12-27T04:00:01.500Z".into()),
+            checks: vec![Check {
+                step: 1,
+                step_name: "\"On\"".into(),
+                mode: Mode::Simulation,
+                signal: "vin".into(),
+                instrument: "supply".into(),
+                quantity: Quantity::Voltage,
+                from: 0.5,
+                to: 1.0,
+                min: Some(4.9),
+                max: None,
+                lowest: Some(4.5),
+                highest: Some(5.0),
+                measurements: 5,
+                verdict,
+            }],
+            variants: vec![],
+        }
+    }
+
+    /// @relation(TST-013, scope=function)
+    #[test]
+    fn a_fault_that_is_not_found_is_a_failure() {
+        let mut run = run(Verdict::Passed);
+        run.variants = vec![VariantResult {
+            step: 1,
+            step_name: "On".into(),
+            name: "<open>".into(),
+            must: Must::Fail,
+            verdict: Verdict::Failed,
+            checks: run.checks.clone(),
+        }];
+        let xml = Format::Junit.report(&run);
+        for part in [
+            "tests=\"3\" failures=\"1\"",
+            "name=\"must fail with the model &lt;open&gt;\"",
+            "<failure message=\"it passes, but it must fail\"/>",
+        ] {
+            assert!(xml.contains(part), "{part} is missing in {xml}");
+        }
+        let html = Format::Html.report(&run);
+        assert!(html.contains("&lt;open&gt;"), "{html}");
+        assert!(html.contains("it passes, but it must fail"), "{html}");
+    }
+
+    #[test]
+    fn junit_contains_limits_values_and_result() {
+        let xml = Format::Junit.report(&run(Verdict::Failed));
+        for part in [
+            "tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\" time=\"1.500\"",
+            "timestamp=\"2026-12-27T04:00:00.000Z\"",
+            "name=\"The test runs to its end\"/>",
+            "classname=\"R&amp;D &lt;board&gt;.1 &quot;On&quot;\" name=\"voltage of vin from 0.5 s to 1 s\"",
+            "<failure message=\"measured 4.5 V to 5 V, expected at least 4.9 V\"/>",
+        ] {
+            assert!(xml.contains(part), "{part} is missing in {xml}");
+        }
+        let xml = Format::Junit.report(&run(Verdict::Passed));
+        assert!(
+            !xml.contains("<failure") && !xml.contains("<error"),
+            "{xml}"
+        );
+        let xml = Format::Junit.report(&run(Verdict::NotEvaluated));
+        assert!(xml.contains("<skipped"), "{xml}");
+    }
+
+    #[test]
+    fn aborted_test_is_an_error_although_all_checks_have_passed() {
+        let run = TestRun {
+            progress: Progress::Aborted,
+            error: Some("supply: lost\u{1}".into()),
+            outputs_off: Some(false),
+            ..run(Verdict::Passed)
+        };
+        let message =
+            "Aborted in step &quot;Off&quot;: supply: lost\u{fffd}. Outputs may still be on";
+        let xml = Format::Junit.report(&run);
+        assert!(xml.contains("errors=\"1\""), "{xml}");
+        assert!(
+            xml.contains(&format!("<error message=\"{message}\"/>")),
+            "{xml}"
+        );
+        let html = Format::Html.report(&run);
+        assert!(
+            html.contains("<title>R&amp;D &lt;board&gt;: Aborted</title>"),
+            "{html}"
+        );
+        assert!(html.contains("Outputs may still be on"), "{html}");
+    }
+
+    #[test]
+    fn html_contains_limits_values_and_result() {
+        let html = Format::Html.report(&run(Verdict::Failed));
+        for part in [
+            "R&amp;D &lt;board&gt;",
+            "at least 4.9 V",
+            "4.5 V to 5 V",
+            ">Failed<",
+            "1.5 s",
+            "2026-12-27 04:00:00 UTC",
+        ] {
+            assert!(html.contains(part), "{part} is missing in {html}");
+        }
+        assert!(!html.contains("<board>"));
+    }
+}

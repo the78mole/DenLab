@@ -98,8 +98,9 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
   **Linear ramp** wählen.
 - Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt.
   Dort gibst Du auch die **Erwartungswerte** und das **Modell** des Prüflings an
-  diesem Gerät ein, siehe [Testdatei](#testdatei). DenLab füllt beides nicht aus
-  den Einstellungen aus.
+  diesem Gerät ein, siehe [Testdatei](#test-datei). DenLab füllt beides nicht aus
+  den Einstellungen aus. Mit einem Modell lassen sich weitere hinzufügen, etwa mit
+  einem Fehler, und angeben, ob der Schritt damit bestehen oder fehlschlagen muss.
 
   ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
 
@@ -259,6 +260,8 @@ steps:
       - {signal: eingang, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
     model:
       platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      Platine braucht zu viel: {must: fail, model: {platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
 ```
 
 - **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
@@ -275,6 +278,16 @@ steps:
   als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
   Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
   Erwartungswerte aber nicht. Es leitet sie nie aus dem Modell ab.
+- **Varianten** (`variants`) sind weitere Modelle, etwa von einem defekten
+  Prüfling. Eine Simulation führt den Schritt mit jedem davon noch einmal aus,
+  dauert also länger. `must` sagt, ob der Schritt mit diesem Modell bestehen
+  (`pass`) oder fehlschlagen (`fail`) muss. Finden die Erwartungswerte den Fehler
+  nicht, ist der ganze Test nicht bestanden. Ein Schritt mit Varianten braucht
+  selbst ein Modell und Erwartungswerte. Löst ein Fehler einen Schutz aus, etwa
+  ein Kurzschluss, bricht der Test ab, und der Fehler gilt nicht als gefunden.
+
+  ![Ergebnis: Die Erwartungswerte finden eine offene Verbindung nicht](images/test-variants.png)
+
 - **Schritte** beginnen mit abgeschalteten Ausgängen, und an ihrem Ende werden
   alle abgeschaltet.
 
@@ -299,7 +312,7 @@ wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus s
 Dieselbe Datei läuft in einer Simulation und an echten Geräten, je nach den
 Treibern im Aufbau. Ist einer davon nicht `simulated`, startet der Test nur mit
 `--real`. Prüfe dann, dass der Prüfling so angeschlossen ist, wie es im Aufbau
-steht. Das Modell ignoriert DenLab dort.
+steht. Das Modell ignoriert DenLab dort, und die Varianten laufen nicht.
 
 - Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.
 - Solange ein Test läuft, kann nur er seine Geräte einstellen, einschalten und
@@ -311,6 +324,22 @@ steht. Das Modell ignoriert DenLab dort.
   steht das im Ergebnis.
 
 Eine laufende [Aufzeichnung](#aufzeichnungen) enthält auch den Test.
+
+`--junit DATEI` und `--html DATEI` schreiben das Ergebnis zusätzlich als Bericht,
+mit den Grenzwerten, dem niedrigsten und dem höchsten Messwert und bestanden oder
+nicht bestanden:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build-Server lesen JUnit-XML. Ein abgebrochener Test ist dort ein Fehler (error),
+ein Wert aus einem Trockenlauf übersprungen (skipped). Die HTML-Datei ist für
+Menschen und braucht nichts weiter, sie lässt sich also archivieren. Eine Datei mit
+diesem Namen wird ersetzt, und gelöscht, wenn der Test nicht startet. Die Weboberfläche bietet beide Berichte unter dem
+Ergebnis des letzten Tests an.
+
+![HTML-Bericht eines Tests mit zu hohem Strom](images/test-report.png)
 
 ## Was der Dienst von selbst tut
 
@@ -348,6 +377,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | Bericht des letzten Tests, `id` wie in seinem Ergebnis |
 | `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |

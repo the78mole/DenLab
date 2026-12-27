@@ -15,8 +15,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
-use crate::player::{Check, Mode, Progress, Quantity, TestRun, Verdict};
+use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
+use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::session;
 use crate::setup::{self, Class, SetupFile};
@@ -177,6 +178,12 @@ enum TestCommand {
         /// Allow the test to set real instruments and switch them on
         #[arg(long)]
         real: bool,
+        /// Write the result as JUnit XML, for example for a build server
+        #[arg(long, value_name = "FILE")]
+        junit: Option<PathBuf>,
+        /// Write the result as a report for people
+        #[arg(long, value_name = "FILE")]
+        html: Option<PathBuf>,
     },
     /// Stop the running test and switch off its outputs
     Stop,
@@ -209,7 +216,7 @@ pub fn main() -> ExitCode {
                 let error = serde_json::json!({ "error": { "message": message } });
                 println!("{error}");
             } else {
-                eprintln!("Error: {message}");
+                eprintln!("Error: {}", plain(&message));
             }
             ExitCode::from(exit as u8)
         }
@@ -460,7 +467,18 @@ fn open_recording(id: Option<&str>) -> Result<File> {
 /// @relation(TST-005, scope=function)
 fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()> {
     match command {
-        TestCommand::Run { file, real } => run_test(options, client, file, *real)?,
+        TestCommand::Run {
+            file,
+            real,
+            junit,
+            html,
+        } => {
+            let reports = [(report::Format::Junit, junit), (report::Format::Html, html)];
+            let reports = reports
+                .into_iter()
+                .filter_map(|(format, path)| Some((format, path.as_deref()?)));
+            run_test(options, client, file, *real, reports.collect())?;
+        }
         TestCommand::Stop => {
             if client.info()?.is_none() {
                 return Err(Failure::new(Exit::Rejected, "no test is running"));
@@ -520,10 +538,50 @@ fn read_test(options: &Options, file: &Path) -> Result<Test> {
     Ok(test)
 }
 
+/// The same for every way to write the path of a file, which may not exist yet.
+fn place(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| {
+        let folder = path.parent().filter(|folder| *folder != Path::new(""));
+        let folder = folder.unwrap_or(Path::new(".")).canonicalize();
+        match (folder, path.file_name()) {
+            (Ok(folder), Some(name)) => folder.join(name),
+            _ => path.into(),
+        }
+    })
+}
+
+/// Names come from files, and a terminal would obey control characters.
+fn plain(text: &str) -> String {
+    let harmless = |char: char| char == '\n' || !char.is_control();
+    text.replace(|char| !harmless(char), "\u{fffd}")
+}
+
 /// Starts a test in the service and waits for its end.
 ///
 /// @relation(TST-006, scope=function)
-fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Result<()> {
+fn run_test(
+    options: &Options,
+    client: &Client,
+    file: &Path,
+    real: bool,
+    reports: Vec<(report::Format, &Path)>,
+) -> Result<()> {
+    let places: Vec<_> = reports.iter().map(|(_, path)| place(path)).collect();
+    if places.contains(&place(file)) {
+        let message = "a report must not replace the test";
+        return Err(Failure::new(Exit::Usage, message));
+    }
+    if matches!(&places[..], [one, other] if one == other) {
+        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+    }
+    // If the test does not start, nobody must take an old report for its result.
+    // Something else than a file, such as /dev/stdout, stays.
+    for (_, path) in &reports {
+        if std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
+            std::fs::remove_file(path)
+                .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
+        }
+    }
     let test = read_test(options, file)?;
     client.ensure(options)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -536,14 +594,29 @@ fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Resu
         tokio::pin!(interrupt);
         let _ = futures_util::poll!(&mut interrupt);
         let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
-        let (id, mut shown) = (run.id, 0);
+        let (id, mut shown) = (run.id, None);
         while run.progress == Progress::Running {
-            if run.step != shown && !options.json {
-                println!("Step {} of {}: {}", run.step, run.steps, run.step_name);
-                shown = run.step;
+            let place = Some((run.step, run.variant.clone()));
+            if place != shown && !options.json {
+                let variant = run.variant.iter();
+                let variant: String = variant.map(|v| format!(", model {v}")).collect();
+                let (step, steps, name) = (run.step, run.steps, &run.step_name);
+                say(format!("Step {step} of {steps}: {name}{variant}"));
+                shown = place;
             }
             run = tokio::select! {
-                _ = &mut interrupt => client.post(&format!("/api/v1/test/stop?id={id}"))?,
+                _ = &mut interrupt => {
+                    match client.post(&format!("/api/v1/test/stop?id={id}")) {
+                        // It may have ended just before. Then its result counts.
+                        Err(Failure(Exit::Rejected, message)) => {
+                            match client.get::<Option<TestRun>>("/api/v1/test")? {
+                                Some(run) if run.id == id => run,
+                                _ => return Err(Failure(Exit::Rejected, message)),
+                            }
+                        }
+                        stopped => stopped?,
+                    }
+                }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {
                     match client.get::<Option<TestRun>>("/api/v1/test")? {
                         Some(run) if run.id == id => run,
@@ -556,57 +629,65 @@ fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Resu
             };
         }
         show(options, &run, || print_test(&run));
+        let mut written = Ok(());
+        for (format, path) in reports {
+            if let Err(error) = std::fs::write(path, format.report(&run)) {
+                let message = format!("the report is missing: {}: {error}", path.display());
+                eprintln!("{message}");
+                // Already shown, because the result of the test comes first.
+                written = Err(Failure::new(Exit::Other, ""));
+            }
+        }
         // The reason is already shown.
         match (run.progress, run.verdict) {
             (Progress::Completed, Verdict::Failed) => Err(Failure::new(Exit::Failed, "")),
-            (Progress::Completed, _) => Ok(()),
+            (Progress::Completed, _) => written,
             _ => Err(Failure::new(Exit::NotCarriedOut, "")),
         }
     })
 }
 
-fn print_check(check: &Check) {
-    let show = |value: f64| match check.quantity {
-        Quantity::Voltage => Volt(value).to_string(),
-        Quantity::Current => Ampere(value).to_string(),
-    };
-    let verdict = match check.verdict {
+fn verdict(verdict: Verdict) -> &'static str {
+    match verdict {
         Verdict::Passed => "passed",
         Verdict::Failed => "FAILED",
         Verdict::NotEvaluated => "not evaluated",
-    };
-    let measured = match (check.lowest, check.highest) {
-        (Some(lowest), Some(highest)) => format!("{} to {}", show(lowest), show(highest)),
-        _ => "nothing".into(),
-    };
-    let limits = match (check.min, check.max) {
-        (Some(min), Some(max)) => format!("{} to {}", show(min), show(max)),
-        (Some(min), None) => format!("at least {}", show(min)),
-        (None, max) => format!("at most {}", max.map(show).unwrap_or_default()),
-    };
-    let mode = match check.mode {
-        Mode::DryRun => "dry run without a model",
-        Mode::Simulation => "simulation",
-        Mode::Real => "real instrument",
-    };
-    let quantity = match check.quantity {
-        Quantity::Voltage => "voltage",
-        Quantity::Current => "current",
-    };
-    println!(
-        "  Step {}, {quantity} of {} from {} to {}: {verdict}, measured {measured}, expected {limits} ({mode})",
+    }
+}
+
+fn say(text: String) {
+    println!("{}", plain(&text));
+}
+
+fn print_check(check: &Check) {
+    say(format!(
+        "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
         check.step,
+        check.quantity,
         check.signal,
         Second(check.from),
         Second(check.to),
-    );
+        verdict(check.verdict),
+        check.measured(),
+        check.expected(),
+        check.mode,
+    ));
 }
 
 /// @relation(TST-015, scope=function)
 fn print_test(run: &TestRun) {
     run.checks.iter().for_each(print_check);
+    for variant in &run.variants {
+        say(format!(
+            "  Step {} with the model {}: {}, {}",
+            variant.step,
+            variant.name,
+            verdict(variant.verdict),
+            variant.result(),
+        ));
+    }
     match (&run.progress, &run.error) {
-        (Progress::Completed, _) => println!(
+        (Progress::Completed, _) => say(format!(
             "{}: {}",
             match run.verdict {
                 Verdict::Passed => "PASSED",
@@ -615,11 +696,11 @@ fn print_test(run: &TestRun) {
                 Verdict::NotEvaluated => "Completed, not everything was evaluated",
             },
             run.name
-        ),
-        (Progress::Running, _) => println!("Still running: {}", run.name),
+        )),
+        (Progress::Running, _) => say(format!("Still running: {}", run.name)),
         (Progress::Aborted, error) => {
             let error = error.as_deref().unwrap_or("no reason given");
-            println!("Aborted: {}: {error}", run.name);
+            say(format!("Aborted: {}: {error}", run.name));
         }
     }
     // Smaller ones are normal on a computer.

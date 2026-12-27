@@ -93,7 +93,8 @@ makes one of a recording. A test opens as a test bench with a timeline:
 - A double click on an instrument shows all its events in this step. There you
   also enter the **expected values** and the **model** of the device under test
   at this instrument, see [test file](#test-file). DenLab fills in neither of
-  them from the settings.
+  them from the settings. With a model, you can also add others, such as one with
+  a fault, and state whether the step must pass or fail with it.
 
   ![Expected values and the model of the device under test in the editor](images/expected-values.png)
 
@@ -250,6 +251,8 @@ steps:
       - {signal: input, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
     model:
       board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      board too thirsty: {must: fail, model: {board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
 ```
 
 - **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
@@ -266,6 +269,15 @@ steps:
   resistor (`load`). `model: {}` means that nothing is connected. Without a model,
   a simulation is a dry run: DenLab measures, but does not evaluate the expected
   values. It never derives them from the model.
+- **Variants** are other models, for example of a device under test with a fault.
+  A simulation runs the step again with each of them, so it takes longer. `must`
+  says whether the step has to `pass` or to `fail` with this model. If the
+  expected values do not find the fault, the whole test has failed. A step with
+  variants needs a model and expected values of its own. A fault that trips a
+  protection, such as a short circuit, aborts the test and does not count as found.
+
+  ![Result: the expected values do not find an open connection](images/test-variants.png)
+
 - **Steps** begin with all outputs off, and all are switched off at their end.
 
 `denlab test check` also checks the limits of the setup, during a ramp too.
@@ -288,7 +300,7 @@ was aborted. The outputs of the test must be off at the beginning.
 The same file runs in a simulation and on real instruments, depending on the
 drivers in the setup. If one of them is not `simulated`, the test only starts
 with `--real`. Check then that the device under test is connected as the setup
-says. DenLab ignores the model there.
+says. DenLab ignores the model there and does not run the variants.
 
 - During a ramp, DenLab sets new values about 10 times per second.
 - While a test is running, only the test can set its instruments, switch them on
@@ -300,6 +312,21 @@ says. DenLab ignores the model there.
   busy, the result says so.
 
 A [recording](#recordings) that is running also contains the test.
+
+`--junit FILE` and `--html FILE` also write the result as a report, with the
+limits, the lowest and highest measured value and pass or fail:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build servers read JUnit XML. There, a test that was aborted is an error, and a
+value from a dry run is skipped. The HTML file is for people and needs nothing
+else, so it can be archived. A file with this name is replaced,
+and deleted if the test does not start. The web UI offers
+both reports below the result of the last test.
+
+![HTML report of a test with a current that is too high](images/test-report.png)
 
 ## What the service does by itself
 
@@ -336,6 +363,7 @@ and watts.
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | report of the last test, `id` as in its result |
 | `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers; the drivers are only asked if nothing else is wrong |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |

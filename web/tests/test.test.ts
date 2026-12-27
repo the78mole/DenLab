@@ -12,6 +12,7 @@ import {
   ticks,
   loadOf,
   withLoad,
+  withNewVariant,
   withSignal,
   type Signal,
 } from "../src/test";
@@ -119,11 +120,15 @@ test("an instrument gets a signal at the terminals it is joined to", () => {
   // load stays as long as another signal is at the same terminals.
   const none = (signal: Signal) => ({ ...signal, events: [] });
   step.expected = [{ signal: "main", from: "0 s", to: "1 s" }];
-  step = withLoad({ ...step, model: {} }, step.signals["main"]!, "48 Ohm");
+  step.model = withLoad({}, step.signals["main"]!, "48 Ohm");
+  step = withNewVariant(withNewVariant(step));
   step = withSignal(step, "main", NAMES, SETUP, none);
   expect(Object.keys(step.signals)).toEqual(["spare"]);
-  expect([step.expected, loadOf(step, step.signals["spare"]!)]).toEqual([[], "48 Ohm"]);
-  expect(withSignal(step, "spare", NAMES, SETUP, none).model).toEqual({});
+  expect([step.expected, loadOf(step.model!, step.signals["spare"]!)]).toEqual([[], "48 Ohm"]);
+  step = withSignal(step, "spare", NAMES, SETUP, none);
+  expect(step.model).toEqual({});
+  const variant = { must: "fail", model: {} };
+  expect(step.variants).toEqual({ fault: variant, "fault 2": variant });
 });
 
 test("names of files and labels of the timeline", () => {

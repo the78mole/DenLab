@@ -89,6 +89,10 @@ async function saved(): Promise<Test> {
 }
 
 beforeEach(() => {
+  // jsdom has no dialogs.
+  HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
   sent = [];
   queries = [];
   problem = null;
@@ -230,12 +234,37 @@ test("all instruments share one timeline", async () => {
   expect(signalsShown()).toEqual(["second"]);
 });
 
+/** @relation(TST-032, scope=function) */
+test("a wrong value says what can be entered", async () => {
+  await open();
+  await enter("Duration", "abc");
+  expect(screen.getByRole("alert").textContent).toContain("more than 0 s");
+  await enter("Duration", "40 s");
+  expect(screen.queryByRole("alert")).toBe(null);
+  expect((await saved()).steps[0]!.duration).toBe("40 s");
+});
+
+test("closing the details returns to where they were opened", async () => {
+  await open();
+  const details = device().getByRole("button", { name: "Details" });
+  details.focus();
+  await act(async () => fireEvent.click(details));
+  const dialog = screen.getByRole("dialog");
+  within(dialog).getByRole("button", { name: "Close" }).focus();
+  await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+  expect(document.activeElement).toBe(details);
+  // Other details replace them.
+  await act(async () => fireEvent.click(details));
+  const others = within(screen.getByRole("article", { name: "second" }));
+  const second = others.getByRole("button", { name: "Details" });
+  second.focus();
+  await act(async () => fireEvent.click(second));
+  screen.getByRole("dialog", { name: "Details of second" });
+  expect(document.activeElement).toBe(second);
+});
+
 /** @relation(TST-037, scope=function) */
 test("a double click opens all events of an instrument", async () => {
-  // jsdom has no dialogs.
-  HTMLDialogElement.prototype.show = function () {
-    this.open = true;
-  };
   await open();
   await act(async () => {
     fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
@@ -247,9 +276,6 @@ test("a double click opens all events of an instrument", async () => {
 
 /** @relation(TST-001, TST-011, TST-012, scope=function) */
 test("expected values and the model are entered apart from each other", async () => {
-  HTMLDialogElement.prototype.show = function () {
-    this.open = true;
-  };
   await open();
   await act(async () => {
     fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
@@ -269,7 +295,7 @@ test("expected values and the model are entered apart from each other", async ()
   await fill("Lowest voltage", 1, "12 A");
   expect(field("Lowest voltage", 1).getAttribute("aria-invalid")).toBe("true");
   await fill("Lowest voltage", 1, "");
-  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model, for all signals")));
   await enter("Resistance here, empty if nothing is connected", "0.048 kOhm");
 
   let step = (await saved()).steps[0]!;
@@ -280,12 +306,36 @@ test("expected values and the model are entered apart from each other", async ()
   expect(step.model).toEqual({
     load: { type: "load", hi: "dut.VIN", lo: "dut.GND", resistance: "48 Ohm" },
   });
+
+  // @relation(TST-013, scope=line)
+  await click("Add model");
+  await click("Add model");
+  await fill("Name", 1, "fault");
+  expect(field("Name", 1).getAttribute("aria-invalid")).toBe("true");
+  await fill("Name", 1, "too much");
+  await fill("Resistance here", 0, "");
+  await fill("Resistance here", 1, "50");
+  await act(async () =>
+    fireEvent.change(field("The step must", 1), { target: { value: "pass" } }),
+  );
+  step = (await saved()).steps[0]!;
+  expect(step.variants).toEqual({
+    fault: { must: "fail", model: {} },
+    "too much": {
+      must: "pass",
+      model: { load: { type: "load", hi: "dut.VIN", lo: "dut.GND", resistance: "50 Ohm" } },
+    },
+  });
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!));
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!));
+  expect((await saved()).steps[0]!.variants).toBe(undefined);
+
   await fill("Lowest voltage", 0, "");
   await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]!));
   await enter("Resistance here, empty if nothing is connected", "");
   step = (await saved()).steps[0]!;
   expect([step.expected!.length, step.model]).toEqual([1, {}]);
-  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model, for all signals")));
   expect((await saved()).steps[0]!.model).toBe(undefined);
 });
 
