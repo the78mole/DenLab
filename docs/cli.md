@@ -222,7 +222,7 @@ steps:
 with every instrument whose output was on. It does not contain measurements,
 because only you can say which values are expected. What is missing is a comment
 at the beginning of the file, such as a rejected set value or a protection that
-has tripped.
+has tripped. JSON has no comments, there it is only shown.
 
 ## What the service does by itself
 

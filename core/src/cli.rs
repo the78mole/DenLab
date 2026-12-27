@@ -472,9 +472,16 @@ fn test(options: &Options, command: &TestCommand) -> Result<()> {
             match output {
                 None => print!("{text}"),
                 // Never overwrites a test that was changed by hand.
-                Some(path) => File::create_new(path)
-                    .and_then(|mut file| file.write_all(text.as_bytes()))
-                    .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?,
+                Some(path) => {
+                    let failure = |e| Failure(Exit::Other, format!("{}: {e}", path.display()));
+                    let mut file = File::create_new(path).map_err(failure)?;
+                    if let Err(error) = file.write_all(text.as_bytes()) {
+                        drop(file);
+                        // It is new and only half a test.
+                        let _ = std::fs::remove_file(path);
+                        return Err(failure(error));
+                    }
+                }
             }
         }
     }

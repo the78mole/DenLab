@@ -231,6 +231,7 @@ einen Test mit einem Schritt, der sich danach ändern lässt. Er enthält, was m
 jedem Gerät getan wurde, dessen Ausgang an war. Messwerte enthält er nicht, denn
 nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommentar
 am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
+JSON kennt keine Kommentare, dort wird es nur angezeigt.
 
 ## Was der Dienst von selbst tut
 

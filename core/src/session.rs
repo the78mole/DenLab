@@ -19,8 +19,8 @@ use crate::units::{Ampere, Second, Volt};
 struct Session {
     /// Time and content of the first measurement.
     first: Option<(u64, Value)>,
-    /// Actions that were carried out, by number.
-    actions: BTreeMap<u64, Value>,
+    /// Actions that were carried out, in their order.
+    actions: Vec<(u64, Value)>,
     tripped: Option<String>,
 }
 
@@ -41,6 +41,9 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
     let mut sessions = BTreeMap::<String, Session>::new();
     let mut notes = Vec::new();
     let mut end = 0;
+    let mut stopped = false;
+    // The lines are in the order of time. Numbers may not be.
+    let mut actions = Vec::new();
     let mut open = BTreeMap::new();
     for line in Lines(reader) {
         let mut line = line.map_err(|e: io::Error| e.to_string())?;
@@ -68,20 +71,29 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         } else if let Some(number) = line["event"]["number"].as_u64() {
             let event = line["event"].take();
             end = end.max(since(&event["time"])?);
-            open.insert(number, event);
+            open.insert(number, actions.len());
+            actions.push(event);
         } else if let Some(number) = line["result"]["number"].as_u64() {
             // Otherwise it began before the recording.
-            if let Some(event) = open.get_mut(&number) {
+            if let Some(event) = open.get(&number).map(|i| &mut actions[*i]) {
                 event["result"] = line["result"]["result"].take();
                 event["error"] = line["result"]["error"].take();
             }
         } else if !line["stopped"].is_null() {
+            stopped = true;
             end = end.max(since(&line["stopped"])?);
         }
     }
-    for (number, event) in open {
+    if !stopped {
+        notes.push(format!(
+            "the recording has no end, it is still running or was interrupted. The test ends at {}",
+            seconds(end)
+        ));
+    }
+    for event in actions {
         let action = event["action"].as_str().unwrap_or_default();
-        let (name, time) = (name(&event), seconds(since(&event["time"])?));
+        let at = since(&event["time"])?;
+        let (name, time) = (name(&event), seconds(at));
         let reason = event["error"].as_str().unwrap_or("the result is unknown");
         match action {
             "disconnected" => notes.push(format!(
@@ -89,7 +101,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             )),
             "set" | "on" | "off" if event["result"] == "ok" => {
                 let session = sessions.entry(name).or_default();
-                session.actions.insert(number, event);
+                session.actions.push((at, event));
             }
             "set" | "on" | "off" => notes.push(format!(
                 "\"{action}\" of {name} at {time} was left out, it was not carried out: {reason}"
@@ -103,10 +115,15 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         if !setup.instruments.contains_key(name) {
             return Err(format!("the setup in the recording has no {name}"));
         }
-        let events = events(session, since)?;
+        let (events, guessed) = events(session);
         // One that was off all the time did nothing at the device under test.
         if events.iter().all(|e| e.output != Some(true)) {
             continue;
+        }
+        if guessed {
+            notes.push(format!(
+                "{name} was already on and was set before it was measured, so its values at the beginning are not known"
+            ));
         }
         signals.insert(name.clone(), signal(name, events, &setup));
     }
@@ -125,7 +142,9 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
     if let Err(error) = test.check(&setup) {
         notes.push(format!("the test must still be changed: {error}"));
     }
-    Ok((test, notes))
+    // They contain texts of drivers, which must not control the terminal.
+    let notes = notes.iter().map(|n| n.replace(char::is_control, " "));
+    Ok((test, notes.collect()))
 }
 
 fn name(value: &Value) -> String {
@@ -140,38 +159,44 @@ fn millis(time: &Value) -> Result<u64, String> {
 }
 
 /// The state at the beginning, then every action. Those within the same
-/// millisecond become one event.
-fn events(
-    session: &Session,
-    since: impl Fn(&Value) -> Result<u64, String>,
-) -> Result<Vec<Event>, String> {
+/// millisecond become one event. Also returns whether the output was on at the
+/// beginning with values that are not known.
+fn events(session: &Session) -> (Vec<Event>, bool) {
     let mut events = BTreeMap::<u64, Event>::new();
-    let mut actions = Vec::new();
-    for action in session.actions.values() {
-        actions.push((since(&action["time"])?, action));
-    }
-    // Numbers are given before the time, so two can be in the wrong order.
-    actions.sort_by_key(|(time, _)| *time);
-    if let Some((time, state)) = &session.first {
-        let before = actions.first().is_none_or(|(first, _)| time < first);
-        let output_on = match before {
-            true => state["output_on"] == true,
-            // It has only been measured after the first action.
-            false => actions[0].1["action"] == "off",
+    let mut guessed = false;
+    if let Some((measured, state)) = &session.first {
+        // What was done before the first measurement has already changed it.
+        let before = || {
+            let actions = session.actions.iter();
+            actions
+                .take_while(|(time, _)| time <= measured)
+                .map(|(_, action)| action)
+        };
+        let output_on = match before().find(|action| action["action"] != "set") {
+            Some(switched) => switched["action"] == "off",
+            None => state["output_on"] == true,
+        };
+        let was_set = |what: &str| before().any(|action| !action[what].is_null());
+        let (volt_set, ampere_set) = (was_set("volt"), was_set("ampere"));
+        guessed = output_on && (volt_set || ampere_set);
+        // While the output is off, the values do not matter.
+        let value = |what: &str, was_set: bool| match was_set && !output_on {
+            true => None,
+            false => state[what].as_f64(),
         };
         events.insert(
             0,
             Event {
-                voltage: state["set_volt"].as_f64().map(Volt),
-                current_limit: state["set_ampere"].as_f64().map(Ampere),
+                voltage: value("set_volt", volt_set).map(Volt),
+                current_limit: value("set_ampere", ampere_set).map(Ampere),
                 output: Some(output_on),
                 ..Default::default()
             },
         );
     }
-    for (time, action) in actions {
-        let event = events.entry(time).or_default();
-        event.at = Second(time as f64 / 1000.0);
+    for (time, action) in &session.actions {
+        let event = events.entry(*time).or_default();
+        event.at = Second(*time as f64 / 1000.0);
         event.transition = Transition::Step;
         match action["action"].as_str() {
             Some("on") => event.output = Some(true),
@@ -184,7 +209,7 @@ fn events(
             }
         }
     }
-    Ok(events.into_values().collect())
+    (events.into_values().collect(), guessed)
 }
 
 /// The signal at the device under test, or at the instrument if the setup does
@@ -297,11 +322,12 @@ connections:
 
     #[test]
     fn what_the_test_does_not_contain_is_noted() {
-        let mut failed = done(1, 1000, "main", "set", Some(90.0));
-        failed["event"]["result"] = "failed".into();
-        failed["event"]["error"] = "above the limit".into();
+        // The error has a line of its own, and its text comes from a driver.
+        let error = "above\u{1b}[2J the limit";
+        let failed = json!({"result": {"number": 1, "result": "failed", "error": error}});
         let (test, notes) = converted(&[
             measured(50, "main", true, 5.0, None),
+            done(1, 1000, "main", "set", Some(90.0)),
             failed,
             measured(2000, "main", false, 5.0, Some("OVP")),
             measured(2100, "main", false, 5.0, Some("OVP")),
@@ -309,10 +335,42 @@ connections:
         ])
         .unwrap();
         assert_eq!(test.steps[0].signals["main"].events.len(), 1);
-        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert_eq!(notes.len(), 4, "{notes:?}");
         assert!(notes[0].contains("OVP of main") && notes[0].contains("2 s"));
-        assert!(notes[1].contains("above the limit"));
-        assert!(notes[2].contains("connection to main was lost"));
+        assert!(notes[1].contains("has no end") && notes[1].contains("3 s"));
+        assert!(notes[2].contains("above [2J the limit"), "{notes:?}");
+        assert!(notes[3].contains("connection to main was lost"));
+    }
+
+    #[test]
+    fn output_that_was_on_before_it_was_set_stays_on() {
+        let (test, notes) = converted(&[
+            done(1, 20, "main", "set", Some(6.0)),
+            measured(90, "main", true, 6.0, None),
+            json!({"stopped": time(1000)}),
+        ])
+        .unwrap();
+        assert!(test.steps[0].signals["main"].settings(0.0).output_on);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("not known"), "{notes:?}");
+    }
+
+    #[test]
+    fn actions_at_the_same_time_stay_in_the_order_of_their_lines() {
+        let (test, notes) = converted(&[
+            done(2, 20, "main", "set", Some(6.0)),
+            done(3, 20, "main", "on", None),
+            measured(90, "main", true, 6.0, None),
+            done(5, 500, "main", "off", None),
+            done(4, 500, "main", "on", None),
+            json!({"stopped": time(1000)}),
+        ])
+        .unwrap();
+        assert_eq!(notes, [] as [String; 0]);
+        let main = &test.steps[0].signals["main"];
+        assert_eq!(main.events[0].voltage, None);
+        assert!(!main.settings(0.0).output_on);
+        assert!(main.settings(0.5).output_on);
     }
 
     #[test]
