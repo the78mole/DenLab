@@ -119,6 +119,11 @@ export function useEditor() {
     /** @relation(TST-005, scope=function) */
     convert: (recording: string) =>
       run(async () => {
+        if (dirty) {
+          throw new Error(
+            `Recording ${recording} was not made a test, because the open test has changes. Save or discard them first.`,
+          );
+        }
         const { test, notes } = await get<{ test: Test; notes: string[] }>(
           `recordings/${recording}/test`,
         );
@@ -772,10 +777,15 @@ function Timeline(props: {
   );
 }
 
-const describe = ({ voltage, current_limit, output }: Event) =>
+const describe = ({ voltage, current_limit, output, transition }: Event) =>
   [
     voltage,
     current_limit && `up to ${current_limit}`,
+    // One event has one transition. A step of only one of them needs another time.
+    transition === "linear" &&
+      voltage &&
+      current_limit &&
+      "both change as a ramp",
     output !== undefined && (output ? "output on" : "output off"),
   ]
     .filter(Boolean)
