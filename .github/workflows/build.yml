@@ -25,8 +25,8 @@ permissions:
 # soon as the next one arrives, and that state never gets a version.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
-  queue: ${{ github.ref != 'refs/heads/main' && 'max' || 'single' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  queue: ${{ github.ref == 'refs/heads/main' && 'max' || 'single' }}
 
 jobs:
   version:
