@@ -712,7 +712,21 @@ fn test_compares_measurements_with_expected_values() {
     // An empty model: nothing is connected.
     assert_eq!(run(7, "model: {}", "1 A")["checks"][1]["highest"], 0.0);
 
+    // A model with a fault, which the expected values find or do not find.
+    // @relation(TST-013, scope=line)
+    let open = |must| format!("{load}\n  variants: {{open: {{must: {must}, model: {{}}}}}}");
+    let found = run(0, &open("fail"), "550 mA");
+    assert_eq!(found["verdict"], "passed", "{found}");
+    assert_eq!(found["checks"].as_array().unwrap().len(), 2);
+    let variant = &found["variants"][0];
+    assert_eq!(variant["verdict"], "passed");
+    assert_eq!(variant["checks"][1]["highest"], 0.0);
+    let missed = run(7, &open("pass"), "550 mA");
+    assert_eq!(missed["verdict"], "failed", "{missed}");
+    assert_eq!(missed["variants"][0]["verdict"], "failed");
+
     // The reports are also there if the test fails.
+    run(7, load, "460 mA");
     let (xml, html) = (file.with_extension("xml"), file.with_extension("html"));
     let [test, xml, html] = [&file, &xml, &html].map(|path| path.to_str().unwrap());
     let output = lab.run(&["test", "run", test, "--junit", xml, "--html", html]);

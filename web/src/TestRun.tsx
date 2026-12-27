@@ -12,6 +12,8 @@ export interface TestRun {
   step: number;
   steps: number;
   step_name: string;
+  /** The other model with which the step is running. */
+  variant: string | null;
   /** Longest time in seconds by which a change was too late. */
   delay: number;
   error: string | null;
@@ -19,6 +21,16 @@ export interface TestRun {
   outputs_off: boolean | null;
   verdict: Verdict;
   checks: Check[];
+  variants: Variant[];
+}
+
+/** What a step has shown with one of its other models. */
+interface Variant {
+  step: number;
+  name: string;
+  must: "pass" | "fail";
+  /** Passed if the step does what it must with this model. */
+  verdict: Verdict;
 }
 type Verdict = "passed" | "failed" | "not_evaluated";
 
@@ -60,7 +72,7 @@ function outcome({ progress, verdict, checks }: TestRun): string {
  * Shows in every view that a test is running, and its result until it is
  * closed. The test may also come from the command line.
  *
- * @relation(TST-008, TST-014, TST-015, TST-021, scope=function)
+ * @relation(TST-008, TST-013, TST-014, TST-015, TST-021, scope=function)
  */
 export function TestStatus({ run }: { run: TestRun }) {
   const [closed, setClosed] = useState<number | null>(null);
@@ -92,6 +104,7 @@ export function TestStatus({ run }: { run: TestRun }) {
         <p role="status">
           <strong>{running ? "Test is running" : outcome(run)}</strong> {name}
           {running && `, step ${run.step} of ${run.steps}: ${run.step_name}`}
+          {running && run.variant !== null && `, model ${run.variant}`}
         </p>
         {running ? (
           <button type="button" className="off" onClick={stop}>
@@ -168,8 +181,27 @@ export function TestStatus({ run }: { run: TestRun }) {
           </table>
         </div>
       )}
+      {run.variants.length > 0 && (
+        <ul aria-label="Other models">
+          {run.variants.map(({ step, name, must, verdict }) => (
+            <li key={`${step} ${name}`} data-verdict={verdict}>
+              Step {step} with the model {name}:{" "}
+              <strong>{VERDICTS[verdict]}</strong>
+              {verdict !== "not_evaluated" && `, ${variantResult(must, verdict)}`}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
+}
+
+/** In the same words as the command line. */
+function variantResult(must: Variant["must"], verdict: Verdict): string {
+  const [does, other] = must === "fail" ? ["fails", "passes"] : ["passes", "fails"];
+  return verdict === "passed"
+    ? `it ${does}, as it must`
+    : `it ${other}, but it must ${must}`;
 }
 
 function range(

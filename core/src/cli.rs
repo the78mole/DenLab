@@ -574,11 +574,15 @@ fn run_test(
         tokio::pin!(interrupt);
         let _ = futures_util::poll!(&mut interrupt);
         let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
-        let (id, mut shown) = (run.id, 0);
+        let (id, mut shown) = (run.id, None);
         while run.progress == Progress::Running {
-            if run.step != shown && !options.json {
-                println!("Step {} of {}: {}", run.step, run.steps, run.step_name);
-                shown = run.step;
+            let place = Some((run.step, run.variant.clone()));
+            if place != shown && !options.json {
+                let variant = run.variant.iter();
+                let variant: String = variant.map(|v| format!(", model {v}")).collect();
+                let (step, steps, name) = (run.step, run.steps, &run.step_name);
+                println!("Step {step} of {steps}: {name}{variant}");
+                shown = place;
             }
             run = tokio::select! {
                 _ = &mut interrupt => client.post(&format!("/api/v1/test/stop?id={id}"))?,
@@ -612,6 +616,14 @@ fn run_test(
     })
 }
 
+fn verdict(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Passed => "passed",
+        Verdict::Failed => "FAILED",
+        Verdict::NotEvaluated => "not evaluated",
+    }
+}
+
 fn print_check(check: &Check) {
     println!(
         "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
@@ -620,11 +632,7 @@ fn print_check(check: &Check) {
         check.signal,
         Second(check.from),
         Second(check.to),
-        match check.verdict {
-            Verdict::Passed => "passed",
-            Verdict::Failed => "FAILED",
-            Verdict::NotEvaluated => "not evaluated",
-        },
+        verdict(check.verdict),
         check.measured(),
         check.expected(),
         check.mode,
@@ -634,6 +642,15 @@ fn print_check(check: &Check) {
 /// @relation(TST-015, scope=function)
 fn print_test(run: &TestRun) {
     run.checks.iter().for_each(print_check);
+    for variant in &run.variants {
+        println!(
+            "  Step {} with the model {}: {}, {}",
+            variant.step,
+            variant.name,
+            verdict(variant.verdict),
+            variant.result()
+        );
+    }
     match (&run.progress, &run.error) {
         (Progress::Completed, _) => println!(
             "{}: {}",

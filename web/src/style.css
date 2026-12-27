@@ -997,6 +997,6 @@ dialog input[aria-invalid="true"] {
   text-align: left;
 }
 
-.result tr[data-verdict="failed"] strong {
+.result [data-verdict="failed"] strong {
   color: var(--warning);
 }
