@@ -65,6 +65,16 @@ class Lab:
     def start(self, *arguments):
         return subprocess.Popen([PROGRAM, *arguments], cwd=self.folder, env=self.environment)
 
+    def wait_for_service(self):
+        address = ("127.0.0.1", int(self.environment["DENLAB_PORT"]))
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return socket.create_connection(address, timeout=1).close()
+            except OSError:
+                assert time.monotonic() < deadline, "the service does not start"
+                time.sleep(0.02)
+
     def run(self, *arguments):
         return subprocess.run(
             [PROGRAM, "--json", *arguments], cwd=self.folder, env=self.environment, capture_output=True, text=True
@@ -196,10 +206,10 @@ def test_switch_off_function_when_the_driver_was_ended(lab, instrument):
 def test_driver_switches_off_without_the_service(lab, instrument):
     """@relation(SAF-009, scope=function)"""
     service = lab.start("serve")
-    deadline = time.monotonic() + 10
-    while lab.run("status").returncode or service.poll() is not None:
-        assert time.monotonic() < deadline
+    # Every other command would start a service itself, which then has the port.
+    lab.wait_for_service()
     lab.switch_on()
+    assert service.poll() is None
     time.sleep(1.5)
     assert instrument.on
     service.kill()
