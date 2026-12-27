@@ -952,6 +952,9 @@ fn print_instrument(view: &InstrumentView) {
         print!(", {}", Watt(watt));
     }
     println!();
+    if let Some(ratings) = &view.ratings {
+        println!("  Ratings:  {ratings}");
+    }
     if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
         println!("  Note:     the output stays on if the connection is lost");
     }

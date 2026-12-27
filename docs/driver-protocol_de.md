@@ -69,6 +69,10 @@ Der Dienst hängt ein weiteres Argument an:
   `switch-off`.
 - **Sollwerte zurücklesen.** Vergleiche sie vor dem Einschalten mit den Werten
   in `SwitchOn` und schalte nicht ein, wenn sie abweichen.
+- **Nenndaten angeben**, wenn du sie kennst: die des Modells in `Hello` und andere
+  in `Connected`, wenn das tatsächliche Gerät abweicht. Der Dienst lehnt dann
+  Sollwerte außerhalb davon ab, auch während jemand einen Test ohne das Gerät
+  bearbeitet.
 - **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.

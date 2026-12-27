@@ -130,8 +130,20 @@ impl Simulated {
 
 impl PowerSupply for Simulated {
     const RESOLUTION: (f64, f64) = (0.001, 0.0001);
-    /// It accepts every value.
+    /// It accepts every value within its ratings.
     const CHECKS_VALUES: bool = true;
+
+    /// @relation(INS-019, scope=function)
+    fn ratings(config: &Config) -> Option<pb::Ratings> {
+        let ratings = config.simulation.ratings.as_ref()?;
+        Some(pb::Ratings {
+            min_volt: Some(0.0),
+            max_volt: ratings.voltage.map(|v| v.0),
+            max_ampere: ratings.current.map(|a| a.0),
+            max_watt: ratings.power.map(|w| w.0),
+            limits_power: false,
+        })
+    }
 
     fn connect(config: &Config) -> Result<(Self, pb::Connected), Failure> {
         let simulated = Self {
@@ -234,6 +246,7 @@ fn info() -> pb::Connected {
         model: "Simulated power supply".into(),
         serial_number: String::new(),
         output_stays_on: true,
+        ratings: None,
     }
 }
 

@@ -188,6 +188,25 @@ pub struct Simulation {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Ohm")]
     pub load: Option<Ohm>,
+    /// Ratings of the instrument. It accepts every value if not stated.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SimulatedRatings")]
+    pub ratings: Option<SimulatedRatings>,
+}
+
+/// Highest values of a simulated instrument. One that is not stated is unknown.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct SimulatedRatings {
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub voltage: Option<Volt>,
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ampere")]
+    pub current: Option<Ampere>,
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Watt")]
+    pub power: Option<Watt>,
 }
 
 impl<'de> Deserialize<'de> for Driver {

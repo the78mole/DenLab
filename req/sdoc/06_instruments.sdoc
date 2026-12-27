@@ -431,7 +431,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4ad541874d4e44d6a15e3dd6d083695f
 UID: INS-017
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Several outputs of a power supply
 STATEMENT: >>>
@@ -450,7 +450,7 @@ Aussage: Die Geräteklasse ``PowerSupply`` muss Geräte mit einem oder mehreren 
 
 Begründung: Viele Labornetzteile haben zwei oder drei Ausgänge. Ein Gerät mit einem Ausgang bleibt so einfach wie bisher.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -459,7 +459,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2dcf114e693a4491a41be01b09765847
 UID: INS-018
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Outputs with a fixed voltage
 STATEMENT: >>>
@@ -478,7 +478,7 @@ Aussage: Die Geräteklasse ``PowerSupply`` muss Ausgänge unterstützen, deren S
 
 Begründung: Viele Netzteile haben einen zusätzlichen Ausgang für Logikschaltungen, zum Beispiel mit 5 V. Bei manchen wählt ein Schalter am Gerät die Spannung.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -487,7 +487,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 860602d7d8c64872b4eda367f42fc759
 UID: INS-019
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Ratings reported by the driver
 STATEMENT: >>>
@@ -506,7 +506,7 @@ Aussage: Ein Treiber für ein Netzteil oder eine Source-Measure-Unit muss dessen
 
 Begründung: Die Weboberfläche kann dann nur mögliche Werte anbieten, und Tests lassen sich ohne das Gerät bearbeiten ([LINK: INS-014]). Die Nenndaten gehören auch zu den Fähigkeiten nach [LINK: MOD-008]. [LINK: INS-013] bleibt für Regeln, die ein Bereich nicht ausdrücken kann, zum Beispiel weniger Strom bei hoher Spannung.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -517,7 +517,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 26b1e0d2b93f420ba062615053be9eda
 UID: INS-020
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Sign of voltage and current
 STATEMENT: >>>
@@ -536,7 +536,7 @@ Aussage: Eine Spannung muss positiv sein, wenn die Klemme ``+`` des Ausgangs das
 
 Begründung: Ein negativer Wert würde jede Prüfung auf Werte über einer Grenze bestehen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -545,7 +545,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 270e6af2831548299d61daffd87c8ab3
 UID: INS-021
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Coupled outputs
 STATEMENT: >>>
@@ -564,7 +564,7 @@ Aussage: Ein Treiber muss angeben, ob er erkennen kann, dass Ausgänge seines Ge
 
 Begründung: Bei gekoppelten Ausgängen ändert ein Sollwert für einen Ausgang auch einen anderen. Dessen Grenzen würden nicht geprüft.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -573,7 +573,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2defbbcb4dff4fa1bc79deb93f6c6c77
 UID: INS-022
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Source measure units
 STATEMENT: >>>
@@ -592,7 +592,7 @@ Aussage: DenLab muss eine Geräteklasse ``SourceMeasureUnit`` für Geräte haben
 
 Begründung: Eine Source-Measure-Unit (SMU) arbeitet meist in vier Quadranten. Mit ihr kann ein Test einen Akku nachbilden, der geladen und entladen wird, oder eine Verpolung. Auch bipolare Netzteile und Geräte mit zwei Quadranten gehören zu dieser Klasse. Die Unterklasse ist das Gerät mit mehr Fähigkeiten, damit ein Treiber für ein einfaches Netzteil nichts von negativen Spannungen und Sollströmen wissen muss. Die Nennwerte beim Abgeben und Aufnehmen können verschieden sein: Eine Variante des NI PXIe-4139 gibt 20 W ab und nimmt 12 W auf.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -601,7 +601,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f01e9efd797a4d23a50bf2711349d9ba
 UID: INS-023
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Set a voltage or a current
 STATEMENT: >>>
@@ -620,7 +620,7 @@ Aussage: Der Nutzer muss für jeden Ausgang einer Source-Measure-Unit wählen k�
 
 Begründung: Ein Sollstrom wird gebraucht, um einen Akku zu laden und zu entladen, kleine Widerstände zu messen und Dioden zu prüfen. Pulse, im Gerät ablaufende Sequenzen und das Aufzeichnen mit seiner vollen Abtastrate sind noch nicht enthalten.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -629,7 +629,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5d866581e75048e48221db25f6fabff4
 UID: INS-024
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Settings for measuring
 STATEMENT: >>>
@@ -648,7 +648,7 @@ Aussage: Der Nutzer muss lokales oder entferntes Messen der Spannung (vier Leitu
 
 Begründung: Eine Source-Measure-Unit wählt man wegen ihrer genauen Messungen. Diese hängen von den Einstellungen ab. Beim entfernten Messen mit offener Messleitung kann die Spannung am Prüfling zu hoch sein.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

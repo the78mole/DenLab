@@ -119,6 +119,7 @@ def test_operated_with_the_command_line(lab, instrument):
     view = lab.ok("status", "supply")
     assert view["connection"] == "connected", view
     assert view["info"]["model"] == "DPS-150"
+    assert view["ratings"]["max_watt"] == 150
     # The values that were on the instrument before are above the limits.
     assert lab.run("on", "supply").returncode == 4
     lab.switch_on()
@@ -152,19 +153,46 @@ def test_values_are_checked_without_setting_them(tmp_path, instrument, connected
     setup["connections"]["ground"] = ["supply.-", "other.-", "dut.GND"]
     file.write_text(json.dumps(setup))
 
-    def check(**changed):
+    def check(signals="AB", **changed):
         on = {"at": "0 s", "voltage": "5 V", "current_limit": "1 A", "output": True}
         events = [on, {"at": "1 s", **changed}]
-        signals = {hi: {"type": "dc_supply", "hi": f"dut.{hi}", "lo": "dut.GND", "events": events} for hi in "AB"}
+        signals = {hi: {"type": "dc_supply", "hi": f"dut.{hi}", "lo": "dut.GND", "events": events} for hi in signals}
         return lab.check({"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": signals}]})
 
     try:
         lab.ok("status")
         assert check(voltage="30 V") == {"problem": None, "unchecked": ["other"]}
         reason = 'step "On": signal "A": at 1 s: supply: 31 V is more than the 30 V of the instrument'
-        assert check(voltage="31 V") == {"problem": reason, "unchecked": ["other"]}
+        assert check("A", voltage="31 V") == {"problem": reason, "unchecked": []}
+        # The service knows the ratings, also if the driver cannot check values.
+        # @relation(INS-019, scope=line)
+        only_other = check("B", voltage="31 V")
+        assert "other: 31 V is more than the 30 V" in only_other["problem"]
+        assert only_other["unchecked"] == ["other"]
         assert "6 A is more than the 5.1 A" in check(current_limit="6 A")["problem"]
         assert not [entry for entry in instrument.received if entry[0] == SET]
+    finally:
+        lab.run("stop")
+
+
+def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
+    """@relation(INS-019, scope=function)"""
+    variant = tmp_path / "variant.py"
+    variant.write_text(
+        "from dataclasses import replace\n"
+        "from denlab_drivers.driver import Ratings, main\n"
+        "from denlab_drivers.fnirsi_dps_150 import Dps150\n"
+        "class Variant(Dps150):\n"
+        "    def connect(self):\n"
+        "        return replace(super().connect(), ratings=Ratings(max_volt=4.0))\n"
+        "main(Variant)\n"
+    )
+    lab = Lab(tmp_path, instrument.port, [sys.executable, str(variant)])
+    try:
+        ratings = lab.ok("status", "supply")["ratings"]
+        assert (ratings["max_volt"], ratings["max_watt"]) == (4.0, None)
+        lab.ok("set", "supply", "--voltage", "4 V")
+        assert lab.run("set", "supply", "--voltage", "5 V").returncode == 4
     finally:
         lab.run("stop")
 

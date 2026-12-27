@@ -449,7 +449,7 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 impl Service {
     /// Checks a test without setting anything on an instrument.
     ///
-    /// @relation(TST-034, TST-035, scope=function)
+    /// @relation(TST-034, TST-035, INS-019, scope=function)
     pub async fn check_test(&self, test: &Test) -> TestCheck {
         let setup = &self.setup.setup;
         if let Err(problem) = test.check(setup) {
@@ -463,10 +463,24 @@ impl Service {
             .into_iter()
             .map(|(name, places)| async move {
                 let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
-                (name, places, self.check_values(name, &values).await)
+                let ratings = self.ratings(name).await;
+                (
+                    name,
+                    places,
+                    ratings,
+                    self.check_values(name, &values).await,
+                )
             });
         let (mut problem, mut unchecked) = (None, Vec::new());
-        for (name, places, reasons) in join_all(checks).await {
+        for (name, places, ratings, reasons) in join_all(checks).await {
+            // Also if the driver cannot check values itself.
+            problem = problem.or_else(|| {
+                let ratings = ratings?;
+                places.iter().find_map(|(place, values)| {
+                    let reason = ratings.check(values.volt, values.ampere).err()?;
+                    Some(format!("{place}: {name}: {reason}"))
+                })
+            });
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
                 continue;

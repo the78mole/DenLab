@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 PROTOCOL_VERSION = 1
@@ -40,12 +40,33 @@ class Lost(Exception):
 
 
 @dataclass
+class Ratings:
+    """What the output can do, in volts, amperes and watts. ``None``: unknown.
+
+    The service rejects set values outside the ratings.
+
+    @relation(INS-019, scope=class)
+    """
+
+    min_volt: float | None = None
+    max_volt: float | None = None
+    max_ampere: float | None = None
+    max_watt: float | None = None
+    #: The instrument itself keeps the power below ``max_watt``, for example by
+    #: lowering the voltage. Switching off because of too much power does not
+    #: count.
+    limits_power: bool = False
+
+
+@dataclass
 class Info:
     manufacturer: str
     model: str
     serial_number: str = ""
     #: The output stays on if the driver loses the connection (SAF-015).
     output_stays_on: bool = True
+    #: Ratings of this instrument. If None, those of the model apply.
+    ratings: Ratings | None = None
 
 
 @dataclass
@@ -112,6 +133,15 @@ class PowerSupply:
         @relation(INS-013, scope=function)
         """
         raise NotImplementedError
+
+    def ratings(self) -> Ratings | None:
+        """Ratings of the model, or None if they are unknown.
+
+        It runs before :meth:`connect` and must not use the instrument.
+
+        @relation(INS-019, scope=function)
+        """
+        return None
 
     def connect(self) -> Info:
         """Opens the connection without changing anything on the instrument."""
@@ -290,6 +320,9 @@ class Runner:
             )
         }
 
+    def ratings(self, ratings: Ratings | None) -> Any:
+        return None if ratings is None else self.pb.Ratings(**asdict(ratings))
+
     def operate(self, welcome_id: int) -> None:
         """Thread of the instrument."""
         answers = self.context.socket(self.zmq.PUSH)
@@ -305,6 +338,7 @@ class Runner:
             model=info.model,
             serial_number=info.serial_number,
             output_stays_on=info.output_stays_on,
+            ratings=self.ratings(info.ratings),
         )
         answers.send(self.message(welcome_id, connected=connected))
         while True:
@@ -332,6 +366,7 @@ class Runner:
             protocol_version=PROTOCOL_VERSION,
             instrument_class="PowerSupply",
             checks_values=type(self.driver).check is not PowerSupply.check,
+            ratings=self.ratings(self.driver.ratings()),
         )
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()

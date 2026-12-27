@@ -249,7 +249,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a5c37f35086840d093e94151085c3c27
 UID: MOD-014
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Outputs in the setup
 STATEMENT: >>>
@@ -268,7 +268,7 @@ Aussage: Der Aufbau muss die Ausgänge eines Geräts nennen, die er verwendet. J
 
 Begründung: DenLab kann die Netze und Grenzen in einer Aufbaudatei dann prüfen, ohne das Programm eines Treibers zu starten. Der Vergleich mit den Ausgängen des Geräts braucht den Treiber ([LINK: INS-019]). Bestehende Aufbauten bleiben gültig.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
