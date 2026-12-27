@@ -305,7 +305,7 @@ STATEMENT: >>>
 After "All Outputs Off", the outputs of every driver on the computer of the service must be switched off within 200 ms. If a driver does not respond, its outputs must be switched off within 500 ms.
 <<<
 RATIONALE: >>>
-"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. Both still have to be measured with the EA-PS 2084-10B.
+"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. Both still have to be measured with a real FNIRSI DPS-150.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
@@ -316,7 +316,7 @@ COMMENT: >>>
 
 Aussage: Nach „All Outputs Off“ müssen die Ausgänge jedes Treibers auf dem Rechner des Dienstes innerhalb von 200 ms abgeschaltet sein. Antwortet ein Treiber nicht, müssen seine Ausgänge innerhalb von 500 ms abgeschaltet sein.
 
-Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch am EA-PS 2084-10B zu messen.
+Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch an einem echten FNIRSI DPS-150 zu messen.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<

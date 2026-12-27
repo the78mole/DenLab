@@ -245,21 +245,21 @@ RELATIONS:
 MID: 4e6d84f362ce423186c8dc40404a5123
 UID: INS-010
 STATUS: Agreed
-STAGE: Base
+STAGE: Later
 TITLE: Driver for EA-PS 2084-10B
 STATEMENT: >>>
 DenLab must contain a driver for the power supply EA-PS 2084-10B. It must set voltage and current, switch the output and read measurements and status.
 <<<
 ORIGIN: Brainstorming BS-10
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026. Moved to the stage Later on 27.12.2026: the78mole decided to use the FNIRSI DPS-150 ([LINK: INS-015]) in its place for now.
 <<<
 COMMENT: >>>
 [DE] Treiber für EA-PS 2084-10B
 
 Aussage: DenLab muss einen Treiber für das Netzteil EA-PS 2084-10B enthalten. Er muss Spannung und Strom einstellen, den Ausgang schalten sowie Messwerte und Status lesen.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt. Am 27.12.2026 auf die Stufe Later verschoben: the78mole hat entschieden, zunächst das FNIRSI DPS-150 ([LINK: INS-015]) an seiner Stelle zu verwenden.
 <<<
 RELATIONS:
 - TYPE: Parent
