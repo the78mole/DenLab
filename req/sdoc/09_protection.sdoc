@@ -409,6 +409,202 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: 6b6ce77451744a93b13bbf9d314f8d72
+UID: SAF-016
+STATUS: Proposed
+STAGE: Later
+TITLE: Switch off the whole instrument
+STATEMENT: >>>
+When DenLab or a driver switches off outputs according to [LINK: SAF-004], [LINK: SAF-007], [LINK: SAF-008], [LINK: SAF-009], [LINK: SAF-010], [LINK: SAF-013] or [LINK: TST-008], it must switch off all remotely switchable outputs of the instruments concerned, including those that the setup does not name.
+<<<
+RATIONALE: >>>
+Somebody may have switched on an output on the instrument itself. When in doubt, off is the safer state.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Das ganze Gerät abschalten
+
+Aussage: Schalten DenLab oder ein Treiber Ausgänge nach [LINK: SAF-004], [LINK: SAF-007], [LINK: SAF-008], [LINK: SAF-009], [LINK: SAF-010], [LINK: SAF-013] oder [LINK: TST-008] ab, müssen sie alle fernschaltbaren Ausgänge der betroffenen Geräte abschalten, auch solche, die der Aufbau nicht nennt.
+
+Begründung: Jemand kann einen Ausgang am Gerät selbst eingeschaltet haben. Im Zweifel ist ausgeschaltet der sicherere Zustand.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: fa78b3f1e11c473897e64b2a7ee0ce96
+UID: SAF-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs that only switch together
+STATEMENT: >>>
+If an instrument can only switch several outputs together, its driver must state this. DenLab must only switch on such outputs if the setup names all of them and the set values of all of them are within their limits. It must show the user which outputs are switched together.
+<<<
+RATIONALE: >>>
+Otherwise, switching on one output would put an unchecked voltage on another one.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge, die nur gemeinsam schalten
+
+Aussage: Kann ein Gerät mehrere Ausgänge nur gemeinsam schalten, muss sein Treiber das angeben. DenLab darf solche Ausgänge nur einschalten, wenn der Aufbau alle nennt und die Sollwerte aller innerhalb ihrer Grenzen liegen. Es muss dem Nutzer zeigen, welche Ausgänge gemeinsam schalten.
+
+Begründung: Sonst würde das Einschalten eines Ausgangs eine ungeprüfte Spannung an einen anderen legen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 86cdf2b8b89a480c96b7e8aaceb19183
+UID: SAF-018
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs that cannot be switched remotely
+STATEMENT: >>>
+If DenLab cannot switch an output, the driver must state this. DenLab must always show such an output as not switchable and possibly on. "All Outputs Off" must report it separately and never as switched off. A test must not use it as a signal. The requirements for switching off, such as [LINK: SAF-004], [LINK: SAF-009], [LINK: SAF-012] and [LINK: SAF-013], only apply to outputs that DenLab can switch.
+<<<
+RATIONALE: >>>
+The user must know which voltages stay on and be able to provide a switch in hardware.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nicht fernschaltbare Ausgänge
+
+Aussage: Kann DenLab einen Ausgang nicht schalten, muss der Treiber das angeben. DenLab muss einen solchen Ausgang immer als nicht schaltbar und möglicherweise eingeschaltet zeigen. "All Outputs Off" muss ihn getrennt melden und nie als abgeschaltet. Ein Test darf ihn nicht als Signal verwenden. Die Anforderungen zum Abschalten, etwa [LINK: SAF-004], [LINK: SAF-009], [LINK: SAF-012] und [LINK: SAF-013], gelten nur für Ausgänge, die DenLab schalten kann.
+
+Begründung: Der Nutzer muss wissen, welche Spannungen anliegen bleiben, und einen Schalter in Hardware vorsehen können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: d142609895524c4c83957b546c98da96
+UID: SAF-019
+STATUS: Proposed
+STAGE: Later
+TITLE: Fixed values above the limit
+STATEMENT: >>>
+DenLab must not switch on an output with a fixed voltage above its limit. If the output can have several voltages and the instrument does not report the selected one, the highest one must count. The same must apply to an output whose current or power neither a set value nor a threshold of the instrument can keep within the limit: its highest value according to [LINK: INS-019] must count, and an unknown one must count as above the limit. If DenLab cannot switch such an output, it must show a clear warning as long as the setup is loaded.
+<<<
+RATIONALE: >>>
+The user cannot lower such a value in DenLab, and a switch on the instrument may be in the wrong position.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Feste Werte über der Grenze
+
+Aussage: DenLab darf einen Ausgang nicht einschalten, dessen feste Spannung über seiner Grenze liegt. Kann der Ausgang mehrere Spannungen haben und meldet das Gerät die gewählte nicht, muss die höchste zählen. Dasselbe muss für einen Ausgang gelten, dessen Strom oder Leistung weder ein Sollwert noch eine Schwelle des Geräts innerhalb der Grenze halten kann: Sein höchster Wert nach [LINK: INS-019] muss zählen, und ein unbekannter muss als über der Grenze zählen. Kann DenLab einen solchen Ausgang nicht schalten, muss es deutlich warnen, solange der Aufbau geladen ist.
+
+Begründung: Der Nutzer kann einen solchen Wert in DenLab nicht verringern, und ein Schalter am Gerät kann falsch stehen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: bf03243b4cd041c298ee479c16567f54
+UID: SAF-025
+STATUS: Proposed
+STAGE: Later
+TITLE: Negative voltage only if the setup allows it
+STATEMENT: >>>
+DenLab must only set a negative voltage on an output if the setup states a limit for negative voltages of this output, and must reject a set voltage beyond this limit. A measured voltage below this limit must count as above the limit. Without such a limit, every measured negative voltage must count so if it exceeds the inaccuracy of the measurement. The limit for the current must apply to both directions, out of ``+`` and into ``+``, unless the setup states a separate one for a direction. DenLab must reject a set current whose absolute value is above the limit for its direction. The limit for the power must apply to delivering and absorbing. The thresholds according to [LINK: SAF-003] must be set for both polarities and both directions, if the instrument has them. Without a limit for negative voltages, the threshold for them must be as close to 0 V as the instrument allows.
+<<<
+RATIONALE: >>>
+A wrong polarity destroys many devices under test. A typing error in the sign must not be enough for that.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Negative Spannung nur, wenn der Aufbau sie erlaubt
+
+Aussage: DenLab darf an einem Ausgang nur dann eine negative Spannung einstellen, wenn der Aufbau für diesen Ausgang eine Grenze für negative Spannungen nennt, und muss eine Sollspannung jenseits dieser Grenze ablehnen. Eine gemessene Spannung unter dieser Grenze muss als über der Grenze zählen. Ohne eine solche Grenze muss jede gemessene negative Spannung so zählen, wenn sie die Messungenauigkeit übersteigt. Die Grenze für den Strom muss für beide Richtungen gelten, aus ``+`` heraus und in ``+`` hinein, wenn der Aufbau für eine Richtung keine eigene nennt. DenLab muss einen Sollstrom ablehnen, dessen Betrag über der Grenze für seine Richtung liegt. Die Grenze für die Leistung muss für das Abgeben und das Aufnehmen gelten. Die Schwellen nach [LINK: SAF-003] müssen für beide Polaritäten und beide Richtungen gesetzt werden, wenn das Gerät sie hat. Ohne eine Grenze für negative Spannungen muss die Schwelle dafür so nah an 0 V liegen, wie das Gerät es erlaubt.
+
+Begründung: Eine falsche Polarität zerstört viele Prüflinge. Ein Tippfehler im Vorzeichen darf dafür nicht reichen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 38d78d9520d544b98ac7b81c4ab7e66e
+UID: SAF-026
+STATUS: Proposed
+STAGE: Later
+TITLE: State of an output that is switched off
+STATEMENT: >>>
+The driver must state whether an output that is switched off is disconnected, holds 0 V or behaves in another way, or that this is unknown. If the output is not certainly disconnected, DenLab must show this as long as the setup is loaded, and "All Outputs Off" must report it. If the instrument measures voltage or current at an output that is switched off, DenLab must show them. If an output must not be switched on while an external voltage is applied to it, the driver must state this. DenLab must then refuse to switch on if the voltage measured at the output exceeds the inaccuracy of the measurement. If the instrument does not measure it, DenLab must show the restriction.
+<<<
+RATIONALE: >>>
+Some bipolar power supplies hold 0 V when they are switched off. A connected battery is then short-circuited through the instrument. If the output is disconnected, the voltage of the battery remains at the terminals.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Zustand eines ausgeschalteten Ausgangs
+
+Aussage: Der Treiber muss angeben, ob ein ausgeschalteter Ausgang getrennt ist, 0 V hält oder sich anders verhält, oder dass dies unbekannt ist. Ist der Ausgang nicht sicher getrennt, muss DenLab das anzeigen, solange der Aufbau geladen ist, und "All Outputs Off" muss es melden. Misst das Gerät an einem ausgeschalteten Ausgang Spannung oder Strom, muss DenLab sie zeigen. Darf ein Ausgang nicht eingeschaltet werden, während eine fremde Spannung an ihm anliegt, muss der Treiber das angeben. DenLab muss dann das Einschalten ablehnen, wenn die am Ausgang gemessene Spannung die Messungenauigkeit übersteigt. Misst das Gerät sie nicht, muss DenLab die Einschränkung zeigen.
+
+Begründung: Manche bipolaren Netzteile halten ausgeschaltet 0 V. Ein angeschlossener Akku wird dann über das Gerät kurzgeschlossen. Ist der Ausgang getrennt, bleibt die Spannung des Akkus an den Klemmen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: e96f7a541d8646d7998cc9c1c508f19d
+UID: SAF-027
+STATUS: Proposed
+STAGE: Later
+TITLE: Voltage limit for a set current
+STATEMENT: >>>
+Before DenLab switches on an output with a set current, the driver must set the voltage limits of the instrument for both polarities within the limits in the setup and read them back. Without a limit for negative voltages in the setup, the negative voltage limit must be 0 V, or differ from it only by the inaccuracy of the instrument. If the instrument cannot set these limits, for example because it only has one limit for both polarities, DenLab must refuse to switch on. DenLab must also reject a voltage limit outside the limits in the setup while the output is on. DenLab must show that the voltage can rise to its limit if nothing is connected.
+<<<
+RATIONALE: >>>
+With a set current and an open circuit, the voltage always rises to its limit. If the set current is negative, it can also become negative and reverse the polarity at the device under test. Some instruments only have one voltage limit for both polarities.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Spannungsgrenze bei einem Sollstrom
+
+Aussage: Bevor DenLab einen Ausgang mit einem Sollstrom einschaltet, muss der Treiber die Spannungsgrenzen des Geräts für beide Polaritäten innerhalb der Grenzen im Aufbau einstellen und zurücklesen. Ohne eine Grenze für negative Spannungen im Aufbau muss die negative Spannungsgrenze 0 V sein oder darf nur um die Ungenauigkeit des Geräts davon abweichen. Kann das Gerät diese Grenzen nicht einstellen, zum Beispiel weil es nur eine Grenze für beide Polaritäten hat, muss DenLab das Einschalten ablehnen. DenLab muss eine Spannungsgrenze außerhalb der Grenzen im Aufbau auch bei eingeschaltetem Ausgang ablehnen. DenLab muss zeigen, dass die Spannung bis zu ihrer Grenze steigen kann, wenn nichts angeschlossen ist.
+
+Begründung: Bei einem Sollstrom und offenem Stromkreis steigt die Spannung immer bis zu ihrer Grenze. Ist der Sollstrom negativ, kann sie auch negativ werden und den Prüfling verpolen. Manche Geräte haben nur eine Spannungsgrenze für beide Polaritäten.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 95c244dd177e4209a9bf3e978cff35f1
 UID: SAF-020
 STATUS: Implemented
