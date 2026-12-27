@@ -42,6 +42,7 @@ export function App() {
         <h1>DenLab</h1>
         {service && (
           <p>
+            {setup?.station.name && <strong>{setup.station.name} </strong>}
             {service.setup}
             {service.setup_changed &&
               " (changed since the start of the service, restart it to apply)"}

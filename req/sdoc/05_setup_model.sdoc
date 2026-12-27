@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7ba6ce75088b4df3bafcadf020583fef
 UID: MOD-003
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Parts as in ATML
 STATEMENT: >>>
@@ -99,7 +99,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 91c4f1f833bd4551a75cfef55743fbdc
 UID: MOD-004
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Small setups stay small
 STATEMENT: >>>

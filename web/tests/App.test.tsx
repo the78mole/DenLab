@@ -22,6 +22,8 @@ class FakeSocket {
   }
 }
 
+const parts = { station: { name: "" }, adapter: { name: "" } };
+
 const STATE: SupplyState = {
   time: "2026-12-26T21:00:00.000Z",
   output_on: false,
@@ -79,7 +81,7 @@ const enter = (name: string, value: string) =>
 beforeEach(() => {
   FakeSocket.all = [];
   requests = [];
-  setup = { dut: { name: "" }, connections: {} };
+  setup = { ...parts, dut: { name: "" }, connections: {} };
   recordings = { running: null, recordings: [] };
   recording = null;
   answer = () => Response.json({});
@@ -318,6 +320,7 @@ function withLayout() {
 test("the test bench shows and operates the setup", async () => {
   withLayout();
   setup = {
+    ...parts,
     dut: { name: "Board" },
     connections: { vin: ["supply.+", "dut.VIN"], gnd: ["supply.-", "dut.GND"] },
   };
@@ -354,7 +357,7 @@ test("the test bench shows and operates the setup", async () => {
 /** @relation(SAF-015, scope=function) */
 test("a device on the bench shows that its output stays on", async () => {
   withLayout();
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   const info = { ...supply().info!, output_stays_on: true };
   // Also next to another message.
@@ -368,7 +371,7 @@ test("a double click opens all settings of a device", async () => {
   HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) {
     this.open = true;
   };
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   send(supply());
   const device = await screen.findByRole("article", { name: "supply" });
@@ -383,7 +386,7 @@ test("a double click opens all settings of a device", async () => {
 
 test("all views share what is entered", async () => {
   withLayout();
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   send(supply(), supply({}, { name: "second" }));
   await screen.findByRole("article", { name: "supply" });
@@ -400,6 +403,26 @@ test("all views share what is entered", async () => {
   expect(on("supply").disabled).toBe(true);
   expect(volt("second").value).toBe("5");
   expect(on("second").disabled).toBe(false);
+});
+
+/** @relation(MOD-003, MOD-010, scope=function) */
+test("the test bench shows station and test adapter", async () => {
+  withLayout();
+  setup = {
+    station: { name: "Bench 2" },
+    adapter: { name: "Needle bed" },
+    dut: { name: "Board" },
+    connections: { vin: ["supply.+", "adapter.X1", "adapter.P7", "dut.VIN"] },
+  };
+  render(<App />);
+  send(supply({ output_on: true, volt: 5, ampere: 0.5 }));
+  const adapter = await screen.findByRole("article", { name: "Test adapter" });
+  within(adapter).getByText("Needle bed");
+  within(adapter).getByText("X1 – P7");
+  screen.getByText("Bench 2");
+  // The adapter does not hide which outputs reach the device under test.
+  const dut = screen.getByRole("article", { name: "Device under test" });
+  within(dut).getByText("supply: 5.00 V, 0.500 A");
 });
 
 test("without the connections the panels stay and tell why", async () => {

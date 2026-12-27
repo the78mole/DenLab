@@ -4,8 +4,15 @@
   "description": "Setup of a test station for DenLab, in YAML or JSON.",
   "type": "object",
   "properties": {
+    "adapter": {
+      "description": "The test adapter between the instruments and the device under test.",
+      "$ref": "#/$defs/Adapter",
+      "default": {
+        "name": ""
+      }
+    },
     "connections": {
-      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument or \"dut.VIN\" for the device under test.",
+      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument, \"adapter.X1\" for the test adapter or\n\"dut.VIN\" for the device under test.",
       "type": "object",
       "additionalProperties": {
         "type": "array",
@@ -34,9 +41,19 @@
       "minProperties": 1,
       "propertyNames": {
         "not": {
-          "const": "dut"
+          "enum": [
+            "dut",
+            "adapter"
+          ]
         },
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      }
+    },
+    "station": {
+      "description": "The test station: the place with the instruments.",
+      "$ref": "#/$defs/Station",
+      "default": {
+        "name": ""
       }
     }
   },
@@ -45,6 +62,18 @@
     "instruments"
   ],
   "$defs": {
+    "Adapter": {
+      "description": "The test adapter, such as a needle bed or a cable harness. Its terminals are\nthose that a net names. It only passes signals on.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name to show, such as \"Needle bed revision B\".",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    },
     "Ampere": {
       "description": "Value with the unit A, such as \"500 mA\"",
       "type": "string",
@@ -198,6 +227,18 @@
         "load": {
           "description": "Resistance of the load at the output. No load if not stated.",
           "$ref": "#/$defs/Ohm"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Station": {
+      "description": "The test station.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name to show, such as \"Bench 2\".",
+          "type": "string",
+          "default": ""
         }
       },
       "additionalProperties": false

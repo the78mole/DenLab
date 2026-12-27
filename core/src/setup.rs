@@ -1,6 +1,6 @@
 //! The setup file: which instruments there are and what their limits are.
 //!
-//! @relation(MOD-001, MOD-004, scope=file)
+//! @relation(MOD-001, MOD-003, MOD-004, scope=file)
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -21,15 +21,22 @@ pub const DEFAULT_VOLTAGE_LIMIT: Volt = Volt(60.0);
 #[serde(deny_unknown_fields)]
 #[schemars(title = "DenLab setup")]
 pub struct Setup {
+    /// The test station: the place with the instruments.
+    #[serde(default)]
+    pub station: Station,
     /// The instruments by name.
     #[serde(deserialize_with = "unique_instruments")]
-    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$", "not": {"const": "dut"}}))]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$", "not": {"enum": ["dut", "adapter"]}}))]
     pub instruments: BTreeMap<String, Instrument>,
+    /// The test adapter between the instruments and the device under test.
+    #[serde(default)]
+    pub adapter: Adapter,
     /// The device under test.
     #[serde(default)]
     pub dut: Dut,
     /// Nets by name. A net joins two or more terminals, each written as
-    /// "supply.+" for an instrument or "dut.VIN" for the device under test.
+    /// "supply.+" for an instrument, "adapter.X1" for the test adapter or
+    /// "dut.VIN" for the device under test.
     // @relation(MOD-007, scope=line)
     #[serde(default)]
     #[schemars(extend("additionalProperties" = {
@@ -37,6 +44,23 @@ pub struct Setup {
         "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*\\.\\S"}
     }))]
     pub connections: BTreeMap<String, Vec<String>>,
+}
+
+/// The test station.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Station {
+    /// Name to show, such as "Bench 2".
+    pub name: String,
+}
+
+/// The test adapter, such as a needle bed or a cable harness. Its terminals are
+/// those that a net names. It only passes signals on.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Adapter {
+    /// Name to show, such as "Needle bed revision B".
+    pub name: String,
 }
 
 /// The device under test. Its terminals are those that a net names.
@@ -49,6 +73,8 @@ pub struct Dut {
 
 /// Name of the device under test in a net.
 const DUT: &str = "dut";
+/// Name of the test adapter in a net.
+const ADAPTER: &str = "adapter";
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -282,6 +308,9 @@ impl<T> serde::de::Visitor<'_> for NewName<'_, T> {
         if name == DUT {
             return Err(E::custom("\"dut\" is the device under test"));
         }
+        if name == ADAPTER {
+            return Err(E::custom("\"adapter\" is the test adapter"));
+        }
         if self.0.contains_key(name) {
             return Err(E::custom(format!("the name \"{name}\" is used twice")));
         }
@@ -413,7 +442,7 @@ impl serde::de::Visitor<'_> for Terminal<'_, '_> {
             )));
         };
         let net = nets.names.last().expect("the name comes first").clone();
-        if owner != DUT {
+        if owner != DUT && owner != ADAPTER {
             let Some(instrument) = nets.instruments.get(owner) else {
                 return Err(E::custom(format!("there is no instrument \"{owner}\"")));
             };
@@ -532,6 +561,23 @@ mod tests {
         assert_eq!(supply.limits.current, Some(Ampere(0.5)));
     }
 
+    /// @relation(MOD-003, MOD-004, scope=function)
+    #[test]
+    fn all_parts_fit_in_one_file() {
+        let setup = read(
+            "station: {name: Bench 2}\n\
+             instruments:\n  supply: {class: PowerSupply, driver: simulated}\n\
+             adapter: {name: Needle bed}\n\
+             dut: {name: Board}\n\
+             connections:\n  vin: [supply.+, adapter.X1, adapter.P7, dut.VIN]\n",
+        )
+        .unwrap();
+        assert_eq!(setup.station.name, "Bench 2");
+        assert_eq!(setup.adapter.name, "Needle bed");
+        assert_eq!(setup.dut.name, "Board");
+        assert_eq!(setup.connections["vin"][1], "adapter.X1");
+    }
+
     /// @relation(MOD-007, scope=function)
     #[test]
     fn nets_join_terminals() {
@@ -618,6 +664,7 @@ mod tests {
             "instruments: {}",
             "instruments: {Supply: {class: PowerSupply, driver: simulated}}",
             "instruments: {dut: {class: PowerSupply, driver: simulated}}",
+            "instruments: {adapter: {class: PowerSupply, driver: simulated}}",
             "instruments: {../x: {class: PowerSupply, driver: simulated}}",
             "instruments: {supply: {class: Lamp, driver: simulated}}",
             "instruments: {supply: {class: PowerSupply, driver: other}}",
