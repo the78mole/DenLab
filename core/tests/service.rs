@@ -5,7 +5,7 @@
 //! @relation(INS-011, scope=file)
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,7 +37,11 @@ fn free_port() -> u16 {
         // Other processes run tests at the same time.
         let next = std::process::id().wrapping_mul(8) + NEXT.fetch_add(1, Ordering::Relaxed);
         let port = 20_000 + (next % 12_000) as u16;
-        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+        // Not with a listener of our own: macOS cannot create one that a
+        // process started at the same moment does not inherit. That process
+        // would keep the port open, but never answer.
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
             return port;
         }
     }
