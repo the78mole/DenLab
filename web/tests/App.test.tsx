@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../src/App";
-import { STALE_AFTER, type Instrument, type SupplyState } from "../src/service";
+import { STALE_AFTER, type Instrument, type Recording, type SupplyState } from "../src/service";
 
 /** Service that the test plays. */
 class FakeSocket {
@@ -60,11 +60,13 @@ function supply(
 /** Requests to change something, and what the service answers to them. */
 let requests: [string, unknown][];
 let setup: object;
+let recordings: object;
+let recording: Recording | null;
 let answer: () => Promise<Response> | Response;
 
 const send = (...instruments: Instrument[]) =>
   act(() =>
-    FakeSocket.all.at(-1)!.onmessage!({ data: JSON.stringify({ instruments }) }),
+    FakeSocket.all.at(-1)!.onmessage!({ data: JSON.stringify({ instruments, recording }) }),
   );
 const button = (name: string) =>
   screen.getByRole<HTMLButtonElement>("button", { name });
@@ -78,11 +80,16 @@ beforeEach(() => {
   FakeSocket.all = [];
   requests = [];
   setup = { dut: { name: "" }, connections: {} };
+  recordings = { running: null, recordings: [] };
+  recording = null;
   answer = () => Response.json({});
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", async (address: URL, options: RequestInit) => {
     if (address.pathname === "/api/v1/service") {
       return Response.json({ version: "1", setup: "/lab.yaml", setup_changed: true });
+    }
+    if (address.pathname === "/api/v1/recordings") {
+      return Response.json(recordings);
     }
     if (address.pathname === "/api/v1/setup") {
       return "error" in setup
@@ -402,4 +409,50 @@ test("without the connections the panels stay and tell why", async () => {
   await screen.findByText("The test bench is not available: broken");
   expect(button("Test bench").disabled).toBe(true);
   screen.getByRole("region", { name: "supply" });
+});
+
+/** @relation(OPS-006, scope=function) */
+test("a recording is started, shown and ended", async () => {
+  render(<App />);
+  send(supply());
+  await click("Record");
+  expect(requests).toEqual([["POST /api/v1/recordings/start", null]]);
+  recording = {
+    id: "20261227-000000",
+    started: new Date(Date.now() - 62_000).toISOString(),
+    error: null,
+  };
+  send(supply());
+  screen.getByText(/^Stop 1:0[2-3]$/);
+  answer = () =>
+    Response.json({ error: { message: "it is not complete" } }, { status: 502 });
+  await click("Stop recording");
+  expect(requests[1]).toEqual(["POST /api/v1/recordings/stop", null]);
+  expect(screen.getByRole("alert").textContent).toBe("it is not complete");
+  recording = { ...recording, error: "disk full" };
+  send(supply());
+  screen.getByText(/Nothing is recorded any more: disk full/);
+});
+
+/** @relation(OPS-006, scope=function) */
+test("recordings can be downloaded", async () => {
+  recordings = {
+    running: { id: "3" },
+    recordings: ["3", "2", "1"].map((id) => ({
+      id,
+      started: "2026-12-27T00:00:00.000Z",
+      stopped: id === "1" ? "2026-12-27T01:02:03.000Z" : null,
+      size: 1500,
+    })),
+  };
+  render(<App />);
+  send(supply());
+  await click("Recordings");
+  const cells = screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[1]!.textContent);
+  expect(cells).toEqual(["running", "interrupted", "1:02:03"]);
+  const link = screen.getByRole("link", { name: "Download 1 as CSV" });
+  expect(link.getAttribute("href")).toBe("api/v1/recordings/1/csv");
 });

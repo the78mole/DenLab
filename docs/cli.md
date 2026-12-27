@@ -32,6 +32,9 @@ denlab stop
 | `denlab on NAME`, `denlab off NAME` | switches the output |
 | `denlab all-off` | switches off all outputs of the setup |
 | `denlab release NAME` | unlocks the controls on the instrument |
+| `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
+| `denlab record list` | shows all recordings |
+| `denlab record export [ID] -o FILE` | writes a recording as CSV or JSON, the newest one without `ID` |
 | `denlab check` | checks the setup file |
 | `denlab schema` | shows the JSON Schema of the setup file |
 | `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
@@ -42,7 +45,7 @@ denlab stop
 | `--json` | | result as JSON |
 | `--setup FILE` | `DENLAB_SETUP` | setup file, otherwise `denlab.yaml` in the current folder |
 | `--port PORT` | `DENLAB_PORT` | port of the service on this computer, otherwise 7370 |
-| | `DENLAB_STATE_DIR` | folder for the log of the service and files of the drivers |
+| | `DENLAB_STATE_DIR` | folder for recordings, the log of the service and files of the drivers |
 
 ## Web UI
 
@@ -62,6 +65,46 @@ double click opens all settings. **Panels** shows a panel for every instrument:
   command is still running.
 - Without a connection to the service, the panels disappear, because the state
   of the outputs is unknown. They come back by themselves.
+
+- **Record** starts a [recording](#recordings), **Recordings** lists all of them
+  with downloads as CSV and JSON.
+
+## Recordings
+
+```sh
+denlab record start
+denlab on supply
+denlab off supply
+denlab record stop
+denlab record export -o test.csv
+```
+
+A recording contains every measurement of all instruments, about 10 per second
+each, and what was done with them, no matter whether on the command line or in
+the web UI. There is one at a time. Stopping the service switches off all
+outputs and then ends the recording.
+
+- **CSV** is a table of the measurements: time in UTC, seconds since the start,
+  instrument, whether the output is on, measured values and set values with the
+  unit in the name of the column, CV or CC, and a protection that has tripped.
+- **JSON** also contains the events, such as `set`, `on`, `off` or
+  `disconnected`, with time, set values and the `result`: `ok`, `failed` with
+  the reason, or `unknown` if the recording ended first. The units are in `units`, and the setup file and the
+  instruments are included.
+- `sha256` of the setup file is the version of the setup. In CSV it is in every
+  row.
+
+![Recordings in the web UI with downloads as CSV and JSON](images/recordings.png)
+
+`export` does not overwrite a file. Without `-o` it writes to the terminal, and
+without `--format` it writes CSV, or JSON if the name of the file ends with
+`.json`.
+
+The service writes each measurement at once, so a recording can also be read
+while it is running or after the service was ended by force. If the computer
+fails, about the last second can be missing. The files are in
+the folder that `denlab record list` shows. One hour takes about 10 MB for each
+instrument. Only your user account can read them. DenLab does not delete recordings, but you can delete the files.
 
 ## Exit codes
 
@@ -154,5 +197,8 @@ and watts.
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
+| `GET /api/v1/recordings` | all recordings and the one that is running |
+| `POST /api/v1/recordings/start`, `/stop` | like the commands |
+| `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
-| `GET /api/v1/live` | WebSocket: sends all instruments after a change, at most every 0.1 s and at least every 0.5 s |
+| `GET /api/v1/live` | WebSocket: sends all instruments and the running recording after a change, at most every 0.1 s and at least every 0.5 s |

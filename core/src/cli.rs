@@ -3,6 +3,8 @@
 //! @relation(OPS-001, OPS-003, INS-002, scope=file)
 
 use std::fmt;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::recording::{self, Format, Running};
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::setup::{self, Class, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
@@ -111,6 +114,9 @@ enum Command {
     AllOff,
     /// Unlock the controls on the instrument
     Release { instrument: String },
+    /// Record the measurements of all instruments and what is done
+    #[command(subcommand)]
+    Record(Record),
     /// Check the setup file
     Check,
     /// Show the JSON Schema of the setup file
@@ -121,6 +127,27 @@ enum Command {
         name: String,
         #[arg(value_parser = ["run", "switch-off"])]
         mode: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum Record {
+    /// Start a recording
+    Start,
+    /// End the recording. Switches nothing.
+    Stop,
+    /// Show all recordings, the newest first
+    List,
+    /// Write a recording as CSV or JSON
+    Export {
+        /// ID as "denlab record list" shows it, otherwise the newest one
+        id: Option<String>,
+        /// Otherwise as the name of the file says, or CSV
+        #[arg(long, value_enum)]
+        format: Option<Format>,
+        /// New file, otherwise the output of this command
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -174,6 +201,7 @@ fn run(cli: &Cli) -> Result<()> {
                 },
             );
         }
+        Command::Record(command) => record(options, &client, command)?,
         Command::Stop => stop(options, &client)?,
         Command::AllOff => {
             // Whatever the setup in this folder is: all outputs off.
@@ -187,6 +215,9 @@ fn run(cli: &Cli) -> Result<()> {
             let status: Status = client.get("/api/v1/status")?;
             show(options, &status, || {
                 println!("Setup: {}", status.service.setup.display());
+                if let Some(recording) = &status.recording {
+                    print_recording("Recording", recording);
+                }
                 status.instruments.iter().for_each(print_instrument);
             });
         }
@@ -282,7 +313,10 @@ fn serve(options: &Options, web: bool) -> Result<()> {
     // Checked here too, for the exit code.
     read_setup(&path)?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| Failure::new(Exit::Other, e))?;
-    match runtime.block_on(crate::api::serve(&path, options.port, state_dir()?, web)) {
+    let result = runtime.block_on(crate::api::serve(&path, options.port, state_dir()?, web));
+    // Otherwise it would wait for a disk that hangs.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    match result {
         Ok(true) => Ok(()),
         Ok(false) => Err(Failure::new(
             Exit::NotCarriedOut,
@@ -309,6 +343,98 @@ fn stop(options: &Options, client: &Client) -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     result
+}
+
+/// Lists and exports without the service, so that no instrument is needed.
+///
+/// @relation(OPS-006, scope=function)
+fn record(options: &Options, client: &Client, command: &Record) -> Result<()> {
+    let folder = recording::folder(&state_dir()?);
+    let unreadable = |e| Failure(Exit::Other, format!("{}: {e}", folder.display()));
+    match command {
+        Record::Start => {
+            client.ensure(options)?;
+            let recording: Running = client.post("/api/v1/recordings/start")?;
+            show(options, &recording, || {
+                print_recording("Recording", &recording)
+            });
+        }
+        Record::Stop => {
+            if client.info()?.is_none() {
+                return Err(Failure::new(Exit::Rejected, "no recording is running"));
+            }
+            let recording: Running = client.post("/api/v1/recordings/stop")?;
+            show(options, &recording, || {
+                print_recording("Recorded", &recording);
+                println!("\"denlab record export\" writes it as CSV or JSON");
+            });
+        }
+        Record::List => {
+            let recordings = recording::list(&folder).map_err(unreadable)?;
+            show(options, &recordings, || {
+                println!("Folder: {}", folder.display());
+                for entry in &recordings {
+                    let stopped = entry.stopped.as_deref();
+                    println!(
+                        "{}: {} to {}, {} kB",
+                        entry.id,
+                        entry.started,
+                        stopped.unwrap_or("? (running or interrupted)"),
+                        entry.size.div_ceil(1000)
+                    );
+                }
+            });
+        }
+        Record::Export { id, format, output } => {
+            let id = match id {
+                Some(id) => id.clone(),
+                None => match recording::list(&folder).map_err(unreadable)?.first() {
+                    Some(newest) => newest.id.clone(),
+                    None => return Err(Failure::new(Exit::Other, "there is no recording")),
+                },
+            };
+            let file = recording::open(&folder, &id).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    let message = format!("there is no recording \"{id}\"");
+                    Failure(Exit::Usage, message)
+                }
+                _ => unreadable(error),
+            })?;
+            let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
+            let format = format.unwrap_or(match output.as_ref().is_some_and(is_json) {
+                true => Format::Json,
+                false => Format::Csv,
+            });
+            export(file, format, output.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
+fn export(recording: File, format: Format, output: Option<&Path>) -> Result<()> {
+    let write = |out: &mut dyn Write| {
+        let mut out = BufWriter::new(out);
+        recording::export(recording, format, &mut out)?;
+        out.flush()
+    };
+    let Some(path) = output else {
+        return match write(&mut std::io::stdout().lock()) {
+            // The program that reads it, such as "head", has seen enough.
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+            result => result.map_err(|e| Failure::new(Exit::Other, e)),
+        };
+    };
+    let failure = |e| Failure(Exit::Other, format!("{}: {e}", path.display()));
+    // Never overwrites measurements.
+    let mut file = File::create_new(path).map_err(failure)?;
+    write(&mut file).map_err(failure)
+}
+
+fn print_recording(what: &str, recording: &Running) {
+    println!("{what}: {} since {}", recording.id, recording.started);
+    if let Some(error) = &recording.error {
+        println!("  WARNING:  nothing is recorded any more: {error}");
+    }
 }
 
 struct Client {
@@ -392,7 +518,7 @@ impl Client {
         let folder = state_dir()?;
         std::fs::create_dir_all(&folder).map_err(error)?;
         let log = folder.join(format!("service-{}.log", options.port));
-        let file = std::fs::File::create(&log).map_err(error)?;
+        let file = File::create(&log).map_err(error)?;
         let mut command = Process::new(std::env::current_exe().map_err(error)?);
         command
             .arg("serve")

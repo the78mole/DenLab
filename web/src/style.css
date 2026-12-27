@@ -98,7 +98,57 @@ button.off {
   margin-left: auto;
 }
 
+/* It has the same width while it is running, so that no button moves. */
+.recorder button {
+  min-width: 8.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recorder .dot {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.5rem;
+  border: 2px solid #d0342c;
+  border-radius: 50%;
+}
+
+.recorder .dot.running {
+  background: #d0342c;
+}
+
+.recordings {
+  grid-column: 1 / -1;
+  max-width: 45rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.recordings th,
+.recordings td {
+  padding: 0.625rem 1rem 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.recordings td:last-child {
+  padding-right: 0;
+}
+
+.recordings a {
+  color: inherit;
+}
+
+.recordings a + a {
+  margin-left: 1rem;
+}
+
+.all-off small {
+  max-width: 14.5rem;
+}
+
 /* Over the page, so that no button moves away under the pointer. */
+.recorder p,
 .all-off p {
   position: absolute;
   top: calc(100% + 0.5rem);
@@ -110,6 +160,11 @@ button.off {
   white-space: pre-line;
   background: var(--panel);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+}
+
+.recorder p {
+  right: auto;
+  left: 1.25rem;
 }
 
 .all-off p:empty {
@@ -315,12 +370,19 @@ form {
 }
 
 .views button {
+  border-radius: 0;
+}
+
+.views button:first-child {
   border-radius: 6px 0 0 6px;
+}
+
+.views button:last-child {
+  border-radius: 0 6px 6px 0;
 }
 
 .views button + button {
   margin-left: -1px;
-  border-radius: 0 6px 6px 0;
 }
 
 .views [aria-pressed="true"] {

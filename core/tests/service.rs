@@ -437,6 +437,149 @@ fn stopping_switches_off() {
     assert!(service.wait().unwrap().success());
 }
 
+/// @relation(OPS-006, scope=function)
+#[test]
+fn recording_contains_measurements_and_actions() {
+    let lab = Lab::new(THREE);
+    let error = lab.fails(4, &["record", "stop"]);
+    assert!(error.contains("no recording is running"), "{error}");
+    lab.ok(&["status"]);
+    let id = lab.ok(&["record", "start"])["id"].clone();
+    let id = id.as_str().unwrap();
+    lab.fails(4, &["record", "start"]);
+    assert_eq!(lab.ok(&["status"])["recording"]["id"], id);
+    lab.switch_on(&["first"]);
+    lab.fails(4, &["set", "second", "--voltage", "61 V"]);
+    std::thread::sleep(Duration::from_secs(1));
+    lab.ok(&["off", "first"]);
+    // One that is still running can be read too.
+    assert_eq!(lab.ok(&["record", "list"])[0]["stopped"], Value::Null);
+    let output = lab.run(&["record", "export"]);
+    let part = String::from_utf8(output.stdout).unwrap();
+    assert!(part.contains(",first,true,"), "{part}");
+    lab.ok(&["record", "stop"]);
+    lab.ok(&["set", "third", "--voltage", "1 V"]);
+    assert_eq!(lab.ok(&["status"])["recording"], Value::Null);
+
+    // The same through the service and, without it, on the command line.
+    let answer = lab.get(&format!("/api/v1/recordings/{id}/json"));
+    assert!(
+        answer.contains(&format!("filename=\"denlab-{id}.json\"")),
+        "{answer}"
+    );
+    let (_, body) = answer.split_once("\r\n\r\n").unwrap();
+    assert!(body.contains("\"stopped\": \"2"), "{body}");
+    assert!(lab
+        .get("/api/v1/recordings/1/json")
+        .contains("404 Not Found"));
+    lab.ok(&["stop"]);
+    let file = lab.directory.path().join("out.json");
+    let export = ["record", "export", "--output", file.to_str().unwrap()];
+    assert!(lab.run(&export).status.success());
+    lab.fails(1, &export);
+    let json: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(json["id"], id);
+    assert_eq!(json["units"]["volt"], "V");
+    assert_eq!(json["setup"]["text"], THREE);
+    assert!(json["stopped"].is_string());
+    let events: Vec<_> = json["events"].as_array().unwrap().iter().collect();
+    let actions: Vec<_> = events
+        .iter()
+        .map(|e| format!("{} {}", e["instrument"], e["action"]).replace('"', ""))
+        .collect();
+    assert_eq!(
+        actions,
+        ["first set", "first on", "second set", "first off"]
+    );
+    assert_eq!(
+        (&events[0]["volt"], &events[0]["ampere"]),
+        (&5.0.into(), &0.1.into())
+    );
+    let results: Vec<_> = events.iter().map(|e| &e["result"]).collect();
+    assert_eq!(results, ["ok", "ok", "failed", "ok"]);
+    assert!(events[2]["error"]
+        .as_str()
+        .unwrap()
+        .contains("above the limit"));
+    let measurements = json["measurements"].as_array().unwrap();
+    for name in ["first", "second", "third"] {
+        let number = measurements.iter().filter(|m| m["instrument"] == name);
+        assert!(number.count() >= 5, "{name}");
+    }
+    let on = |m: &&Value| m["instrument"] == "first" && m["output_on"] == true;
+    assert!(measurements.iter().filter(on).any(|m| m["set_volt"] == 5.0));
+
+    let output = lab.run(&["record", "export", id]);
+    let csv = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(csv.lines().count(), measurements.len() + 1);
+    // From "sha256sum", so that it can be compared with the file.
+    let hash = "174faf3ea4018bf70d1fa0709b9bbb3914d1e2a2cefba5d67d15f601c2276dff";
+    assert_eq!(json["setup"]["sha256"], hash);
+    assert!(
+        csv.lines().skip(1).all(|line| line.ends_with(hash)),
+        "{csv}"
+    );
+    lab.fails(2, &["record", "export", "../denlab"]);
+}
+
+/// @relation(OPS-006, SAF-013, scope=function)
+#[test]
+fn download_that_nobody_reads_does_not_keep_the_service() {
+    let lab = Lab::new(ONE);
+    let mut service = lab.serve();
+    let id = lab.ok(&["record", "start"])["id"].clone();
+    lab.ok(&["record", "stop"]);
+    // More than the buffers of the connection take.
+    let id = id.as_str().unwrap();
+    let file = lab.state().join("recordings").join(id);
+    let mut file = std::fs::File::options()
+        .append(true)
+        .open(file.with_extension("jsonl"))
+        .unwrap();
+    let line = "{\"measurement\":{\"instrument\":\"supply\"}}\n";
+    file.write_all(line.repeat(1_000_000).as_bytes()).unwrap();
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, lab.port)).unwrap();
+    let host = format!("Host: 127.0.0.1:{}", lab.port);
+    let request = format!("GET /api/v1/recordings/{id}/json HTTP/1.1\r\n{host}\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.read_exact(&mut [0; 100]).unwrap();
+    lab.ok(&["stop"]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while service.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the service does not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// @relation(OPS-006, scope=function)
+#[cfg(unix)]
+#[test]
+fn recordings_are_only_for_this_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new(ONE);
+    let id = lab.ok(&["record", "start"])["id"].clone();
+    let folder = lab.state().join("recordings");
+    let file = folder.join(id.as_str().unwrap()).with_extension("jsonl");
+    for (path, mode) in [(folder, 0o700), (file, 0o600)] {
+        let permissions = std::fs::metadata(path).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, mode);
+    }
+}
+
+/// @relation(OPS-006, scope=function)
+#[test]
+fn stopping_the_service_completes_the_recording() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["record", "start"]);
+    lab.switch_on(&["supply"]);
+    lab.ok(&["stop"]);
+    assert!(lab.ok(&["record", "list"])[0]["stopped"].is_string());
+    let output = lab.run(&["record", "export", "--format", "json"]);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let last = json["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["action"], "off");
+}
+
 /// @relation(SAF-013, scope=function)
 #[cfg(unix)]
 #[test]
