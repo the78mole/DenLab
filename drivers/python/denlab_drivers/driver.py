@@ -217,8 +217,9 @@ class Runner:
         self.queue = Queue()
         driver.hurry = self.queue.off_is_waiting
         self.connected = False
-        #: Clock of the service minus own clock (ARCH-011).
-        self.offset = 0
+        #: Own time of the most exact message, and by how much the clock of the
+        #: service is ahead then, in ns (ARCH-011).
+        self.clock = (0, 0)
         self.context = zmq.Context.instance()
         self.service = self.context.socket(zmq.DEALER)
         self.service.setsockopt(zmq.IDENTITY, os.environ["DENLAB_DRIVER_TOKEN"].encode())
@@ -231,8 +232,20 @@ class Runner:
     def message(self, reply_to: int, at: float | None = None, **body: Any) -> bytes:
         """`at` is the time that the message is about, otherwise now."""
         own = time.monotonic_ns() if at is None else round(at * 1e9)
-        now = max(own + self.offset, 0)
+        now = max(self.service_time(own), 0)
         return self.pb.ToService(reply_to=reply_to, service_time_ns=now, **body).SerializeToString()
+
+    def service_time(self, own: int) -> int:
+        at, ahead = self.clock
+        # An old message loses 0.1 %, which is more than two clocks can differ.
+        return own + ahead - (own - at) // 1000
+
+    def set_clock(self, service: int, own: int) -> None:
+        """A message is always late, sometimes more than the one before. So the
+        one that says the latest time is the most exact one. Otherwise the clock
+        would jump back, and a new state would look older than the one before."""
+        if service > self.service_time(own):
+            self.clock = (own, service - own)
 
     def failed(self, error: Exception) -> dict[str, Any]:
         # Anything unexpected may also have left the connection in disorder.
@@ -322,7 +335,7 @@ class Runner:
                 continue
             message = pb.ToDriver.FromString(self.service.recv())
             last_message = time.monotonic()
-            self.offset = message.service_time_ns - time.monotonic_ns()
+            self.set_clock(message.service_time_ns, time.monotonic_ns())
             name = message.WhichOneof("body")
             if name == "welcome":
                 limit = message.welcome.heartbeat_timeout_ms / 1000
