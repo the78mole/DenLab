@@ -2,6 +2,7 @@
  * Test files in the editor, `core/src/test_file.rs`. Values keep their unit,
  * such as `12 V`, because the service writes them all in the base unit.
  */
+import type { Unit } from "./quantity";
 import type { Setup } from "./service";
 
 export interface Test {
@@ -13,9 +14,19 @@ export interface Step {
   name: string;
   duration: string;
   signals: Record<string, Signal>;
-  /** Shown but not edited here. */
   expected?: Expected[];
-  model?: object;
+  /**
+   * The device under test in a simulation. Empty: nothing is connected.
+   * Without it, a simulation does not evaluate the expected values.
+   */
+  model?: Record<string, Model>;
+}
+
+export interface Model {
+  type: "load";
+  hi: string;
+  lo: string;
+  resistance: string;
 }
 
 export interface Range {
@@ -51,7 +62,7 @@ export interface Event {
 /** Number of a value that the service has written, such as `0.5 A`. */
 export const number = (value: string) => parseFloat(value);
 /** The service also rounds to 1e-6. */
-export const withUnit = (value: number, unit: "V" | "A" | "s") =>
+export const withUnit = (value: number, unit: Unit) =>
   `${Number(value.toFixed(6))} ${unit}`;
 
 export const newTest = (): Test => ({ name: "New test", steps: [newStep()] });
@@ -212,7 +223,10 @@ export function newSignal(
   };
 }
 
-/** The step with another signal of an instrument. Without events, it is gone. */
+/**
+ * The step with another signal of an instrument. Without events, it is gone
+ * together with what the step says about it.
+ */
 export function withSignal(
   step: Step,
   instrument: string,
@@ -227,8 +241,60 @@ export function withSignal(
   }
   const signal = update(old?.[1] ?? newSignal(instrument, names, setup));
   const signals = { ...step.signals, [name]: signal };
-  if (signal.events.length === 0) delete signals[name];
-  return { ...step, signals };
+  if (signal.events.length > 0) return { ...step, signals };
+  delete signals[name];
+  const expected = step.expected?.filter((expected) => expected.signal !== name);
+  const rest = { ...step, signals, ...(expected && { expected }) };
+  const shared = Object.values(signals).some(
+    ({ hi, lo }) => hi === signal.hi && lo === signal.lo,
+  );
+  return shared ? rest : withLoad(rest, signal, null);
+}
+
+type Terminals = Pick<Signal, "hi" | "lo">;
+const at = (terminals: Terminals) => (model: Model) =>
+  model.hi === terminals.hi && model.lo === terminals.lo;
+
+/** The resistance that the model has at a signal, if there is one. */
+export const loadOf = (step: Step, signal: Terminals): string | undefined =>
+  Object.values(step.model ?? {}).find(at(signal))?.resistance;
+
+/**
+ * The step with another resistance at a signal, or none with `null`. Whether
+ * the step has a model at all stays as it is.
+ *
+ * @relation(TST-011, scope=function)
+ */
+export function withLoad(
+  step: Step,
+  signal: Terminals,
+  resistance: string | null,
+): Step {
+  if (!step.model) return step;
+  const old = Object.entries(step.model).find(([, model]) => at(signal)(model));
+  const model = { ...step.model };
+  if (resistance === null) {
+    if (old) delete model[old[0]];
+    return { ...step, model };
+  }
+  let name = old?.[0] ?? "load";
+  if (!old) for (let i = 2; name in model; i++) name = `load ${i}`;
+  const { hi, lo } = signal;
+  model[name] = { ...(old?.[1] ?? { type: "load", hi, lo }), resistance };
+  return { ...step, model };
+}
+
+/** The expected value with another limit, or without it. */
+export function withLimit(
+  expected: Expected,
+  quantity: "voltage" | "current",
+  limit: "min" | "max",
+  value: string | null,
+): Expected {
+  const { [limit]: _, ...others } = expected[quantity] ?? {};
+  const range = value === null ? others : { ...others, [limit]: value };
+  const { [quantity]: __, ...rest } = expected;
+  return Object.keys(range).length > 0 ? { ...rest, [quantity]: range } : rest;
 }
 
 /** Name of a file for a test, with the characters that the service allows. */

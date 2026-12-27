@@ -10,6 +10,8 @@ test.each([
   ["250 µA", "A", 0.00025],
   [".5", "A", 0.5],
   ["0", "V", 0],
+  ["48", "Ohm", 48],
+  ["4,7 kOhm", "Ohm", 4700],
 ] as const)("%s in %s is %d", (text, unit, value) => {
   expect(parse(text, unit)).toBe(value);
 });

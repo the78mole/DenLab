@@ -96,8 +96,13 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
   diesem. Für eine Rampe von 12 V bei 10 s auf 24 V bei 20 s bei 10 s 12 V
   einstellen (oder **Hold values** benutzen), dann bei 20 s 24 V, und dort
   **Linear ramp** wählen.
-- Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt und
-  seine Erwartungswerte. Diese lassen sich bisher nur in der Datei ändern.
+- Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt.
+  Dort gibst Du auch die **Erwartungswerte** und das **Modell** des Prüflings an
+  diesem Gerät ein, siehe [Testdatei](#testdatei). DenLab füllt beides nicht aus
+  den Einstellungen aus.
+
+  ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen noch keine Werte.
 - **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.

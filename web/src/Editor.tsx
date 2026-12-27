@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Bench } from "./Bench";
-import { brief, parse } from "./quantity";
+import { brief, parse, type Unit } from "./quantity";
 import {
   get,
   post,
@@ -16,16 +16,19 @@ import {
   change,
   eventAt,
   fileName,
+  loadOf,
   newStep,
   newTest,
   number,
   settingsAt,
   signalOf,
   ticks,
+  withLimit,
+  withLoad,
   withSignal,
   withUnit,
   type Event,
-  type Range,
+  type Expected,
   type Signal,
   type Step,
   type Test,
@@ -347,6 +350,7 @@ function Editor(props: {
               time={time}
               select={(time) => editor.update({ time })}
               edit={(update) => editSignal(name, update)}
+              editStep={editStep}
             />
           )}
         />
@@ -564,6 +568,13 @@ function useProblem(test: Test): string | null {
   }, [test]);
   return problem;
 }
+
+/** For an entry that may be left empty. */
+const optional = (unit: Unit) => (text: string) => {
+  if (text.trim() === "") return "";
+  const value = parse(text, unit);
+  return value === null ? null : withUnit(value, unit);
+};
 
 /** Text that applies with Enter or when the field is left. */
 function Entry(props: {
@@ -818,10 +829,9 @@ function Events(props: {
   time: number;
   select: (time: number) => void;
   edit: (update: (signal: Signal) => Signal) => void;
+  editStep: (update: (step: Step) => Step) => void;
 }) {
-  const { name, limits, step, signal, time, select, edit } = props;
-  const expected =
-    step.expected?.filter((expected) => expected.signal === signal?.[0]) ?? [];
+  const { name, limits, step, signal, time, select, edit, editStep } = props;
   let list: ReactNode = <p className="note">No events in this step.</p>;
   if (signal) {
     list = (
@@ -874,26 +884,146 @@ function Events(props: {
         {limits.watt !== null && `, ${brief(limits.watt)} W`}
       </p>
       {list}
-      {expected.length > 0 && (
+      {signal && (
         <>
-          <h3>Expected values</h3>
-          <ul>
-            {expected.map(({ from, to, voltage, current }, i) => (
-              <li key={i}>
-                {from} to {to}: {[range(voltage), range(current)]
-                  .filter(Boolean)
-                  .join(", ")}
-              </li>
-            ))}
-          </ul>
+          <ExpectedValues
+            step={step}
+            signal={signal[0]}
+            time={time}
+            editStep={editStep}
+          />
+          <Simulated step={step} signal={signal[1]} editStep={editStep} />
         </>
       )}
     </>
   );
 }
 
-function range(range: Range | undefined): string {
-  const { min, max } = range ?? {};
-  if (min && max) return `${min} to ${max}`;
-  return min ? `at least ${min}` : max ? `at most ${max}` : "";
+/**
+ * What must be measured at a signal. Only the user can say that, so nothing is
+ * filled in from the settings or the model.
+ *
+ * @relation(TST-001, TST-012, scope=function)
+ */
+function ExpectedValues(props: {
+  step: Step;
+  signal: string;
+  time: number;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, signal, time, editStep } = props;
+  const expected = step.expected ?? [];
+  const replace = (index: number, ...by: Expected[]) =>
+    editStep((step) => ({
+      ...step,
+      expected: (step.expected ?? []).toSpliced(index, 1, ...by),
+    }));
+  const add = () => {
+    const end = number(step.duration);
+    const from = withUnit(time < end ? time : 0, "s");
+    editStep((step) => ({
+      ...step,
+      expected: [...(step.expected ?? []), { signal, from, to: step.duration }],
+    }));
+  };
+  return (
+    <>
+      <h3>Expected values</h3>
+      {expected.map((one, i) => {
+        if (one.signal !== signal) return null;
+        const limit = (
+          label: string,
+          quantity: "voltage" | "current",
+          limit: "min" | "max",
+        ) => (
+          <Entry
+            label={label}
+            short
+            value={one[quantity]?.[limit] ?? ""}
+            read={optional(quantity === "voltage" ? "V" : "A")}
+            commit={(value) =>
+              replace(i, withLimit(one, quantity, limit, value || null))
+            }
+          />
+        );
+        const end = (label: string, end: "from" | "to") => (
+          <Entry
+            label={label}
+            short
+            value={one[end]}
+            read={(text) => optional("s")(text) || null}
+            commit={(value) => replace(i, { ...one, [end]: value })}
+          />
+        );
+        return (
+          // With another number of them, this can be another one.
+          <fieldset key={`${expected.length} ${i}`}>
+            <legend>Expected value {i + 1}</legend>
+            {end("From", "from")}
+            {limit("Lowest voltage", "voltage", "min")}
+            {limit("Lowest current", "current", "min")}
+            {end("To", "to")}
+            {limit("Highest voltage", "voltage", "max")}
+            {limit("Highest current", "current", "max")}
+            <button type="button" onClick={() => replace(i)}>
+              Delete
+            </button>
+          </fieldset>
+        );
+      })}
+      <p className="note">
+        Every measurement in this time must be within the limits. Leave time for
+        the values to settle after a change.
+      </p>
+      <button type="button" onClick={add}>
+        Add expected value
+      </button>
+    </>
+  );
+}
+
+/**
+ * The device under test at a signal in a simulation.
+ *
+ * @relation(TST-011, scope=function)
+ */
+function Simulated(props: {
+  step: Step;
+  signal: Signal;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, signal, editStep } = props;
+  return (
+    <>
+      <h3>Device under test in a simulation</h3>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={step.model !== undefined}
+          onChange={({ target }) =>
+            editStep(({ model: _, ...step }) =>
+              target.checked ? { ...step, model: {} } : step,
+            )
+          }
+        />
+        This step has a model
+      </label>
+      {step.model ? (
+        <Entry
+          label="Resistance here, empty if nothing is connected"
+          short
+          value={loadOf(step, signal) ?? ""}
+          read={optional("Ohm")}
+          commit={(value) =>
+            editStep((step) => withLoad(step, signal, value || null))
+          }
+        />
+      ) : (
+        <p className="note">
+          Without a model, a simulation measures but does not evaluate the
+          expected values.
+        </p>
+      )}
+    </>
+  );
 }

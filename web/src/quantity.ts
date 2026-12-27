@@ -1,13 +1,15 @@
 /** Numbers with a unit the way people enter and read them. */
 
-const PREFIXES: Record<string, number> = { "": 0, m: -3, u: -6, µ: -6, μ: -6 };
+const PREFIXES: Record<string, number> = { "": 0, k: 3, m: -3, u: -6, µ: -6, μ: -6 };
+
+export type Unit = "V" | "A" | "s" | "Ohm";
 
 /**
  * Reads an entry such as `5`, `3,3`, `12 V` or `100 mA`. A number alone is in
  * `unit`, which is shown next to the field. Returns `null` if it is not valid.
  */
-export function parse(text: string, unit: "V" | "A" | "s"): number | null {
-  const match = /^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:([muµμ]?)([VAs]))?$/.exec(
+export function parse(text: string, unit: Unit): number | null {
+  const match = /^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:([kmuµμ]?)(V|A|s|Ohm))?$/.exec(
     text.trim(),
   );
   if (!match || (match[3] && match[3] !== unit)) return null;

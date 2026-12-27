@@ -90,8 +90,13 @@ makes one of a recording. A test opens as a test bench with a timeline:
 - **Linear ramp** changes the values evenly from the last event to this one. For
   a ramp from 12 V at 10 s to 24 V at 20 s, set 12 V at 10 s (or use **Hold
   values**), then 24 V at 20 s, and choose **Linear ramp** there.
-- A double click on an instrument shows all its events in this step and its
-  expected values, which can so far only be changed in the file.
+- A double click on an instrument shows all its events in this step. There you
+  also enter the **expected values** and the **model** of the device under test
+  at this instrument, see [test file](#test-file). DenLab fills in neither of
+  them from the settings.
+
+  ![Expected values and the model of the device under test in the editor](images/expected-values.png)
+
 - DenLab checks the test against the setup and its limits after every change and
   says why it cannot run. The drivers do not check values yet.
 - **Save** writes the file, also if the test cannot run yet. Comments in the file

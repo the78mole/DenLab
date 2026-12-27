@@ -212,7 +212,6 @@ test("a ramp is made on the timeline without setting an instrument", async () =>
     { at: "28 s", current_limit: "0.5 A" },
   ]);
   expect(signals["coil"]).toEqual(TEST.steps[0]!.signals["coil"]);
-  // What cannot be edited here stays.
   expect(expected).toEqual(TEST.steps[0]!.expected);
   await act(() => new Promise((done) => setTimeout(done, 250)));
   const commands = new Set(sent.map(([name]) => name));
@@ -232,15 +231,60 @@ test("all instruments share one timeline", async () => {
 /** @relation(TST-037, scope=function) */
 test("a double click opens all events of an instrument", async () => {
   // jsdom has no dialogs.
-  HTMLDialogElement.prototype.show = vi.fn();
+  HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
   await open();
   await act(async () => {
     fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
   });
-  const details = within(screen.getByRole("dialog", { hidden: true }));
+  const details = within(screen.getByRole("dialog"));
   details.getByText("12 V, up to 1 A, output on");
   details.getByText("up to 0.5 A");
-  details.getByText("1 s to 2 s: at least 11.9 V");
+});
+
+/** @relation(TST-001, TST-011, TST-012, scope=function) */
+test("expected values and the model are entered apart from each other", async () => {
+  HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
+  await open();
+  await act(async () => {
+    fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
+  });
+  const field = (label: string, i: number) =>
+    screen.getAllByLabelText<HTMLInputElement>(label)[i]!;
+  async function fill(label: string, i: number, value: string) {
+    await act(async () => fireEvent.change(field(label, i), { target: { value } }));
+    await act(async () => fireEvent.blur(field(label, i)));
+  }
+  // Nothing is filled in but the time.
+  await fill("Lowest voltage", 0, "11,8");
+  await click("Add expected value");
+  expect(field("Highest voltage", 1).value).toBe("");
+  await fill("From", 1, "5");
+  await fill("Highest current", 1, "600 mA");
+  await fill("Lowest voltage", 1, "12 A");
+  expect(field("Lowest voltage", 1).getAttribute("aria-invalid")).toBe("true");
+  await fill("Lowest voltage", 1, "");
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  await enter("Resistance here, empty if nothing is connected", "0.048 kOhm");
+
+  let step = (await saved()).steps[0]!;
+  expect(step.expected).toEqual([
+    { signal: "vin", from: "1 s", to: "2 s", voltage: { min: "11.8 V" } },
+    { signal: "vin", from: "5 s", to: "30 s", current: { max: "0.6 A" } },
+  ]);
+  expect(step.model).toEqual({
+    load: { type: "load", hi: "dut.VIN", lo: "dut.GND", resistance: "48 Ohm" },
+  });
+  await fill("Lowest voltage", 0, "");
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]!));
+  await enter("Resistance here, empty if nothing is connected", "");
+  step = (await saved()).steps[0]!;
+  expect([step.expected!.length, step.model]).toEqual([1, {}]);
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  expect((await saved()).steps[0]!.model).toBe(undefined);
 });
 
 test("problems are shown and changes can be undone", async () => {
