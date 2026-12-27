@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from email.message import Message
 from pathlib import Path
@@ -37,6 +38,9 @@ from check_licenses import Component, fits, python_license  # noqa: E402
         ("MIT ISC", False),
         ("(MIT", False),
         ("MIT OR", False),
+        ("MIT OR )", False),
+        ("MIT OR OR GPL-3.0-only", False),
+        ("MIT WITH", False),
     ],
 )
 def test_expressions(expression, expected):
@@ -53,7 +57,7 @@ def test_some_licenses_are_only_allowed_for_tools():
     "fields, expected",
     [
         ({"License-Expression": "MIT", "License": "other"}, "MIT"),
-        ({"License": "BSD"}, "BSD-3-Clause"),
+        ({"License": "Apache License 2.0"}, "Apache-2.0"),
         ({"License": "MIT License\n\nCopyright (c) someone"}, "MIT"),
         ({"Classifier": "License :: OSI Approved :: MIT License"}, "MIT"),
         ({"Classifier": "License :: OSI Approved"}, None),
@@ -67,6 +71,41 @@ def test_license_of_a_python_package(fields, expected):
         # Message does not accept several lines when set.
         package._headers.append((name, value))
     assert python_license(package) == expected
+
+
+def test_name_that_fits_several_licenses_is_not_allowed():
+    package = Message()
+    package["Name"] = "example"
+    package["License"] = "BSD"
+    assert not fits(python_license(package), check_licenses.ALLOWED)
+
+
+def test_dependencies_of_the_drivers(monkeypatch):
+    requirements = {
+        "denlab-drivers": ["A[fast]>=1", "windows_only; sys_platform == 'win32'", "docs; extra == 'docs'"],
+        "a": ["b; extra == 'fast'", "c; extra == 'slow'"],
+    }
+
+    def requires(name):
+        if name == "windows-only":
+            raise check_licenses.metadata.PackageNotFoundError(name)
+        return requirements.get(name)
+
+    monkeypatch.setattr(check_licenses.metadata, "requires", requires)
+    assert check_licenses.part_of_the_drivers() == {"denlab-drivers", "a", "b", "windows-only"}
+    monkeypatch.setattr(check_licenses.metadata, "distributions", lambda: [])
+    missing = {component.name: component.allowed for component in check_licenses.python()}
+    assert missing == {"a": False, "b": False, "windows-only": False}
+
+
+def test_the_web_ui_only_contains_its_dependencies():
+    """Packages under devDependencies count as tools, so no code may import them."""
+    package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))
+    imported = set()
+    for file in (ROOT / "web" / "src").rglob("*.ts*"):
+        for path in re.findall(r"""(?:from|import)\s*\(?\s*["']([^."'][^"']*)["']""", file.read_text(encoding="utf-8")):
+            imported.add("/".join(path.split("/")[: 2 if path.startswith("@") else 1]))
+    assert {"react", "@xyflow/react"} <= imported <= set(package["dependencies"])
 
 
 def test_several_classifiers_must_all_be_allowed():

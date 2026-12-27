@@ -45,31 +45,49 @@ ALLOWED = {
     "Zlib",
 }
 # Additionally for tools that build or test DenLab and are not part of it.
-ALLOWED_FOR_TOOLS = {"BlueOak-1.0.0", "MPL-2.0"}
+ALLOWED_FOR_TOOLS = {
+    "BlueOak-1.0.0",
+    # Asks for a mention in advertising, only in old parts of xlrd.
+    "LicenseRef-BSD-advertising",
+    "MPL-2.0",
+}
 
 # Packages whose metadata does not state the license clearly, checked by hand.
 EXCEPTIONS = {
     # Public domain, some files BSD-2-Clause, see its COPYING.rst. Only a file
     # for Emacs is under the GPL, and the package does not contain it.
     "docutils": "BSD-2-Clause",
+    # These only say "BSD".
+    "jinja2": "BSD-3-Clause",
+    "ply": "BSD-3-Clause",
+    "pyserial": "BSD-3-Clause",
+    "pysocks": "BSD-3-Clause",
+    "semantic-version": "BSD-2-Clause",
+    "webencodings": "BSD-3-Clause",
+    "xlrd": "BSD-3-Clause AND LicenseRef-BSD-advertising",
 }
 
 # DenLab itself.
 OWN = {"denlab-drivers", "denlab-my-supply"}
 
-# Python packages often have a name instead of an SPDX identifier.
+# Python packages often have a name instead of an SPDX identifier. Names that
+# fit several licenses, such as "BSD", are missing here on purpose.
 NAMES = {
     "apache 2.0": "Apache-2.0",
     "apache license 2.0": "Apache-2.0",
-    "apache software license": "Apache-2.0",
-    "bsd": "BSD-3-Clause",
-    "bsd license": "BSD-3-Clause",
     "mit license": "MIT",
     "mozilla public license 2.0 (mpl 2.0)": "MPL-2.0",
     "psfl": "PSF-2.0",
-    "python software foundation license": "PSF-2.0",
     "the unlicense (unlicense)": "Unlicense",
 }
+
+
+# DenLab also runs on these. A package that is only used there counts too.
+PLATFORMS = (
+    {},
+    {"sys_platform": "win32", "platform_system": "Windows", "os_name": "nt"},
+    {"sys_platform": "darwin", "platform_system": "Darwin", "os_name": "posix"},
+)
 
 
 @dataclass(frozen=True)
@@ -97,7 +115,9 @@ def fits(expression: str, allowed: set[str]) -> bool:
     def take() -> str:
         nonlocal position
         position += 1
-        return tokens[position - 1] if position <= len(tokens) else ""
+        if position > len(tokens):
+            raise ValueError("the expression ends too early")
+        return tokens[position - 1]
 
     def either() -> bool:
         result = both()
@@ -118,22 +138,31 @@ def fits(expression: str, allowed: set[str]) -> bool:
         name = take()
         if name == "(":
             result = either()
-            return take() == ")" and result
+            if take() != ")":
+                raise ValueError("a parenthesis is not closed")
+            return result
+        if name in (")", "AND", "OR", "WITH"):
+            raise ValueError(f"unexpected {name}")
         if peek() == "WITH":
             name = f"{name} {take()} {take()}"
         return name in allowed
 
+    try:
+        result = either()
+    except ValueError:
+        return False
     # Something left over means that this is not a valid expression.
-    return either() and position == len(tokens)
+    return result and position == len(tokens)
 
 
 def rust() -> Iterator[Component]:
     """Includes the packages for other operating systems and for tests."""
-    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
-    output = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
-    for package in json.loads(output)["packages"]:
-        # The packages of the workspace have no source.
-        if package["source"] is not None:
+    output = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, check=True, stdout=subprocess.PIPE
+    ).stdout
+    found = json.loads(output)
+    for package in found["packages"]:
+        if package["id"] not in found["workspace_members"]:
             yield Component(package["name"], package["version"], package["license"])
 
 
@@ -168,28 +197,38 @@ def python_license(package: metadata.PackageMetadata) -> str | None:
 
 
 def part_of_the_drivers() -> set[str]:
-    """Packages that are installed with the drivers, not only for tests."""
+    """Packages that are installed with the drivers, not only for tests.
+
+    Includes the ones for other operating systems, even if they are missing here.
+    """
     from packaging.requirements import Requirement
 
-    found: set[str] = set()
-    waiting = ["denlab-drivers"]
+    # Name and extra of each package, "" for the package itself.
+    found: set[tuple[str, str]] = set()
+    waiting = [("denlab-drivers", "")]
     while waiting:
-        name = normalized(waiting.pop())
-        if name in found:
+        name, extra = waiting.pop()
+        if (name, extra) in found:
             continue
-        found.add(name)
+        found.add((name, extra))
         try:
             requirements = metadata.requires(name) or []
         except metadata.PackageNotFoundError:
-            continue  # Only for another operating system.
+            continue
         for requirement in map(Requirement, requirements):
-            if requirement.marker is None or requirement.marker.evaluate({"extra": ""}):
-                waiting.append(requirement.name)
-    return found
+            marker = requirement.marker
+            if marker is None or any(marker.evaluate({**platform, "extra": extra}) for platform in PLATFORMS):
+                name_of_requirement = normalized(requirement.name)
+                waiting += [(name_of_requirement, wanted) for wanted in ("", *requirement.extras)]
+    return {name for name, _ in found}
 
 
 def python() -> Iterator[Component]:
     shipped = part_of_the_drivers()
+    installed = {normalized(distribution.metadata["Name"]) for distribution in metadata.distributions()}
+    # Checked by hand, a package for another system can go into EXCEPTIONS.
+    for name in shipped - installed - OWN:
+        yield Component(name, "(not installed here)", EXCEPTIONS.get(name))
     for distribution in metadata.distributions():
         name = normalized(distribution.metadata["Name"])
         if name not in OWN:
