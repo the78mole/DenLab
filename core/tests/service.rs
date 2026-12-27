@@ -822,6 +822,30 @@ fn test_with_an_error_switches_off() {
     assert!(error.contains("connection to other was lost"), "{error}");
 }
 
+/// @relation(SAF-001, TST-006, scope=function)
+#[test]
+fn old_values_do_not_prevent_a_test_that_is_within_the_limits() {
+    let lab = Lab::new(&TWO_CONNECTED.replace("voltage: 12 V", "voltage: 12 V, power: 10 W"));
+    let file = lab.directory.path().join("test.yaml");
+    let test = |ampere: &str| {
+        let text = format!(
+            "name: One after the other\nsteps:\n- name: On\n  duration: 300 ms\n  signals:\n    a:\n      \
+             {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 10 V}}, \
+             {{at: 0.1 s, current_limit: {ampere}, output: true}}]}}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap()
+    };
+    // 10 V at 4 A would be too much, but the output is still off.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.ok(&["test", "run", test("1 A")]);
+    let error = lab.fails(3, &["test", "run", test("2 A")]);
+    assert!(error.contains("limit of 10 W"), "{error}");
+    // Commands of a user are checked as before.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.fails(4, &["set", "first", "--voltage", "10 V"]);
+}
+
 /// @relation(TST-010, TST-015, scope=function)
 #[test]
 fn test_needs_consent_for_real_instruments_and_outputs_that_are_off() {

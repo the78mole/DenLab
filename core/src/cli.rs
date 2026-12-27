@@ -605,7 +605,18 @@ fn run_test(
                 shown = place;
             }
             run = tokio::select! {
-                _ = &mut interrupt => client.post(&format!("/api/v1/test/stop?id={id}"))?,
+                _ = &mut interrupt => {
+                    match client.post(&format!("/api/v1/test/stop?id={id}")) {
+                        // It may have ended just before. Then its result counts.
+                        Err(Failure(Exit::Rejected, message)) => {
+                            match client.get::<Option<TestRun>>("/api/v1/test")? {
+                                Some(run) if run.id == id => run,
+                                _ => return Err(Failure(Exit::Rejected, message)),
+                            }
+                        }
+                        stopped => stopped?,
+                    }
+                }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {
                     match client.get::<Option<TestRun>>("/api/v1/test")? {
                         Some(run) if run.id == id => run,

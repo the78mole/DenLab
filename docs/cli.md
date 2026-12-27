@@ -273,7 +273,8 @@ steps:
   A simulation runs the step again with each of them, so it takes longer. `must`
   says whether the step has to `pass` or to `fail` with this model. If the
   expected values do not find the fault, the whole test has failed. A step with
-  variants needs a model and expected values of its own.
+  variants needs a model and expected values of its own. A fault that trips a
+  protection, such as a short circuit, aborts the test and does not count as found.
 
   ![Result: the expected values do not find an open connection](images/test-variants.png)
 

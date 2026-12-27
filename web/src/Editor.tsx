@@ -1030,7 +1030,7 @@ function Simulated(props: {
             )
           }
         />
-        This step has a model
+        This step has a model, for all signals
       </label>
       {step.model ? (
         <Entry

@@ -61,7 +61,7 @@ fn problems(run: &TestRun) -> Vec<String> {
     if aborted {
         problems.push(format!("Aborted in step \"{}\": {reason}", run.step_name));
     }
-    if run.outputs_off != Some(true) {
+    if run.outputs_off == Some(false) {
         problems.push("Outputs may still be on".into());
     }
     problems

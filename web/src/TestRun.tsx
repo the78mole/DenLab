@@ -117,7 +117,8 @@ export function TestStatus({ run }: { run: TestRun }) {
           </button>
         )}
       </header>
-      {error && (
+      {/* Stopping a test that has just ended fails, and that does not matter. */}
+      {running && error && (
         <p className="warning" role="alert">
           {error}
         </p>

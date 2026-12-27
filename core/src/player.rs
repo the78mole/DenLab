@@ -215,7 +215,7 @@ pub struct TestRun {
     /// Why the test was aborted.
     pub error: Option<String>,
     /// Whether all outputs of the test were switched off at its end. `null`
-    /// while it is running.
+    /// while it is running, or if it has not started and switched nothing.
     pub outputs_off: Option<bool>,
     /// A service that is still running may be older than the command line and
     /// evaluate nothing.
@@ -342,7 +342,7 @@ impl Player {
         run: &watch::Sender<TestRun>,
         abort: &Abort,
         mut errors: Vec<String>,
-        off: bool,
+        off: Option<bool>,
         ended_ns: u64,
     ) {
         let _current = self.0.lock().unwrap();
@@ -355,7 +355,7 @@ impl Player {
                 false => Progress::Aborted,
             };
             run.error = (!errors.is_empty()).then(|| errors.join("; "));
-            run.outputs_off = Some(off);
+            run.outputs_off = off;
             run.ended = Some(rfc3339(ended_ns));
             run.verdict = run.verdict();
         });
@@ -446,7 +446,7 @@ impl Service {
                 // The test has switched nothing.
                 let errors = vec![error.message.clone()];
                 self.player
-                    .finish(&run, &abort, errors, false, self.now_ns());
+                    .finish(&run, &abort, errors, None, self.now_ns());
                 return Err(error);
             }
         }
@@ -462,9 +462,13 @@ impl Service {
             let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
-            service
-                .player
-                .finish(&run, &abort, errors.collect(), is_off, service.now_ns());
+            service.player.finish(
+                &run,
+                &abort,
+                errors.collect(),
+                Some(is_off),
+                service.now_ns(),
+            );
         });
         Ok(view)
     }
@@ -763,6 +767,9 @@ impl Service {
         }
         let new = signal.settings(time);
         if settings.output_on && !new.output_on {
+            // A protection may have tripped since the last look.
+            self.read_alone(name).await.map_err(|e| e.message)?;
+            self.still_on(name)?;
             self.outputs_off(&[name.to_string()]).await?;
         }
         let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);

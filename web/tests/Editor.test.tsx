@@ -269,7 +269,7 @@ test("expected values and the model are entered apart from each other", async ()
   await fill("Lowest voltage", 1, "12 A");
   expect(field("Lowest voltage", 1).getAttribute("aria-invalid")).toBe("true");
   await fill("Lowest voltage", 1, "");
-  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model, for all signals")));
   await enter("Resistance here, empty if nothing is connected", "0.048 kOhm");
 
   let step = (await saved()).steps[0]!;
@@ -309,7 +309,7 @@ test("expected values and the model are entered apart from each other", async ()
   await enter("Resistance here, empty if nothing is connected", "");
   step = (await saved()).steps[0]!;
   expect([step.expected!.length, step.model]).toEqual([1, {}]);
-  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model")));
+  await act(async () => fireEvent.click(screen.getByLabelText("This step has a model, for all signals")));
   expect((await saved()).steps[0]!.model).toBe(undefined);
 });
 
