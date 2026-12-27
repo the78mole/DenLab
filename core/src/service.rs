@@ -103,6 +103,7 @@ pub struct InstrumentView {
     pub name: String,
     pub class: Class,
     /// Whether DenLab simulates it. Tests with other ones need `real=true`.
+    #[serde(default)]
     pub simulated: bool,
     pub connection: Connection,
     /// Why the instrument is not connected.

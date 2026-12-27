@@ -320,16 +320,25 @@ impl Service {
         Ok(view)
     }
 
-    /// Ends the running test, switches off its outputs and waits for that.
+    /// Ends the running test, switches off its outputs and waits for that. With
+    /// `id` only this one, so that a late request does not end the next test.
     ///
     /// @relation(TST-008, scope=function)
-    pub async fn stop_test(&self) -> Result<TestRun, Error> {
+    pub async fn stop_test(&self, id: Option<u64>) -> Result<TestRun, Error> {
         let (mut run, instruments) = {
             let current = self.player.0.lock().unwrap();
             let running = current
                 .as_ref()
-                .filter(|current| current.run.borrow().progress == Progress::Running)
-                .ok_or_else(|| rejected("no test is running"))?;
+                .filter(|current| {
+                    let run = current.run.borrow();
+                    run.progress == Progress::Running && id.is_none_or(|id| id == run.id)
+                })
+                .ok_or_else(|| {
+                    rejected(match id {
+                        Some(_) => "this test is not running any more",
+                        None => "no test is running",
+                    })
+                })?;
             running.abort("the test was stopped");
             (running.run.subscribe(), running.instruments.clone())
         };

@@ -77,7 +77,7 @@ export function TestStatus({ run }: { run: TestRun }) {
   async function stop() {
     setError(null);
     try {
-      await post("test/stop");
+      await post(`test/stop?id=${id}`);
     } catch (reason) {
       setError((reason as Error).message);
     }

@@ -327,7 +327,7 @@ and watts.
 | `GET /api/v1/recordings/ID/test` | a test made of the recording, and what it does not contain |
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
-| `POST /api/v1/test/stop` | like the command |
+| `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
 | `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |

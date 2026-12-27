@@ -100,7 +100,7 @@ beforeEach(() => {
         : Response.json(setup);
     }
     const body = options.body ? JSON.parse(String(options.body)) : null;
-    requests.push([`${options.method} ${address.pathname}`, body]);
+    requests.push([`${options.method} ${address.pathname}${address.search}`, body]);
     return answer();
   });
 });
@@ -512,7 +512,7 @@ test("a running test can be stopped and its result is shown", async () => {
   const result = () => screen.getByRole("region", { name: "Test result" });
   expect(result().textContent).toContain("Test is running Board, step 1 of 2: Rises");
   await click("Stop test");
-  expect(requests).toEqual([["POST /api/v1/test/stop", null]]);
+  expect(requests).toEqual([["POST /api/v1/test/stop?id=1", null]]);
 
   live({ progress: "aborted", error: "the test was stopped", outputs_off: false });
   expect(result().textContent).toContain("Aborted Board");

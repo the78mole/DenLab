@@ -739,6 +739,9 @@ fn test_with_an_error_switches_off() {
     assert_eq!(lab.aborted(test), "all outputs were switched off");
 
     let test = lab.start_test(&file);
+    // A late request for the first one.
+    let late = lab.send("POST", "/api/v1/test/stop?id=1", &Value::Null);
+    assert!(late.contains("not running any more"), "{late}");
     let stopped = lab.ok(&["test", "stop"]);
     assert_eq!(stopped["progress"], "aborted");
     assert_eq!(stopped["outputs_off"], true);
