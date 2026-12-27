@@ -93,6 +93,34 @@ RELATIONS:
   VALUE: UR-015
 
 [REQUIREMENT]
+MID: 4e079b9c76ce4c83995262617f0babf6
+UID: DEL-004
+STATUS: Proposed
+STAGE: Base
+TITLE: License texts in the release
+STATEMENT: >>>
+Every archive with the core must contain the license of DenLab and the license texts of all components from other projects that the core contains.
+<<<
+RATIONALE: >>>
+Most open source licenses, such as MIT and Apache-2.0, require their text when a program is passed on.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Lizenztexte im Release
+
+Aussage: Jedes Archiv mit dem Kern muss die Lizenz von DenLab und die Lizenztexte aller Bestandteile aus anderen Projekten enthalten, die im Kern stecken.
+
+Begründung: Die meisten Open-Source-Lizenzen, etwa MIT und Apache-2.0, verlangen ihren Text, wenn ein Programm weitergegeben wird.
+
+Kommentar: [Claude] Vorschlag von Claude, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
 MID: 25dcbfe000e1474b9bf917aea10c12a9
 UID: DEL-010
 STATUS: Agreed
