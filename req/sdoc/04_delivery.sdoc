@@ -105,7 +105,7 @@ RATIONALE: >>>
 Most open source licenses, such as MIT and Apache-2.0, require their text when a program is passed on.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not agreed yet.
+[Claude] Proposal by Claude, agreed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Lizenztexte im Release
@@ -114,7 +114,7 @@ Aussage: Jedes Archiv mit dem Kern muss die Lizenz von DenLab und die Lizenztext
 
 Begründung: Die meisten Open-Source-Lizenzen, etwa MIT und Apache-2.0, verlangen ihren Text, wenn ein Programm weitergegeben wird.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
