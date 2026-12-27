@@ -10,6 +10,8 @@ import {
   settingsAt,
   signalOf,
   ticks,
+  loadOf,
+  withLoad,
   withSignal,
   type Signal,
 } from "../src/test";
@@ -113,10 +115,15 @@ test("an instrument gets a signal at the terminals it is joined to", () => {
   expect(Object.keys(step.signals)).toEqual(["main", "spare"]);
   expect(signalOf(step, "spare", NAMES, SETUP)?.[0]).toBe("spare");
   expect(signalOf(step, "relay", NAMES, SETUP)).toBe(undefined);
-  // It is gone with its last event.
+  // It is gone with its last event, and so is what the step says about it. The
+  // load stays as long as another signal is at the same terminals.
   const none = (signal: Signal) => ({ ...signal, events: [] });
+  step.expected = [{ signal: "main", from: "0 s", to: "1 s" }];
+  step = withLoad({ ...step, model: {} }, step.signals["main"]!, "48 Ohm");
   step = withSignal(step, "main", NAMES, SETUP, none);
   expect(Object.keys(step.signals)).toEqual(["spare"]);
+  expect([step.expected, loadOf(step, step.signals["spare"]!)]).toEqual([[], "48 Ohm"]);
+  expect(withSignal(step, "spare", NAMES, SETUP, none).model).toEqual({});
 });
 
 test("names of files and labels of the timeline", () => {
