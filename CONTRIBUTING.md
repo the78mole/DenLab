@@ -148,6 +148,10 @@ The workflow does not check these yet, but they are expected anyway:
 - `cargo fmt --all -- --check` is clean
 - `cargo clippy --workspace --locked --all-targets -- -D warnings` is clean
 
+For changes to the dependencies: `python tools/check_licenses.py` passes. It
+needs the packages of `requirements-dev.txt`, `req/requirements.txt` and
+`drivers/python`.
+
 Also:
 
 - New behaviour and new error cases have tests.
@@ -169,6 +173,12 @@ By contributing you confirm that you may submit it under the MIT License. Do
 not take code from a source whose license is incompatible with the MIT
 License (for example GPL). Re-creating the behaviour of another tool is fine;
 translating or copying its code is not.
+
+The same applies to dependencies. `tools/check_licenses.py` lists the allowed
+licenses, and the workflow fails for any other. Components of DenLab need a
+license without conditions for the code of DenLab, such as MIT, Apache-2.0 or
+BSD. Tools that only build or test DenLab may also be under the MPL-2.0. To
+allow another license, add it there and give the reason in the pull request.
 
 ## Security vulnerabilities
 

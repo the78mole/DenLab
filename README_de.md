@@ -32,6 +32,7 @@ beschreiben die
 | [`examples`](examples) | Beispiel für einen Aufbau |
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
+| [`tools/check_licenses.py`](tools/check_licenses.py) | Prüft die Lizenzen aller Abhängigkeiten |
 | [`req`](req) | Anforderungen als StrictDoc-Dokumente |
 | [`tests`](tests) | Python-Tests für die Werkzeuge |
 
