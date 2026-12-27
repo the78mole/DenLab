@@ -171,8 +171,13 @@ enum TestCommand {
     },
     /// Check a test file with the setup. Switches nothing.
     Check { file: PathBuf },
-    /// Run a test with simulated instruments. Ctrl+C stops it.
-    Run { file: PathBuf },
+    /// Run a test. Ctrl+C stops it.
+    Run {
+        file: PathBuf,
+        /// Allow the test to set real instruments and switch them on
+        #[arg(long)]
+        real: bool,
+    },
     /// Stop the running test and switch off its outputs
     Stop,
     /// Show the JSON Schema of the test file
@@ -455,7 +460,7 @@ fn open_recording(id: Option<&str>) -> Result<File> {
 /// @relation(TST-005, scope=function)
 fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()> {
     match command {
-        TestCommand::Run { file } => run_test(options, client, file)?,
+        TestCommand::Run { file, real } => run_test(options, client, file, *real)?,
         TestCommand::Stop => {
             if client.info()?.is_none() {
                 return Err(Failure::new(Exit::Rejected, "no test is running"));
@@ -518,7 +523,7 @@ fn read_test(options: &Options, file: &Path) -> Result<Test> {
 /// Starts a test in the service and waits for its end.
 ///
 /// @relation(TST-006, scope=function)
-fn run_test(options: &Options, client: &Client, file: &Path) -> Result<()> {
+fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Result<()> {
     let test = read_test(options, file)?;
     client.ensure(options)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -530,7 +535,7 @@ fn run_test(options: &Options, client: &Client, file: &Path) -> Result<()> {
         let interrupt = tokio::signal::ctrl_c();
         tokio::pin!(interrupt);
         let _ = futures_util::poll!(&mut interrupt);
-        let mut run: TestRun = client.send("/api/v1/test/start", &test)?;
+        let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
         let (id, mut shown) = (run.id, 0);
         while run.progress == Progress::Running {
             if run.step != shown && !options.json {
@@ -582,6 +587,7 @@ fn print_check(check: &Check) {
     let mode = match check.mode {
         Mode::DryRun => "dry run without a model",
         Mode::Simulation => "simulation",
+        Mode::Real => "real instrument",
     };
     let quantity = match check.quantity {
         Quantity::Voltage => "voltage",

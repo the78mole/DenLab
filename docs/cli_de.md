@@ -39,7 +39,7 @@ denlab stop
 | `denlab record export [ID] -o DATEI` | schreibt eine Aufzeichnung als CSV oder JSON, ohne `ID` die neueste |
 | `denlab test from-recording [ID] -o DATEI` | macht aus einer Aufzeichnung einen [Test](#test-datei) |
 | `denlab test check DATEI` | prüft eine Test-Datei mit dem Aufbau |
-| `denlab test run DATEI` | [führt einen Test aus](#einen-test-ausführen), mit simulierten Geräten, und wartet auf sein Ende |
+| `denlab test run DATEI` | [führt einen Test aus](#einen-test-ausführen) und wartet auf sein Ende, mit `--real` auch an echten Geräten |
 | `denlab test stop` | beendet den laufenden Test und schaltet seine Ausgänge ab |
 | `denlab test schema` | zeigt das JSON-Schema der Test-Datei |
 | `denlab check` | prüft die Aufbau-Datei |
@@ -192,8 +192,7 @@ nach `denlab stop`.
 ## Test-Datei
 
 > [!NOTE]
-> Tests laufen bisher nur mit simulierten Geräten. Das Format kann sich noch
-> ändern.
+> Das Format kann sich noch ändern.
 
 Ein Test beschreibt Signale an den Anschlüssen des Prüflings, keine Befehle für
 ein Gerät. Er ist YAML oder JSON, beschrieben durch
@@ -251,10 +250,14 @@ JSON kennt keine Kommentare, dort wird es nur angezeigt.
 
 `denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
 beendet ihn. Das Ergebnis nennt zu jedem Erwartungswert, was gemessen wurde, und
-ob das eine Simulation oder ein Trockenlauf war. Der Exit-Code ist 0, wenn nichts
-falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5, wenn der Test
-abgebrochen wurde. Jedes Gerät des Tests muss den Treiber `simulated`
-haben, und sein Ausgang muss am Anfang aus sein.
+ob das ein Trockenlauf, eine Simulation oder ein echtes Gerät war. Der Exit-Code
+ist 0, wenn nichts falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5,
+wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus sein.
+
+Dieselbe Datei läuft in einer Simulation und an echten Geräten, je nach den
+Treibern im Aufbau. Ist einer davon nicht `simulated`, startet der Test nur mit
+`--real`. Prüfe dann, dass der Prüfling so angeschlossen ist, wie es im Aufbau
+steht. Das Modell ignoriert DenLab dort.
 
 - Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.
 - Solange ein Test läuft, kann nur er seine Geräte einstellen, einschalten und
@@ -300,7 +303,7 @@ in Volt, Ampere und Watt.
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
-| `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON. Antwortet, wenn der Test gestartet ist |
+| `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
 | `GET /api/v1/live` | WebSocket: sendet alle Geräte, die laufende Aufzeichnung und den Test nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |

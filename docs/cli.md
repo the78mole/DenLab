@@ -37,7 +37,7 @@ denlab stop
 | `denlab record export [ID] -o FILE` | writes a recording as CSV or JSON, the newest one without `ID` |
 | `denlab test from-recording [ID] -o FILE` | makes a [test](#test-file) of a recording |
 | `denlab test check FILE` | checks a test file with the setup |
-| `denlab test run FILE` | [runs a test](#running-a-test) with simulated instruments and waits for its end |
+| `denlab test run FILE` | [runs a test](#running-a-test) and waits for its end, with `--real` also on real instruments |
 | `denlab test stop` | stops the running test and switches off its outputs |
 | `denlab test schema` | shows the JSON Schema of the test file |
 | `denlab check` | checks the setup file |
@@ -186,7 +186,7 @@ the values allow. A changed file applies after `denlab stop`.
 ## Test file
 
 > [!NOTE]
-> Tests run only with simulated instruments so far. The format may still change.
+> The format may still change.
 
 A test describes signals at the terminals of the device under test, not commands
 for an instrument. It is YAML or JSON, described by
@@ -242,9 +242,14 @@ has tripped. JSON has no comments, there it is only shown.
 
 `denlab test run` starts a test in the service and waits for its end. Ctrl+C
 stops it. The result says for every expected value what was measured, and whether
-that was a simulation or a dry run. The exit code is 0 if nothing was wrong, 7 if
-a measured value was not as expected, and 5 if the test was aborted. Every instrument of the test must have the driver `simulated`, and its
-output must be off at the beginning.
+that was a dry run, a simulation or a real instrument. The exit code is 0 if
+nothing was wrong, 7 if a measured value was not as expected, and 5 if the test
+was aborted. The outputs of the test must be off at the beginning.
+
+The same file runs in a simulation and on real instruments, depending on the
+drivers in the setup. If one of them is not `simulated`, the test only starts
+with `--real`. Check then that the device under test is connected as the setup
+says. DenLab ignores the model there.
 
 - During a ramp, DenLab sets new values about 10 times per second.
 - While a test is running, only the test can set its instruments, switch them on
@@ -289,7 +294,7 @@ and watts.
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
-| `POST /api/v1/test/start` | content of a test file as JSON. Answers when the test has started |
+| `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
 | `GET /api/v1/live` | WebSocket: sends all instruments, the running recording and the test after a change, at most every 0.1 s and at least every 0.5 s |
