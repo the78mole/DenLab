@@ -57,8 +57,10 @@ export interface Live {
   recording: Recording | null;
 }
 
-/** Terminals are written as `supply.+` or `dut.VIN`. */
+/** Terminals are written as `supply.+`, `adapter.X1` or `dut.VIN`. */
 export interface Setup {
+  station: { name: string };
+  adapter: { name: string };
   dut: { name: string };
   connections: Record<string, string[]>;
 }

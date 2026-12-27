@@ -3,7 +3,8 @@ import type { Instrument, Setup } from "./service";
 
 export const DEVICE = { width: 400, height: 320, gap: 56 };
 export const DUT_WIDTH = 300;
-const DUT_X = DEVICE.width + 220;
+export const ADAPTER_WIDTH = 220;
+const GAP = 220;
 const PAD_TOP = 70;
 const PAD_STEP = 48;
 
@@ -12,17 +13,28 @@ export interface Cable {
   net: string;
   from: { part: string; terminal: string };
   to: { part: string; terminal: string };
+  /** Whether it comes from the terminal "+" of an instrument. */
+  plus: boolean;
 }
 
 export interface Layout {
   devices: { name: string; x: number; y: number }[];
-  dut: { x: number; y: number; height: number; pads: Pad[] };
+  /** Only if the setup has a test adapter. */
+  adapter: Board | null;
+  dut: Board;
   cables: Cable[];
+}
+
+export interface Board {
+  x: number;
+  y: number;
+  height: number;
+  pads: Pad[];
 }
 
 export interface Pad {
   terminal: string;
-  /** Distance from the top edge of the device under test. */
+  /** Distance from the top edge of the part. */
   top: number;
 }
 
@@ -34,7 +46,7 @@ const split = (text: string) => {
 
 /**
  * The device under test is in the middle. All classes that exist are sources,
- * so all instruments are on its left.
+ * so all instruments are on its left, and the test adapter is in between.
  *
  * @relation(MOD-010, scope=function)
  */
@@ -46,50 +58,66 @@ export function layout(
   const cables: Cable[] = [];
   /** Position of the first instrument terminal that a pad is joined to. */
   const pads = new Map<string, number>();
+  /** The same for the test adapter, which has one pad for every net. */
+  const passes = new Map<string, number>();
   for (const [net, texts] of Object.entries(setup.connections)) {
     const terminals = texts.map(split);
+    const sources = terminals.filter(({ part }) => order.includes(part));
+    const targets = terminals.filter(({ part }) => part === "dut");
+    const passed = terminals.filter(({ part }) => part === "adapter");
     const rank = Math.min(
-      ...terminals
-        .filter(({ part }) => part !== "dut")
-        .map(({ part, terminal }) => {
-          return order.indexOf(part) * 2 + (terminal === "+" ? 0 : 1);
-        }),
+      ...sources.map(
+        ({ part, terminal }) =>
+          order.indexOf(part) * 2 + (terminal === "+" ? 0 : 1),
+      ),
     );
-    for (const { part, terminal } of terminals) {
-      if (part === "dut") pads.set(terminal, rank);
+    for (const { terminal } of targets) pads.set(terminal, rank);
+    let hub = targets[0] ?? sources[0];
+    if (passed.length > 0) {
+      const terminal = passed.map((pad) => pad.terminal).join(" – ");
+      passes.set(terminal, rank);
+      hub = { part: "adapter", terminal };
     }
     // A cable has two ends, so all others go to one terminal of the net.
-    const hub = terminals.find(({ part }) => part === "dut") ?? terminals[0]!;
-    for (const from of terminals) {
-      if (from === hub) continue;
-      // A terminal belongs to one net only.
-      const id = `${from.part}.${from.terminal}`;
-      cables.push({ id, net, from, to: hub });
+    for (const end of [...sources, ...targets]) {
+      if (!hub || end === hub) continue;
+      // Cables run from left to right. A terminal belongs to one net only.
+      const onward = hub.part === "adapter" && end.part === "dut";
+      cables.push({
+        id: `${end.part}.${end.terminal}`,
+        net,
+        from: onward ? hub : end,
+        to: onward ? end : hub,
+        plus: (end.part === "dut" ? sources[0] : end)?.terminal === "+",
+      });
     }
   }
 
-  const height = Math.max(
-    300,
-    PAD_TOP + pads.size * PAD_STEP + PAD_TOP - PAD_STEP,
-  );
+  const height = (count: number) =>
+    Math.max(300, PAD_TOP + count * PAD_STEP + PAD_TOP - PAD_STEP);
+  const hasAdapter = passes.size > 0 || setup.adapter.name !== "";
   const column =
     order.length * (DEVICE.height + DEVICE.gap) - DEVICE.gap;
-  const middle = Math.max(height, column) / 2;
+  const middle =
+    Math.max(height(pads.size), height(passes.size), column) / 2;
+  const board = (x: number, joined: Map<string, number>): Board => ({
+    x,
+    y: middle - height(joined.size) / 2,
+    height: height(joined.size),
+    pads: [...joined]
+      // In the order of the instruments, so that few cables cross.
+      .sort(([, a], [, b]) => a - b)
+      .map(([terminal], i) => ({ terminal, top: PAD_TOP + i * PAD_STEP })),
+  });
+  const next = DEVICE.width + GAP;
   return {
     devices: order.map((name, i) => ({
       name,
       x: 0,
       y: middle - column / 2 + i * (DEVICE.height + DEVICE.gap),
     })),
-    dut: {
-      x: DUT_X,
-      y: middle - height / 2,
-      height,
-      pads: [...pads]
-        // In the order of the instruments, so that few cables cross.
-        .sort(([, a], [, b]) => a - b)
-        .map(([terminal], i) => ({ terminal, top: PAD_TOP + i * PAD_STEP })),
-    },
+    adapter: hasAdapter ? board(next, passes) : null,
+    dut: board(hasAdapter ? next + ADAPTER_WIDTH + GAP : next, pads),
     cables,
   };
 }

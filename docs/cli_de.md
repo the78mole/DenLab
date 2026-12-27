@@ -145,19 +145,27 @@ instruments:
       load: 10 Ohm
 ```
 
-`dut` und `connections` sind optional. Sie beschreiben, was angeschlossen ist,
-und die Weboberfläche zeichnet es:
+Alle anderen Teile sind optional. Sie beschreiben, was angeschlossen ist, und
+die Weboberfläche zeichnet es:
 
 ```yaml
+station:            # Prüfplatz mit den Geräten
+  name: Prüfplatz 2
+adapter:            # Prüfadapter, etwa ein Nadelbett oder ein Kabelbaum
+  name: Nadelbett Revision B
 dut:
   name: Relaisplatine
 connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüsse
-  supply: [supply.+, dut.VIN]
+  supply: [supply.+, adapter.X1, adapter.P7, dut.VIN]
   ground: [supply.-, dut.GND]
 ```
 
 Ein Netzgerät hat die Anschlüsse `+` und `-`. Die Namen der Anschlüsse am
-Prüfling (DUT) sind frei. Ein Anschluss gehört nur zu einem Netz.
+Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
+Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
+Anschluss gehört nur zu einem Netz.
+
+![Prüfplatz mit einem Nadelbett zwischen zwei Netzgeräten und dem Prüfling](images/test-adapter.png)
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
 `driver: [denlab-fnirsi-dps-150]` (siehe
@@ -199,7 +207,7 @@ in Volt, Ampere und Watt.
 | --- | --- |
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
-| `GET /api/v1/setup` | Prüfling und Verbindungen |
+| `GET /api/v1/setup` | Prüfplatz, Prüfadapter, Prüfling und Verbindungen |
 | `GET /api/v1/instruments/NAME` | ein Gerät |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |

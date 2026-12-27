@@ -660,11 +660,12 @@ fn live_values_arrive_without_a_request() {
 /// @relation(MOD-010, scope=function)
 #[test]
 fn web_ui_gets_the_connections() {
-    let nets = "connections: {vin: [supply.+, dut.VIN]}\ndut: {name: Board}\n";
+    let nets = "connections: {vin: [supply.+, adapter.X1, dut.VIN]}\ndut: {name: Board}\n\
+                adapter: {name: Needle bed}\nstation: {name: Bench 2}\n";
     let lab = Lab::new(&format!("{ONE}{nets}"));
     lab.ok(&["status"]);
     let answer = lab.get("/api/v1/setup");
-    let expected = r#"{"connections":{"vin":["supply.+","dut.VIN"]},"dut":{"name":"Board"}}"#;
+    let expected = r#"{"adapter":{"name":"Needle bed"},"connections":{"vin":["supply.+","adapter.X1","dut.VIN"]},"dut":{"name":"Board"},"station":{"name":"Bench 2"}}"#;
     assert!(answer.ends_with(expected), "{answer}");
 }
 

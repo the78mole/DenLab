@@ -178,7 +178,7 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von t
 [REQUIREMENT]
 MID: 36aa544203514f7abbd379d0f184678f
 UID: UR-008
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Describe test setups as text
 STATEMENT: >>>

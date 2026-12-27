@@ -140,19 +140,27 @@ instruments:
       load: 10 Ohm
 ```
 
-`dut` and `connections` are optional. They describe what is connected, and the
-web UI draws it:
+All other parts are optional. They describe what is connected, and the web UI
+draws it:
 
 ```yaml
+station:            # the place with the instruments
+  name: Bench 2
+adapter:            # test adapter, such as a needle bed or a cable harness
+  name: Needle bed revision B
 dut:
   name: Relay board
 connections:        # nets by name, each joins two or more terminals
-  supply: [supply.+, dut.VIN]
+  supply: [supply.+, adapter.X1, adapter.P7, dut.VIN]
   ground: [supply.-, dut.GND]
 ```
 
 A power supply has the terminals `+` and `-`. The names of the terminals of the
-device under test are free. A terminal belongs to one net only.
+test adapter and of the device under test are free. The test adapter only passes
+signals on: its terminals in a net are joined. A terminal belongs to one net
+only.
+
+![Test bench with a needle bed between two power supplies and the device under test](images/test-adapter.png)
 
 A driver for a real instrument is a command, for example
 `driver: [denlab-fnirsi-dps-150]` (see
@@ -192,7 +200,7 @@ and watts.
 | --- | --- |
 | `GET /api/v1/service` | version and setup |
 | `GET /api/v1/status` | all instruments |
-| `GET /api/v1/setup` | device under test and connections |
+| `GET /api/v1/setup` | test station, test adapter, device under test and connections |
 | `GET /api/v1/instruments/NAME` | one instrument |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |

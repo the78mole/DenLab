@@ -456,6 +456,7 @@ main.bench > .note {
 }
 
 .device h2,
+.adapter h2,
 .dut h2 {
   font-size: 1.125rem;
 }
@@ -606,10 +607,31 @@ main.bench > .note {
   background: #1f6b4c;
 }
 
+.adapter {
+  height: 100%;
+  padding: 1rem;
+  border: 3px solid #3b4643;
+  border-radius: 10px;
+  color: #ffffff;
+  background: #56635f;
+}
+
 .dut ul {
   margin-top: 0.75rem;
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+}
+
+.adapter .pad {
+  position: absolute;
+  right: 1.25rem;
+  left: 1.25rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateY(-50%);
 }
 
 .dut .pad {
