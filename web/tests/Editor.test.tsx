@@ -89,6 +89,10 @@ async function saved(): Promise<Test> {
 }
 
 beforeEach(() => {
+  // jsdom has no dialogs.
+  HTMLDialogElement.prototype.show = function () {
+    this.open = true;
+  };
   sent = [];
   queries = [];
   problem = null;
@@ -231,11 +235,27 @@ test("all instruments share one timeline", async () => {
 });
 
 /** @relation(TST-037, scope=function) */
+test("a wrong value says what can be entered", async () => {
+  await open();
+  await enter("Duration", "abc");
+  expect(screen.getByRole("alert").textContent).toContain("more than 0 s");
+  await enter("Duration", "40 s");
+  expect(screen.queryByRole("alert")).toBe(null);
+  expect((await saved()).steps[0]!.duration).toBe("40 s");
+});
+
+test("closing the details returns to where they were opened", async () => {
+  await open();
+  const details = device().getByRole("button", { name: "Details" });
+  details.focus();
+  await act(async () => fireEvent.click(details));
+  const dialog = screen.getByRole("dialog");
+  within(dialog).getByRole("button", { name: "Close" }).focus();
+  await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+  expect(document.activeElement).toBe(details);
+});
+
 test("a double click opens all events of an instrument", async () => {
-  // jsdom has no dialogs.
-  HTMLDialogElement.prototype.show = function () {
-    this.open = true;
-  };
   await open();
   await act(async () => {
     fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
@@ -247,9 +267,6 @@ test("a double click opens all events of an instrument", async () => {
 
 /** @relation(TST-001, TST-011, TST-012, scope=function) */
 test("expected values and the model are entered apart from each other", async () => {
-  HTMLDialogElement.prototype.show = function () {
-    this.open = true;
-  };
   await open();
   await act(async () => {
     fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));

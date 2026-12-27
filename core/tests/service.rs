@@ -743,6 +743,7 @@ fn test_compares_measurements_with_expected_values() {
     assert!(report.contains(">Failed<"), "{report}");
     let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(std::fs::exists(xml).unwrap(), "it is not even tried");
     // The test itself is never replaced.
     let folder = lab.directory.path().file_name().unwrap().to_str().unwrap();
     let detour = format!("{}/../{folder}/test.yaml", lab.directory.path().display());

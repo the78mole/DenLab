@@ -571,6 +571,9 @@ fn run_test(
         let message = "a report must not replace the test";
         return Err(Failure::new(Exit::Usage, message));
     }
+    if matches!(&places[..], [one, other] if one == other) {
+        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+    }
     // If the test does not start, nobody must take an old report for its result.
     // Something else than a file, such as /dev/stdout, stays.
     for (_, path) in &reports {
@@ -578,9 +581,6 @@ fn run_test(
             std::fs::remove_file(path)
                 .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
         }
-    }
-    if matches!(&places[..], [one, other] if one == other) {
-        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
     }
     let test = read_test(options, file)?;
     client.ensure(options)?;

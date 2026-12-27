@@ -207,7 +207,14 @@ function Details(props: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Not modal: "All Outputs Off" must stay within reach.
-  useEffect(() => dialog.current?.show(), []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    dialog.current?.show();
+    // The dialog is removed instead of closed, so the browser does not do that.
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
   return (
     <dialog
       ref={dialog}
