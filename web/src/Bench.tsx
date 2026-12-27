@@ -5,6 +5,8 @@ import {
   Handle,
   Position,
   ReactFlow,
+  useReactFlow,
+  useStore,
   type Edge,
   type EdgeProps,
   type Node,
@@ -163,8 +165,9 @@ export function Bench(props: {
         minZoom={0.2}
         maxZoom={1.5}
         fitView
-        fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
+        fitViewOptions={FIT}
       >
+        <FitAgain />
         <Controls showInteractive={false} />
       </ReactFlow>
       {details && (
@@ -178,6 +181,17 @@ export function Bench(props: {
       )}
     </>
   );
+}
+
+const FIT = { padding: 0.06, maxZoom: 1 };
+
+/** Shows the whole bench again when it gets more or less space, for example
+ * because the result of a test appears above it. */
+function FitAgain() {
+  const { fitView } = useReactFlow();
+  const size = useStore(({ width, height }) => `${width} ${height}`);
+  useEffect(() => void fitView(FIT), [fitView, size]);
+  return null;
 }
 
 function Details(props: {

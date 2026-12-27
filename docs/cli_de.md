@@ -103,6 +103,14 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 - **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.
   Kommentare in der Datei gehen verloren. Hat jemand anderes die Datei geändert,
   hilft Speichern unter anderem Namen.
+- **Run** startet den Test so, wie er zu sehen ist, auch ungespeichert, und
+  wechselt zum Prüfplatz mit den Live-Werten. Bei echten Geräten fragt DenLab vor
+  jedem Lauf nach.
+
+Läuft ein Test, auch einer von der Kommandozeile, zeigt ihn jede Ansicht mit
+**Stop test**. Sein Ergebnis bleibt, bis es geschlossen wird:
+
+![Ergebnis eines Tests in der Simulation über dem Prüfplatz](images/test-result.png)
 
 ## Aufzeichnungen
 

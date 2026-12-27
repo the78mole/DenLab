@@ -96,6 +96,14 @@ makes one of a recording. A test opens as a test bench with a timeline:
   says why it cannot run. The drivers do not check values yet.
 - **Save** writes the file, also if the test cannot run yet. Comments in the file
   are lost. If somebody else has changed the file, save under another name.
+- **Run** starts the test as it is shown, also if it is not saved, and changes to
+  the test bench with the live values. With real instruments, DenLab asks before
+  every run.
+
+While a test is running, also one from the command line, every view shows it with
+**Stop test**. Its result stays until it is closed:
+
+![Result of a test in a simulation above the test bench](images/test-result.png)
 
 ## Recordings
 

@@ -44,6 +44,7 @@ function supply(
   return {
     name: "supply",
     class: "PowerSupply",
+    simulated: true,
     connection: "connected",
     error: null,
     info: {
@@ -479,4 +480,57 @@ test("recordings can be downloaded", async () => {
   expect(cells).toEqual(["running", "interrupted", "1:02:03"]);
   const link = screen.getByRole("link", { name: "Download 1 as CSV" });
   expect(link.getAttribute("href")).toBe("api/v1/recordings/1/csv");
+});
+
+/** @relation(TST-008, TST-014, TST-015, scope=function) */
+test("a running test can be stopped and its result is shown", async () => {
+  render(<App />);
+  const run = {
+    id: 1,
+    name: "Board",
+    progress: "running",
+    step: 1,
+    steps: 2,
+    step_name: "Rises",
+    delay: 0,
+    error: null as string | null,
+    outputs_off: null as boolean | null,
+    verdict: "not_evaluated",
+    checks: [] as object[],
+  };
+  const live = (change: Partial<typeof run>) =>
+    act(() =>
+      FakeSocket.all.at(-1)!.onmessage!({
+        data: JSON.stringify({
+          instruments: [supply()],
+          recording: null,
+          test: { ...run, ...change },
+        }),
+      }),
+    );
+  live({});
+  const result = () => screen.getByRole("region", { name: "Test result" });
+  expect(result().textContent).toContain("Test is running Board, step 1 of 2: Rises");
+  await click("Stop test");
+  expect(requests).toEqual([["POST /api/v1/test/stop", null]]);
+
+  live({ progress: "aborted", error: "the test was stopped", outputs_off: false });
+  expect(result().textContent).toContain("Aborted Board");
+  within(result()).getByText("the test was stopped");
+  within(result()).getByText(/Outputs may still be on/);
+
+  const check = {
+    step: 1, mode: "simulation", signal: "vin", instrument: "supply", quantity: "voltage",
+    from: 1, to: 2, min: 4.9, max: null, lowest: 4.5, highest: 5, measurements: 9,
+    verdict: "failed",
+  };
+  live({ id: 2, progress: "completed", outputs_off: true, verdict: "failed", checks: [check] });
+  const cells = within(result()).getAllByRole("cell").map((cell) => cell.textContent);
+  expect(cells).toEqual([
+    "1", "vin, voltage", "1 s to 2 s", "at least 4.9 V", "4.5 V to 5 V", "Failed", "Simulation",
+  ]);
+  await click("Close result");
+  expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);
+  live({ id: 3 });
+  result();
 });

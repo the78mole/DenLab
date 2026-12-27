@@ -759,6 +759,16 @@ fn test_needs_consent_for_real_instruments_and_outputs_that_are_off() {
     lab.prepare("second", &instrument);
     let error = lab.fails(4, &["test", "run", &file]);
     assert!(error.contains("second is a real instrument"), "{error}");
+    // So the web UI knows when to ask.
+    let status = lab.ok(&["status"]);
+    let simulated = |name| {
+        let mut views = status.as_array().unwrap().iter();
+        views.find(|view| view["name"] == name).unwrap()["simulated"].clone()
+    };
+    assert_eq!(
+        (simulated("first"), simulated("second")),
+        (true.into(), false.into())
+    );
 
     // The driver is the simulated one, but DenLab does not know that. So it
     // evaluates without a model, and does not send one.

@@ -102,6 +102,8 @@ pub enum Connection {
 pub struct InstrumentView {
     pub name: String,
     pub class: Class,
+    /// Whether DenLab simulates it. Tests with other ones need `real=true`.
+    pub simulated: bool,
     pub connection: Connection,
     /// Why the instrument is not connected.
     pub error: Option<String>,
@@ -371,6 +373,7 @@ impl Service {
                     view: Mutex::new(InstrumentView {
                         name: name.clone(),
                         class: config.class,
+                        simulated: matches!(config.driver, Driver::BuiltIn(BuiltIn::Simulated)),
                         connection: Connection::Connecting,
                         error: None,
                         info: None,
