@@ -14,6 +14,14 @@
         "minor"
       ],
       "groupName": "Dependencies (minor)"
+    },
+    {
+      "description": "Every merge makes a new release of DenLab, so an update of the driver templates would cause the next one without end. They are raised by hand, Rust and Python together.",
+      "matchDepNames": [
+        "denlab-core",
+        "denlab-drivers"
+      ],
+      "enabled": false
     }
   ],
   "labels": [
