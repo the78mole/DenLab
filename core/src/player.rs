@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::{join_all, try_join_all};
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
-use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service};
+use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::setup::{BuiltIn, Driver};
-use crate::test_file::{Settings, Signal, Step, Test};
+use crate::test_file::{Expected, Range, Settings, Signal, Step, Test};
 
 /// Time between two set values of a ramp and between two looks at the
 /// instruments.
@@ -26,9 +27,82 @@ const END_TIMEOUT: Duration = Duration::from_secs(10);
 #[serde(rename_all = "snake_case")]
 pub enum Progress {
     Running,
-    /// All steps have run. This says nothing about measured values.
+    /// All steps have run. [`Verdict`] says what was measured.
     Completed,
     Aborted,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Passed,
+    Failed,
+    /// Nothing was expected, or it could not be evaluated.
+    #[default]
+    NotEvaluated,
+}
+
+/// Where the measurements of a step come from.
+///
+/// @relation(TST-015, scope=class)
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Simulated instruments, but no model of the device under test.
+    DryRun,
+    /// Simulated instruments and a model of the device under test.
+    Simulation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quantity {
+    Voltage,
+    Current,
+}
+
+/// An expected value and what was measured. Values in volts and amperes, times
+/// in seconds since the beginning of the step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Check {
+    /// Number of the step, from 1.
+    pub step: usize,
+    pub mode: Mode,
+    pub signal: String,
+    pub instrument: String,
+    pub quantity: Quantity,
+    pub from: f64,
+    pub to: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// `null` without a measurement.
+    pub lowest: Option<f64>,
+    pub highest: Option<f64>,
+    /// Number of measurements between `from` and `to`.
+    pub measurements: usize,
+    pub verdict: Verdict,
+}
+
+impl Check {
+    fn evaluated(mut self, values: impl Iterator<Item = f64>) -> Self {
+        let check = &mut self;
+        // A value that is not a number is not good.
+        let mut good = true;
+        for value in values {
+            check.measurements += 1;
+            check.lowest = Some(check.lowest.map_or(value, |lowest| lowest.min(value)));
+            check.highest = Some(check.highest.map_or(value, |highest| highest.max(value)));
+            good &= check.min.is_none_or(|min| value >= min);
+            good &= check.max.is_none_or(|max| value <= max);
+        }
+        check.verdict = match check.mode {
+            Mode::DryRun => Verdict::NotEvaluated,
+            // Without a measurement, nobody knows.
+            _ if good && check.measurements > 0 => Verdict::Passed,
+            _ => Verdict::Failed,
+        };
+        self
+    }
 }
 
 /// The test that is running, or the last one.
@@ -49,6 +123,32 @@ pub struct TestRun {
     /// Whether all outputs of the test were switched off at its end. `null`
     /// while it is running.
     pub outputs_off: Option<bool>,
+    /// A service that is still running may be older than the command line and
+    /// evaluate nothing.
+    #[serde(default)]
+    pub verdict: Verdict,
+    /// Results of the steps that are over.
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+impl TestRun {
+    /// A test has only passed if everything that it expects was evaluated.
+    ///
+    /// @relation(TST-012, TST-014, scope=function)
+    fn verdict(&self) -> Verdict {
+        let is = |verdict| move |check: &Check| check.verdict == verdict;
+        if self.checks.iter().any(is(Verdict::Failed)) {
+            Verdict::Failed
+        } else if self.progress == Progress::Completed
+            && !self.checks.is_empty()
+            && self.checks.iter().all(is(Verdict::Passed))
+        {
+            Verdict::Passed
+        } else {
+            Verdict::NotEvaluated
+        }
+    }
 }
 
 /// The place for one test at a time.
@@ -110,6 +210,7 @@ impl Player {
             };
             run.error = (!errors.is_empty()).then(|| errors.join("; "));
             run.outputs_off = Some(off);
+            run.verdict = run.verdict();
         });
     }
 }
@@ -175,6 +276,8 @@ impl Service {
                 delay: 0.0,
                 error: None,
                 outputs_off: None,
+                verdict: Verdict::NotEvaluated,
+                checks: Vec::new(),
             });
             let abort = watch::Sender::new(None);
             let receiver = abort.subscribe();
@@ -203,8 +306,9 @@ impl Service {
                 .await
                 .unwrap_or_else(|e| Err(format!("error in DenLab: {e}")));
             let off = service.outputs_off(&instruments).await;
+            let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
-            let errors = [result, off].into_iter().filter_map(Result::err);
+            let errors = [result, off, restored].into_iter().filter_map(Result::err);
             service
                 .player
                 .finish(&run, &abort, errors.collect(), is_off);
@@ -243,6 +347,24 @@ impl Service {
             )));
         }
         Ok(())
+    }
+
+    /// Simulates again what the setup says, not the model of the last step.
+    async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
+        let mut errors = Vec::new();
+        for name in instruments {
+            let load = &self.setup.setup.instruments[name].simulation.load;
+            // One that is lost starts again with the setup.
+            if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
+                if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
+                    errors.push(format!("{name}: {}", error.message));
+                }
+            }
+        }
+        match errors.is_empty() {
+            true => Ok(()),
+            false => Err(errors.join("; ")),
+        }
     }
 
     /// @relation(TST-008, scope=function)
@@ -285,13 +407,28 @@ impl Service {
         abort: &Abort,
     ) -> Result<(), String> {
         let mut signals = BTreeMap::new();
-        for signal in step.signals.values() {
+        let mut measurements = BTreeMap::new();
+        let setup = &self.setup.setup;
+        for (signal_name, signal) in &step.signals {
+            let name = signal.instrument(setup)?;
+            let load = match step.model {
+                Some(_) => step.load(signal),
+                None => setup.instruments[name].simulation.load.map(|load| load.0),
+            };
+            let simulate = self.simulate(name, load);
+            simulate
+                .await
+                .map_err(|e| format!("{name}: {}", e.message))?;
+            measurements.insert(
+                signal_name.as_str(),
+                (name, self.measurements(name), Vec::new()),
+            );
             let nothing = Settings {
                 volt: None,
                 ampere: None,
                 output_on: false,
             };
-            signals.insert(signal.instrument(&self.setup.setup)?, (signal, nothing));
+            signals.insert(name, (signal, nothing));
         }
         let mut events: Vec<f64> = step
             .signals
@@ -303,6 +440,18 @@ impl Service {
         let mut events = events.into_iter().peekable();
         let duration = step.duration.0;
         let started = Instant::now();
+        let started_ns = self.now_ns();
+        let is_in = |expected: &Expected, state: &State| {
+            let time = state.time_ns as f64 - started_ns as f64;
+            (expected.from.0 * 1e9..=expected.to.0 * 1e9).contains(&time)
+        };
+        // A long step has many measurements.
+        let needed = |signal: &str, state: &State| {
+            let expected = step.expected.iter();
+            expected
+                .filter(|expected| expected.signal == signal)
+                .any(|expected| is_in(expected, state))
+        };
         let mut look = 0.0;
         loop {
             // Events all take place, in their order and with their values, even
@@ -332,6 +481,10 @@ impl Service {
                 .iter_mut()
                 .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
             try_join_all(changes).await?;
+            for (signal, (_, receiver, states)) in &mut measurements {
+                receive(receiver, states)?;
+                states.retain(|state| needed(signal, state));
+            }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
         // A protection may have tripped since the last look.
@@ -342,7 +495,44 @@ impl Service {
             }
         }
         let instruments: Vec<String> = signals.keys().map(|name| name.to_string()).collect();
-        self.outputs_off(&instruments).await
+        self.outputs_off(&instruments).await?;
+        for (_, receiver, states) in measurements.values_mut() {
+            receive(receiver, states)?;
+        }
+        let mut checks = Vec::new();
+        for expected in &step.expected {
+            let (instrument, _, states) = &measurements[expected.signal.as_str()];
+            let (from, to) = (expected.from.0, expected.to.0);
+            let states = states.iter().filter(|state| is_in(expected, state));
+            let check = |quantity, min, max| Check {
+                step: run.borrow().step,
+                mode: match step.model {
+                    Some(_) => Mode::Simulation,
+                    None => Mode::DryRun,
+                },
+                signal: expected.signal.clone(),
+                instrument: instrument.to_string(),
+                quantity,
+                from,
+                to,
+                min,
+                max,
+                lowest: None,
+                highest: None,
+                measurements: 0,
+                verdict: Verdict::NotEvaluated,
+            };
+            if let Some(Range { min, max }) = &expected.voltage {
+                let check = check(Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0));
+                checks.push(check.evaluated(states.clone().map(|state| state.volt)));
+            }
+            if let Some(Range { min, max }) = &expected.current {
+                let check = check(Quantity::Current, min.map(|a| a.0), max.map(|a| a.0));
+                checks.push(check.evaluated(states.map(|state| state.ampere)));
+            }
+        }
+        run.send_modify(|run| run.checks.extend(checks));
+        Ok(())
     }
 
     /// Brings an instrument to what applies at this time.
@@ -394,5 +584,55 @@ impl Service {
             None if view.connection == Connection::Connected => Ok(()),
             None => Err(format!("{name} is not connected any more")),
         }
+    }
+}
+
+/// Takes what has been measured since the last time.
+fn receive(receiver: &mut Receiver<State>, states: &mut Vec<State>) -> Result<(), String> {
+    loop {
+        match receiver.try_recv() {
+            Ok(state) => states.push(state),
+            // A bad one could be among those that are missing.
+            Err(TryRecvError::Lagged(_)) => return Err("measurements were lost".into()),
+            Err(_) => return Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(mode: Mode, values: &[f64]) -> Check {
+        let check = Check {
+            step: 1,
+            mode,
+            signal: "a".into(),
+            instrument: "b".into(),
+            quantity: Quantity::Voltage,
+            from: 0.0,
+            to: 1.0,
+            min: Some(1.0),
+            max: Some(2.0),
+            lowest: None,
+            highest: None,
+            measurements: 0,
+            verdict: Verdict::NotEvaluated,
+        };
+        check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(TST-012, TST-014, scope=function)
+    #[test]
+    fn every_measurement_must_be_good() {
+        let verdict = |values: &[f64]| check(Mode::Simulation, values).verdict;
+        assert_eq!(verdict(&[1.0, 2.0]), Verdict::Passed);
+        assert_eq!(verdict(&[1.5, 2.1, 1.5]), Verdict::Failed);
+        assert_eq!(verdict(&[0.9]), Verdict::Failed);
+        assert_eq!(verdict(&[1.5, f64::NAN]), Verdict::Failed);
+        assert_eq!(verdict(&[]), Verdict::Failed);
+        let dry = check(Mode::DryRun, &[3.0, 1.5]);
+        assert_eq!((dry.lowest, dry.highest), (Some(1.5), Some(3.0)));
+        assert_eq!(dry.verdict, Verdict::NotEvaluated);
     }
 }

@@ -212,7 +212,9 @@ impl<'de> Deserialize<'de> for Driver {
 }
 
 /// Without this, `current:` without a value would mean that there is no limit.
-fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
 }
 

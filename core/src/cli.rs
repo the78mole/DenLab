@@ -15,13 +15,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
-use crate::player::{Progress, TestRun};
+use crate::player::{Check, Mode, Progress, Quantity, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::session;
 use crate::setup::{self, Class, SetupFile};
 use crate::test_file::{self, Test};
-use crate::units::{Ampere, Volt, Watt};
+use crate::units::{Ampere, Second, Volt, Watt};
 
 const DEFAULT_PORT: &str = "7370";
 const DEFAULT_SETUP: &str = "denlab.yaml";
@@ -46,6 +46,8 @@ pub enum Exit {
     Rejected = 4,
     NotCarriedOut = 5,
     Service = 6,
+    /// A test has run, but a measured value was not as expected.
+    Failed = 7,
 }
 
 struct Failure(Exit, String);
@@ -549,22 +551,65 @@ fn run_test(options: &Options, client: &Client, file: &Path) -> Result<()> {
             };
         }
         show(options, &run, || print_test(&run));
-        match run.progress {
-            Progress::Completed => Ok(()),
-            // Already shown.
+        // The reason is already shown.
+        match (run.progress, run.verdict) {
+            (Progress::Completed, Verdict::Failed) => Err(Failure::new(Exit::Failed, "")),
+            (Progress::Completed, _) => Ok(()),
             _ => Err(Failure::new(Exit::NotCarriedOut, "")),
         }
     })
 }
 
+fn print_check(check: &Check) {
+    let show = |value: f64| match check.quantity {
+        Quantity::Voltage => Volt(value).to_string(),
+        Quantity::Current => Ampere(value).to_string(),
+    };
+    let verdict = match check.verdict {
+        Verdict::Passed => "passed",
+        Verdict::Failed => "FAILED",
+        Verdict::NotEvaluated => "not evaluated",
+    };
+    let measured = match (check.lowest, check.highest) {
+        (Some(lowest), Some(highest)) => format!("{} to {}", show(lowest), show(highest)),
+        _ => "nothing".into(),
+    };
+    let limits = match (check.min, check.max) {
+        (Some(min), Some(max)) => format!("{} to {}", show(min), show(max)),
+        (Some(min), None) => format!("at least {}", show(min)),
+        (None, max) => format!("at most {}", max.map(show).unwrap_or_default()),
+    };
+    let mode = match check.mode {
+        Mode::DryRun => "dry run without a model",
+        Mode::Simulation => "simulation",
+    };
+    let quantity = match check.quantity {
+        Quantity::Voltage => "voltage",
+        Quantity::Current => "current",
+    };
+    println!(
+        "  Step {}, {quantity} of {} from {} to {}: {verdict}, measured {measured}, expected {limits} ({mode})",
+        check.step,
+        check.signal,
+        Second(check.from),
+        Second(check.to),
+    );
+}
+
+/// @relation(TST-015, scope=function)
 fn print_test(run: &TestRun) {
+    run.checks.iter().for_each(print_check);
     match (&run.progress, &run.error) {
-        (Progress::Completed, _) => {
-            println!(
-                "Completed: {}. Measured values were not evaluated.",
-                run.name
-            )
-        }
+        (Progress::Completed, _) => println!(
+            "{}: {}",
+            match run.verdict {
+                Verdict::Passed => "PASSED",
+                Verdict::Failed => "FAILED",
+                Verdict::NotEvaluated if run.checks.is_empty() => "Completed",
+                Verdict::NotEvaluated => "Completed, not everything was evaluated",
+            },
+            run.name
+        ),
         (Progress::Running, _) => println!("Still running: {}", run.name),
         (Progress::Aborted, error) => {
             let error = error.as_deref().unwrap_or("no reason given");

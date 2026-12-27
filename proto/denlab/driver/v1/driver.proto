@@ -29,6 +29,7 @@ message ToDriver {
     SwitchOn switch_on = 22;
     SwitchOff switch_off = 23;
     Release release = 24;
+    Simulate simulate = 25;
   }
 }
 
@@ -117,6 +118,13 @@ message SwitchOff {}
 
 // Unlocks the controls on the instrument (INS-012).
 message Release {}
+
+// What is connected to the output. Only a simulated instrument gets this, all
+// others answer Failed.
+message Simulate {
+  // Resistance between the terminals. Nothing is connected if it is not stated.
+  optional double load_ohm = 1;
+}
 
 message PowerSupplyState {
   bool output_on = 1;

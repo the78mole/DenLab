@@ -122,6 +122,7 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 4 | rejected by DenLab, for example because of a limit |
 | 5 | not carried out by the instrument, or its state is unknown |
 | 6 | the service does not start, does not answer or runs with another setup |
+| 7 | a test has run, but a measured value was not as expected |
 
 After `denlab off`, `all-off` and `stop`, code 0 also means that the
 switch-off function of a driver was used because the driver did not respond.
@@ -185,8 +186,7 @@ the values allow. A changed file applies after `denlab stop`.
 ## Test file
 
 > [!NOTE]
-> Tests run only with simulated instruments so far, and DenLab does not evaluate
-> measured values yet. The format may still change.
+> Tests run only with simulated instruments so far. The format may still change.
 
 A test describes signals at the terminals of the device under test, not commands
 for an instrument. It is YAML or JSON, described by
@@ -207,6 +207,10 @@ steps:
           - {at: 10 s, voltage: 12 V}
           - {at: 20 s, voltage: 24 V, transition: linear}
           - {at: 25 s, output: false}
+    expected:
+      - {signal: input, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
+    model:
+      board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
 ```
 
 - **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
@@ -216,6 +220,13 @@ steps:
   is. With `transition: linear`, voltage and current limit change evenly from
   the last event that states them. In the example, the voltage rises from 12 V at
   10 s to 24 V at 20 s.
+- **Expected values:** every measurement between `from` and `to` must be within
+  `min` and `max`, and there must be at least one. The voltage is that at the
+  instrument. Leave time for the values to settle after a change.
+- **Model:** says how the device under test behaves in a simulation, so far as a
+  resistor (`load`). `model: {}` means that nothing is connected. Without a model,
+  a simulation is a dry run: DenLab measures, but does not evaluate the expected
+  values. It never derives them from the model.
 - **Steps** begin with all outputs off, and all are switched off at their end.
 
 `denlab test check` also checks the limits of the setup, during a ramp too.
@@ -230,8 +241,9 @@ has tripped. JSON has no comments, there it is only shown.
 ### Running a test
 
 `denlab test run` starts a test in the service and waits for its end. Ctrl+C
-stops it. The exit code is 0 if all steps have run, and 5 if the test was
-aborted. Every instrument of the test must have the driver `simulated`, and its
+stops it. The result says for every expected value what was measured, and whether
+that was a simulation or a dry run. The exit code is 0 if nothing was wrong, 7 if
+a measured value was not as expected, and 5 if the test was aborted. Every instrument of the test must have the driver `simulated`, and its
 output must be off at the beginning.
 
 - During a ramp, DenLab sets new values about 10 times per second.

@@ -218,6 +218,12 @@ impl PowerSupply for Simulated {
     fn release(&mut self) -> Result<(), Failure> {
         self.change(|instrument| instrument.controls_locked = false)
     }
+
+    /// @relation(TST-016, scope=function)
+    fn simulate(&mut self, load_ohm: Option<f64>) -> Result<(), Failure> {
+        self.load = load_ohm;
+        Ok(())
+    }
 }
 
 fn info() -> pb::Connected {
