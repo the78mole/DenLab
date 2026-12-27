@@ -74,6 +74,23 @@ impl Lab {
         command
     }
 
+    /// Shows what the service says and does. Rarely, one does not answer on the
+    /// computers of GitHub, and nothing else would tell why.
+    fn explain(&self) {
+        let log = self.state().join(format!("service-{}.log", self.port));
+        let log = std::fs::read_to_string(log).unwrap_or_else(|error| error.to_string());
+        eprintln!("Log of the service:\n{log}");
+        if cfg!(target_os = "macos") {
+            let threads = format!(
+                "lsof -nP -iTCP:{0}; for pid in $(pgrep -f -- '--port {0}'); do sample $pid 1; done",
+                self.port
+            );
+            let output = Command::new("sh").args(["-c", &threads]).output();
+            let output = output.map(|output| output.stdout).unwrap_or_default();
+            eprintln!("{}", String::from_utf8_lossy(&output));
+        }
+    }
+
     fn state(&self) -> PathBuf {
         self.directory.path().join("state")
     }
@@ -239,6 +256,9 @@ impl Live {
 
 impl Drop for Lab {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.explain();
+        }
         let _ = self.run(&["stop"]);
     }
 }
