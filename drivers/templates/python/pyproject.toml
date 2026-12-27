@@ -8,9 +8,9 @@ version = "0.1.0"
 description = "DenLab driver for my power supply"
 requires-python = ">=3.11"
 dependencies = [
-    # Better name a release, such as DenLab@vX.Y.Z: driver and service must
-    # have the same version of the driver protocol.
-    "denlab-drivers @ git+https://github.com/the78mole/DenLab#subdirectory=drivers/python",
+    # CHANGE: the release of your service, so that both have the same version of
+    # the driver protocol.
+    "denlab-drivers @ git+https://github.com/the78mole/DenLab@v0.6.0#subdirectory=drivers/python",
 ]
 
 [project.optional-dependencies]

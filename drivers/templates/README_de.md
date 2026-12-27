@@ -18,7 +18,8 @@ In einer anderen Sprache hältst Du Dich an das
 ## Schritte
 
 1. Kopiere den Ordner und benenne den Treiber um.
-2. Suche im Code nach `CHANGE`: Kennung, Befehle, höchste Schwellen, Auflösung.
+2. Suche nach `CHANGE`: Release von DenLab, Kennung, Befehle, höchste
+   Schwellen, Auflösung.
 3. Lass das simulierte Gerät sich wie Deines verhalten und starte die Tests:
 
    ```sh

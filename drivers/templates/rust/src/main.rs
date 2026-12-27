@@ -9,12 +9,13 @@ mod link;
 mod tests;
 
 use std::process::ExitCode;
+use std::time::Instant;
 
 use denlab_core::driver::{Config, Failure, PowerSupply};
 use denlab_core::protocol::{Connected, PowerSupplyState, Protection, Regulation};
 use denlab_core::setup::{Class, Connection};
 
-use link::Link;
+use link::{Link, ANSWER_TIMEOUT};
 
 /// CHANGE: how the answer to `*IDN?` starts.
 const IDENTITY: &str = "ExampleCorp,PS-3005";
@@ -48,12 +49,13 @@ impl PowerSupply for MySupply {
         link.send("*IDN?")?;
         // A driver that ran before may have left answers behind. After this
         // loop, every answer belongs to the last question.
+        let started = Instant::now();
         let identity = loop {
             let line = link.receive()?;
             if line.starts_with(IDENTITY) {
                 break line;
             }
-            if line.contains(',') {
+            if line.contains(',') || started.elapsed() > ANSWER_TIMEOUT {
                 return Err(Failure::Lost(format!(
                     "the instrument is {line:?} and not {IDENTITY:?}"
                 )));

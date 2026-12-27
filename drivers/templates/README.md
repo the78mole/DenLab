@@ -16,7 +16,7 @@ In another language, follow the [driver protocol](../../docs/driver-protocol.md)
 ## Steps
 
 1. Copy the folder and rename the driver.
-2. Look for `CHANGE` in the code: identification, commands, highest
+2. Look for `CHANGE`: release of DenLab, identification, commands, highest
    thresholds, resolution.
 3. Let the simulated instrument behave like yours and run the tests:
 

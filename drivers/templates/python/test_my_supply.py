@@ -59,14 +59,15 @@ def test_protection_is_set_and_read_back(instrument):
         driver.set_protection(10.0, None, None)
 
 
-def test_tripped_protection_is_reported_and_reset(instrument):
+@pytest.mark.parametrize("ovp, ocp, tripped", [(4.0, 1.0, "OVP"), (6.0, 0.4, "OCP")])
+def test_tripped_protection_is_reported_and_reset(instrument, ovp, ocp, tripped):
     driver = connect(instrument)
     driver.set(5.0, 1.0)
-    driver.set_protection(4.0, None, None)
+    driver.set_protection(ovp, ocp, None)
     with pytest.raises(Refused):
         driver.switch(True)
-    assert driver.read().tripped == "OVP"
-    driver.set_protection(6.0, None, None)
+    assert driver.read().tripped == tripped
+    driver.set_protection(6.0, 1.0, None)
     driver.switch(True)
     assert driver.read().tripped is None
 
@@ -84,6 +85,13 @@ def test_silent_instrument_counts_as_lost(instrument):
     driver = connect(instrument)
     instrument.silent = True
     with pytest.raises(Lost):
+        driver.read()
+
+
+def test_answer_that_is_not_a_number_is_refused(instrument):
+    driver = connect(instrument)
+    instrument.values["VOLT"] = float("nan")
+    with pytest.raises(Lost, match="nan"):
         driver.read()
 
 

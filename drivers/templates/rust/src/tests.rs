@@ -15,7 +15,8 @@ const LOAD: f64 = 10.0;
 struct Instrument {
     values: HashMap<String, f64>,
     on: bool,
-    tripped: bool,
+    /// "VOLT" or "CURR", empty if no protection has tripped.
+    tripped: &'static str,
     locked: bool,
     /// Every line that arrived.
     received: Vec<String>,
@@ -25,25 +26,29 @@ struct Instrument {
 }
 
 impl Instrument {
+    fn ampere(&self) -> f64 {
+        match self.on {
+            true => (self.values["VOLT"] / LOAD).min(self.values["CURR"]),
+            false => 0.0,
+        }
+    }
+
     fn answer(&mut self, line: &str) -> Option<String> {
         self.received.push(line.to_string());
         let (command, value) = line.split_once(' ').unwrap_or((line, ""));
         if self.silent || command == self.ignore {
             return None;
         }
-        let ampere = match self.on {
-            true => (self.values["VOLT"] / LOAD).min(self.values["CURR"]),
-            false => 0.0,
-        };
+        let ampere = self.ampere();
         match command {
             "*IDN?" => return Some("ExampleCorp,PS-3005,0123456789,1.0".into()),
             "OUTP?" => return Some(u8::from(self.on).to_string()),
             "MEAS:VOLT?" => return Some(format!("{:.3}", ampere * LOAD)),
             "MEAS:CURR?" => return Some(format!("{ampere:.4}")),
-            "VOLT:PROT:TRIP?" => return Some(u8::from(self.tripped).to_string()),
-            "CURR:PROT:TRIP?" => return Some("0".into()),
+            "VOLT:PROT:TRIP?" => return Some(u8::from(self.tripped == "VOLT").to_string()),
+            "CURR:PROT:TRIP?" => return Some(u8::from(self.tripped == "CURR").to_string()),
             "OUTP" => self.on = value == "ON",
-            "OUTP:PROT:CLE" => self.tripped = false,
+            "OUTP:PROT:CLE" => self.tripped = "",
             "SYST:REM" => self.locked = true,
             "SYST:LOC" => self.locked = false,
             _ => match command.strip_suffix('?') {
@@ -51,8 +56,10 @@ impl Instrument {
                 None => drop(self.values.insert(command.into(), value.parse().unwrap())),
             },
         }
-        if self.on && self.values["VOLT"] > self.values["VOLT:PROT"] {
-            (self.on, self.tripped) = (false, true);
+        if self.ampere() * LOAD > self.values["VOLT:PROT"] {
+            (self.on, self.tripped) = (false, "VOLT");
+        } else if self.ampere() > self.values["CURR:PROT"] {
+            (self.on, self.tripped) = (false, "CURR");
         }
         None
     }
@@ -150,14 +157,19 @@ fn protection_is_set_and_read_back() {
 
 #[test]
 fn tripped_protection_is_reported_and_reset() {
-    let (_instrument, mut driver, _) = connect(new());
-    driver.set(Some(5.0), None).unwrap();
-    driver.set_protection(Some(4.0), None, None).unwrap();
-    assert!(matches!(driver.switch(true), Err(Failure::Refused(_))));
-    assert_eq!(driver.read().unwrap().tripped(), Protection::OverVoltage);
-    driver.set_protection(Some(6.0), None, None).unwrap();
-    driver.switch(true).unwrap();
-    assert_eq!(driver.read().unwrap().tripped(), Protection::Unspecified);
+    for (ovp, ocp, tripped) in [
+        (4.0, 1.0, Protection::OverVoltage),
+        (6.0, 0.4, Protection::OverCurrent),
+    ] {
+        let (_instrument, mut driver, _) = connect(new());
+        driver.set(Some(5.0), None).unwrap();
+        driver.set_protection(Some(ovp), Some(ocp), None).unwrap();
+        assert!(matches!(driver.switch(true), Err(Failure::Refused(_))));
+        assert_eq!(driver.read().unwrap().tripped(), tripped);
+        driver.set_protection(Some(6.0), Some(1.0), None).unwrap();
+        driver.switch(true).unwrap();
+        assert_eq!(driver.read().unwrap().tripped(), Protection::Unspecified);
+    }
 }
 
 #[test]

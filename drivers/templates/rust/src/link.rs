@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 use denlab_core::driver::Failure;
 use serial2::SerialPort;
 
-/// Time until the instrument must have answered. Switching off should be
-/// confirmed within 200 ms, so keep this short.
-const ANSWER_TIMEOUT: Duration = Duration::from_millis(300);
+/// CHANGE: time until the instrument must have answered. It should do so much
+/// faster: after 200 ms without a confirmation, the service switches off with
+/// the switch-off function. That one needs an answer too, so do not make this
+/// shorter than the slowest answer of the instrument.
+pub const ANSWER_TIMEOUT: Duration = Duration::from_millis(300);
 /// Longest wait of a single access to the port.
 const ACCESS_TIMEOUT: Duration = Duration::from_millis(50);
 /// The driver that has used the port before may just be ending.

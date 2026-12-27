@@ -8,6 +8,8 @@ function.
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Any
 
 from denlab_drivers import driver
@@ -24,8 +26,10 @@ BAUD_RATE = 115200
 HIGHEST_OVP = 33.0
 HIGHEST_OCP = 5.5
 
-#: Seconds until the instrument must have answered. Switching off should be
-#: confirmed within 0.2 s, so keep this short.
+#: CHANGE: seconds until the instrument must have answered. It should do so much
+#: faster: after 0.2 s without a confirmation, the service switches off with the
+#: switch-off function. That one needs an answer too, so do not make this
+#: shorter than the slowest answer of the instrument.
 ANSWER_TIMEOUT = 0.3
 
 
@@ -49,8 +53,9 @@ class MySupply(driver.PowerSupply):
         self._send("*IDN?")
         # A driver that ran before may have left answers behind. After this
         # line, every answer belongs to the last question.
+        deadline = time.monotonic() + ANSWER_TIMEOUT
         while not (identity := self._receive()).startswith(IDENTITY):
-            if "," in identity:
+            if "," in identity or time.monotonic() > deadline:
                 raise Lost(f"the instrument is {identity!r} and not {IDENTITY!r}")
         manufacturer, model, serial_number = (identity.split(",") + [""])[:3]
         # CHANGE: does the output stay on if the cable is pulled? Try it. Say
@@ -136,9 +141,12 @@ class MySupply(driver.PowerSupply):
     def _number(self, question: str) -> float:
         answer = self._ask(question)
         try:
-            return float(answer)
+            number = float(answer)
         except ValueError:
-            raise Lost(f"unexpected answer {answer!r} to {question}") from None
+            number = math.nan
+        if not math.isfinite(number):
+            raise Lost(f"unexpected answer {answer!r} to {question}")
+        return number
 
     def _ask(self, question: str) -> str:
         # Switching off is waiting, so give up whatever this belongs to.
