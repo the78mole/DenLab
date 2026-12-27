@@ -25,11 +25,14 @@ import {
   ticks,
   withLimit,
   withLoad,
+  withNewVariant,
   withSignal,
   withUnit,
+  withVariant,
   type Event,
   type Expected,
   type Signal,
+  type Variant,
   type Step,
   type Test,
 } from "./test";
@@ -1003,9 +1006,9 @@ function ExpectedValues(props: {
 }
 
 /**
- * The device under test at a signal in a simulation.
+ * The device under test at a signal in a simulation, also with faults.
  *
- * @relation(TST-011, scope=function)
+ * @relation(TST-011, TST-013, scope=function)
  */
 function Simulated(props: {
   step: Step;
@@ -1013,6 +1016,7 @@ function Simulated(props: {
   editStep: (update: (step: Step) => Step) => void;
 }) {
   const { step, signal, editStep } = props;
+  const variants = Object.entries(step.variants ?? {});
   return (
     <>
       <h3>Device under test in a simulation</h3>
@@ -1032,10 +1036,13 @@ function Simulated(props: {
         <Entry
           label="Resistance here, empty if nothing is connected"
           short
-          value={loadOf(step, signal) ?? ""}
+          value={loadOf(step.model, signal) ?? ""}
           read={optional("Ohm")}
           commit={(value) =>
-            editStep((step) => withLoad(step, signal, value || null))
+            editStep((step) => ({
+              ...step,
+              model: withLoad(step.model ?? {}, signal, value || null),
+            }))
           }
         />
       ) : (
@@ -1043,6 +1050,74 @@ function Simulated(props: {
           Without a model, a simulation measures but does not evaluate the
           expected values.
         </p>
+      )}
+      {/* Also without a model, which is an error that must be visible. */}
+      {(step.model || variants.length > 0) && (
+        <>
+          <h3>Other models, such as a fault</h3>
+          {variants.map(([name, { must, model }], i) => (
+            <fieldset key={`${variants.length} ${i}`}>
+              <legend>Model {i + 1}</legend>
+              <Entry
+                label="Name"
+                short
+                value={name}
+                read={(text) => {
+                  const other = text.trim();
+                  const taken = variants.some(([name], j) => j !== i && name === other);
+                  return other === "" || taken ? null : other;
+                }}
+                commit={(value) =>
+                  editStep((step) => withVariant(step, name, { name: value }))
+                }
+              />
+              <label>
+                The step must
+                <select
+                  value={must}
+                  onChange={({ target }) =>
+                    editStep((step) =>
+                      withVariant(step, name, {
+                        must: target.value as Variant["must"],
+                      }),
+                    )
+                  }
+                >
+                  <option value="fail">fail</option>
+                  <option value="pass">pass</option>
+                </select>
+              </label>
+              <Entry
+                label="Resistance here"
+                short
+                value={loadOf(model, signal) ?? ""}
+                read={optional("Ohm")}
+                commit={(value) =>
+                  editStep((step) =>
+                    withVariant(step, name, {
+                      model: withLoad(model, signal, value || null),
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  editStep((step) => withVariant(step, name, null))
+                }
+              >
+                Delete
+              </button>
+            </fieldset>
+          ))}
+          <p className="note">
+            A simulation also runs the step with each of them. So it shows
+            whether the expected values find the fault.
+          </p>
+          <button type="button" onClick={() => editStep(withNewVariant)}>
+            Add model
+          </button>
+        </>
       )}
     </>
   );

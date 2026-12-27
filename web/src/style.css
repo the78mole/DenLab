@@ -916,7 +916,8 @@ dialog label.check {
   color: inherit;
 }
 
-dialog input.short {
+dialog input.short,
+dialog label select {
   width: 7rem;
   max-width: 100%;
   min-height: 2.5rem;

@@ -280,6 +280,30 @@ test("expected values and the model are entered apart from each other", async ()
   expect(step.model).toEqual({
     load: { type: "load", hi: "dut.VIN", lo: "dut.GND", resistance: "48 Ohm" },
   });
+
+  // @relation(TST-013, scope=line)
+  await click("Add model");
+  await click("Add model");
+  await fill("Name", 1, "fault");
+  expect(field("Name", 1).getAttribute("aria-invalid")).toBe("true");
+  await fill("Name", 1, "too much");
+  await fill("Resistance here", 0, "");
+  await fill("Resistance here", 1, "50");
+  await act(async () =>
+    fireEvent.change(field("The step must", 1), { target: { value: "pass" } }),
+  );
+  step = (await saved()).steps[0]!;
+  expect(step.variants).toEqual({
+    fault: { must: "fail", model: {} },
+    "too much": {
+      must: "pass",
+      model: { load: { type: "load", hi: "dut.VIN", lo: "dut.GND", resistance: "50 Ohm" } },
+    },
+  });
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!));
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!));
+  expect((await saved()).steps[0]!.variants).toBe(undefined);
+
   await fill("Lowest voltage", 0, "");
   await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]!));
   await enter("Resistance here, empty if nothing is connected", "");
