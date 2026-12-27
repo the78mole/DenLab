@@ -158,7 +158,7 @@ Kommentar: [Claude] Beim Anlegen des Repositorys aus DenTiler übernommen, von t
 [REQUIREMENT]
 MID: 582b57d65f3641adb1db3cc2206f15f4
 UID: UR-007
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: See the state of the project
 STATEMENT: >>>
@@ -239,7 +239,7 @@ Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
 [REQUIREMENT]
 MID: 853bd38065ed45bda872686b08b37a0d
 UID: UR-011
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Record measurements
 STATEMENT: >>>
@@ -323,7 +323,7 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.20
 [REQUIREMENT]
 MID: d914c6287f6d48be9191389ef69d1d29
 UID: UR-015
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Add own drivers
 STATEMENT: >>>

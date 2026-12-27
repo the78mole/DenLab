@@ -99,7 +99,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1f346129922942a7ada605c4b79869ba
 UID: ARCH-004
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Platforms of the core
 STATEMENT: >>>
@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e3f3b056f7de45beb088ac7fb53b1909
 UID: ARCH-006
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Rust for performance, Python for contributions
 STATEMENT: >>>
@@ -371,7 +371,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 953c3b4b1a2845c19166019ea98d093c
 UID: ARCH-015
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Operation without screen and internet
 STATEMENT: >>>

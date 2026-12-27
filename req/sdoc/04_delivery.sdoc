@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 0b2408f0f13840a2a37b500bef38af3e
 UID: DEL-001
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Core in the release
 STATEMENT: >>>
@@ -71,7 +71,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d64007bac8244c7eb56b18c88687188b
 UID: DEL-003
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Python package
 STATEMENT: >>>
@@ -123,7 +123,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 25dcbfe000e1474b9bf917aea10c12a9
 UID: DEL-010
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Overview page with key figures
 STATEMENT: >>>
@@ -146,7 +146,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 200e52a782d3468a8c90b87328f6b05b
 UID: DEL-011
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Key figures on the requirements
 STATEMENT: >>>
@@ -169,7 +169,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 0e3ed1bc4e1746de94c190b29f38463a
 UID: DEL-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Test report
 STATEMENT: >>>
@@ -192,7 +192,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 998e3baa001545e39d531ff305d41393
 UID: DEL-013
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Missing inputs
 STATEMENT: >>>
