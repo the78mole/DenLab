@@ -148,6 +148,17 @@ impl Lab {
         }
     }
 
+    /// Tries again until `done`, because a driver may have to start again.
+    #[track_caller]
+    fn within_15_s(&self, mut done: impl FnMut() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(15), "too slow");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(started.elapsed() < Duration::from_secs(15), "too slow");
+    }
+
     /// Time until all these outputs are off.
     #[track_caller]
     fn time_until_off(&self, names: &[&str], limit: Duration) -> Duration {
@@ -398,17 +409,14 @@ fn failed_instrument_switches_off_the_others() {
         assert_eq!(view["connection"], "lost", "{view}");
         assert_eq!(view["state"], Value::Null);
         lab.fails(5, &["measure", "second"]);
-        // The others still work, and the failed one does again.
-        lab.ok(&["on", "first"]);
+        // The others still work, and the failed one does again. A driver that
+        // was too slow to switch off has been ended and is started again.
+        lab.within_15_s(|| lab.run(&["on", "first"]).status.success());
         if fault == "crash" {
             lab.time_until_off(&["second"], Duration::from_secs(5));
         }
         std::fs::remove_file(mock::fault(&lab.state(), "second")).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while lab.ok(&["status", "second"])["connection"] != "connected" {
-            assert!(Instant::now() < deadline, "not connected again");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        lab.within_15_s(|| lab.ok(&["status", "second"])["connection"] == "connected");
         assert!(lab.instrument("first").output_on);
     }
 }
