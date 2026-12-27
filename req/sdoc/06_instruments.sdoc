@@ -491,7 +491,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Ratings reported by the driver
 STATEMENT: >>>
-A driver for a power supply must report its outputs. For every output it must state the voltages that can be set and what DenLab can set, switch and measure. It must also state the highest current and the highest power of every output and the highest total power of the instrument, as far as they are known. This must also work if the instrument is not connected. The service must reject set values outside these ratings.
+A driver for a power supply must report its outputs. For every output it must state the voltages that can be set and what DenLab can set, switch and measure. It must also state the highest current and the highest power of every output and the highest total power of the instrument, as far as they are known. It must state which terminals of different outputs are connected inside the instrument. Without a connected instrument, the driver must report the ratings of the model that the setup names, or state that they are unknown. After connecting, the ratings of the actual instrument must apply, and DenLab must report a setup that does not fit them. The service must reject set values outside the ratings. For the total power, the sum of set voltage times set current of all outputs that are on or are being switched on must count.
 <<<
 RATIONALE: >>>
 The web UI can then offer only possible values, and tests can be edited without the instrument ([LINK: INS-014]). The ratings are also part of the capabilities according to [LINK: MOD-008]. [LINK: INS-013] remains for rules that a range cannot express, such as less current at a high voltage.
@@ -502,7 +502,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Nenndaten vom Treiber
 
-Aussage: Ein Treiber für ein Netzteil muss dessen Ausgänge melden. Für jeden Ausgang muss er angeben, welche Spannungen einstellbar sind und was DenLab einstellen, schalten und messen kann. Er muss außerdem den höchsten Strom und die höchste Leistung jedes Ausgangs sowie die höchste Gesamtleistung des Geräts angeben, soweit sie bekannt sind. Das muss auch ohne angeschlossenes Gerät möglich sein. Der Dienst muss Sollwerte außerhalb dieser Nenndaten ablehnen.
+Aussage: Ein Treiber für ein Netzteil muss dessen Ausgänge melden. Für jeden Ausgang muss er angeben, welche Spannungen einstellbar sind und was DenLab einstellen, schalten und messen kann. Er muss außerdem den höchsten Strom und die höchste Leistung jedes Ausgangs sowie die höchste Gesamtleistung des Geräts angeben, soweit sie bekannt sind. Er muss angeben, welche Klemmen verschiedener Ausgänge im Gerät verbunden sind. Ohne angeschlossenes Gerät muss der Treiber die Nenndaten des Modells melden, das der Aufbau nennt, oder angeben, dass sie unbekannt sind. Nach dem Verbinden müssen die Nenndaten des tatsächlichen Geräts gelten, und DenLab muss einen Aufbau melden, der nicht dazu passt. Der Dienst muss Sollwerte außerhalb der Nenndaten ablehnen. Für die Gesamtleistung muss die Summe aus Sollspannung mal Sollstrom aller Ausgänge zählen, die eingeschaltet sind oder gerade eingeschaltet werden.
 
 Begründung: Die Weboberfläche kann dann nur mögliche Werte anbieten, und Tests lassen sich ohne das Gerät bearbeiten ([LINK: INS-014]). Die Nenndaten gehören auch zu den Fähigkeiten nach [LINK: MOD-008]. [LINK: INS-013] bleibt für Regeln, die ein Bereich nicht ausdrücken kann, zum Beispiel weniger Strom bei hoher Spannung.
 
@@ -511,28 +511,30 @@ Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-012
 
 [REQUIREMENT]
 MID: 26b1e0d2b93f420ba062615053be9eda
 UID: INS-020
 STATUS: Proposed
 STAGE: Later
-TITLE: Voltages are positive
+TITLE: Sign of voltage and current
 STATEMENT: >>>
-Set values and measurements of an output must be positive when the terminal ``+`` has the higher potential. For an output with a negative voltage, the driver must name the terminals accordingly and convert the values.
+A voltage must be positive when the terminal ``+`` of the output has the higher potential, and a current when it flows out of ``+``. The service must reject negative set values. Limits must apply to the absolute value of a measurement. For an output whose voltage is negative against a common terminal, the driver must name the common terminal ``+`` and the other one ``-``, and convert the values.
 <<<
 RATIONALE: >>>
-A negative set value would pass every check for values above a limit.
+A negative value would pass every check for values above a limit.
 <<<
 COMMENT: >>>
 [Claude] Proposal by Claude of 27.12.2026, not agreed yet.
 <<<
 COMMENT: >>>
-[DE] Spannungen sind positiv
+[DE] Vorzeichen von Spannung und Strom
 
-Aussage: Sollwerte und Messwerte eines Ausgangs müssen positiv sein, wenn die Klemme ``+`` das höhere Potential hat. Für einen Ausgang mit negativer Spannung muss der Treiber die Klemmen entsprechend benennen und die Werte umrechnen.
+Aussage: Eine Spannung muss positiv sein, wenn die Klemme ``+`` des Ausgangs das höhere Potential hat, und ein Strom, wenn er aus ``+`` herausfließt. Der Dienst muss negative Sollwerte ablehnen. Grenzen müssen für den Betrag eines Messwerts gelten. Bei einem Ausgang, dessen Spannung gegenüber einer gemeinsamen Klemme negativ ist, muss der Treiber die gemeinsame Klemme ``+`` und die andere ``-`` nennen und die Werte umrechnen.
 
-Begründung: Ein negativer Sollwert würde jede Prüfung auf Werte über einer Grenze bestehen.
+Begründung: Ein negativer Wert würde jede Prüfung auf Werte über einer Grenze bestehen.
 
 Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
 <<<
@@ -545,9 +547,9 @@ MID: 270e6af2831548299d61daffd87c8ab3
 UID: INS-021
 STATUS: Proposed
 STAGE: Later
-TITLE: No coupled outputs
+TITLE: Coupled outputs
 STATEMENT: >>>
-If a driver detects that outputs of its instrument are coupled in series, in parallel or by tracking, it must refuse to set these outputs and to switch them on. Switching off must still work.
+A driver must state whether it can detect that outputs of its instrument are coupled in series, in parallel or by tracking. If it cannot, DenLab must show this before an output is switched on. If it can, it must check this directly before it sets an output or switches it on, and refuse both for coupled outputs. If outputs become coupled while one of them is on, DenLab must show a clear warning. Switching off must always work.
 <<<
 RATIONALE: >>>
 With coupled outputs, a set value for one output also changes another one. The limits of the other output would not be checked.
@@ -556,9 +558,9 @@ COMMENT: >>>
 [Claude] Proposal by Claude of 27.12.2026, not agreed yet.
 <<<
 COMMENT: >>>
-[DE] Keine gekoppelten Ausgänge
+[DE] Gekoppelte Ausgänge
 
-Aussage: Erkennt ein Treiber, dass Ausgänge seines Geräts in Reihe, parallel oder durch Tracking gekoppelt sind, muss er das Einstellen und Einschalten dieser Ausgänge ablehnen. Das Ausschalten muss weiterhin funktionieren.
+Aussage: Ein Treiber muss angeben, ob er erkennen kann, dass Ausgänge seines Geräts in Reihe, parallel oder durch Tracking gekoppelt sind. Kann er es nicht, muss DenLab das anzeigen, bevor ein Ausgang eingeschaltet wird. Kann er es, muss er es unmittelbar vor dem Einstellen oder Einschalten eines Ausgangs prüfen und beides bei gekoppelten Ausgängen ablehnen. Werden Ausgänge gekoppelt, während einer davon eingeschaltet ist, muss DenLab deutlich warnen. Das Ausschalten muss immer funktionieren.
 
 Begründung: Bei gekoppelten Ausgängen ändert ein Sollwert für einen Ausgang auch einen anderen. Dessen Grenzen würden nicht geprüft.
 
