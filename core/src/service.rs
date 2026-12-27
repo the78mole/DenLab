@@ -1177,7 +1177,10 @@ impl Service {
             current: None,
             power: limits.power,
         };
-        if above(new_volt * new_ampere, state.set_volt * state.set_ampere) {
+        // A test sets one value after the other while the output is off. The old
+        // other one does not matter then: switching on checks both again.
+        let matters = user == User::Client || state.output_on;
+        if matters && above(new_volt * new_ampere, state.set_volt * state.set_ampere) {
             power
                 .check(Some(new_volt), Some(new_ampere))
                 .map_err(rejected)?;

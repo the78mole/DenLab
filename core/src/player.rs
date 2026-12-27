@@ -215,7 +215,7 @@ pub struct TestRun {
     /// Why the test was aborted.
     pub error: Option<String>,
     /// Whether all outputs of the test were switched off at its end. `null`
-    /// while it is running.
+    /// while it is running, or if it has not started and switched nothing.
     pub outputs_off: Option<bool>,
     /// A service that is still running may be older than the command line and
     /// evaluate nothing.
@@ -342,7 +342,7 @@ impl Player {
         run: &watch::Sender<TestRun>,
         abort: &Abort,
         mut errors: Vec<String>,
-        off: bool,
+        off: Option<bool>,
         ended_ns: u64,
     ) {
         let _current = self.0.lock().unwrap();
@@ -355,7 +355,7 @@ impl Player {
                 false => Progress::Aborted,
             };
             run.error = (!errors.is_empty()).then(|| errors.join("; "));
-            run.outputs_off = Some(off);
+            run.outputs_off = off;
             run.ended = Some(rfc3339(ended_ns));
             run.verdict = run.verdict();
         });
@@ -446,7 +446,7 @@ impl Service {
                 // The test has switched nothing.
                 let errors = vec![error.message.clone()];
                 self.player
-                    .finish(&run, &abort, errors, false, self.now_ns());
+                    .finish(&run, &abort, errors, None, self.now_ns());
                 return Err(error);
             }
         }
@@ -462,9 +462,13 @@ impl Service {
             let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
-            service
-                .player
-                .finish(&run, &abort, errors.collect(), is_off, service.now_ns());
+            service.player.finish(
+                &run,
+                &abort,
+                errors.collect(),
+                Some(is_off),
+                service.now_ns(),
+            );
         });
         Ok(view)
     }
@@ -696,15 +700,11 @@ impl Service {
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
-        // A protection may have tripped since the last look.
-        for (name, (_, settings)) in &signals {
-            if settings.output_on {
-                self.read_alone(name).await.map_err(|e| e.message)?;
-                self.still_on(name)?;
-            }
-        }
-        let instruments: Vec<String> = signals.keys().map(|name| name.to_string()).collect();
-        self.outputs_off(&instruments).await?;
+        let outputs = signals.iter();
+        let outputs: Vec<_> = outputs
+            .map(|(name, (_, settings))| (*name, settings.output_on))
+            .collect();
+        self.planned_off(&outputs).await?;
         for (_, receiver, states) in measurements.values_mut() {
             receive(receiver, states)?;
         }
@@ -763,7 +763,7 @@ impl Service {
         }
         let new = signal.settings(time);
         if settings.output_on && !new.output_on {
-            self.outputs_off(&[name.to_string()]).await?;
+            self.planned_off(&[(name, true)]).await?;
         }
         let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);
         let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
@@ -781,6 +781,27 @@ impl Service {
         Ok(())
     }
 
+    /// Switches off outputs as a test wants it. `outputs` says which must have
+    /// been on until now. A protection may have tripped since the last look, so
+    /// the state that confirms the switching off is looked at too. Reading
+    /// before would delay it.
+    async fn planned_off(&self, outputs: &[(&str, bool)]) -> Result<(), String> {
+        let tripped = |name| self.view_of(name).state.and_then(|state| state.tripped);
+        let on = outputs.iter().filter(|(_, on)| *on);
+        let before: Vec<_> = on
+            .map(|(name, _)| (*name, self.still_on(name), tripped(name)))
+            .collect();
+        let names: Vec<_> = outputs.iter().map(|(name, _)| name.to_string()).collect();
+        self.outputs_off(&names).await?;
+        for (name, still_on, before) in before {
+            still_on?;
+            if let (None, Some(tripped)) = (before, tripped(name)) {
+                return Err(has_tripped(&tripped, name));
+            }
+        }
+        Ok(())
+    }
+
     /// An error if an output is off that must be on, for example because a
     /// protection has tripped.
     fn still_on(&self, name: &str) -> Result<(), String> {
@@ -788,13 +809,17 @@ impl Service {
         match view.state {
             Some(state) if state.output_on => Ok(()),
             Some(state) => Err(match state.tripped {
-                Some(tripped) => format!("{tripped} has switched off the output of {name}"),
+                Some(tripped) => has_tripped(&tripped, name),
                 None => format!("the output of {name} is off, but must be on"),
             }),
             None if view.connection == Connection::Connected => Ok(()),
             None => Err(format!("{name} is not connected any more")),
         }
     }
+}
+
+fn has_tripped(protection: &str, name: &str) -> String {
+    format!("{protection} has switched off the output of {name}")
 }
 
 /// Takes what has been measured since the last time.

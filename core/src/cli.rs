@@ -571,6 +571,9 @@ fn run_test(
         let message = "a report must not replace the test";
         return Err(Failure::new(Exit::Usage, message));
     }
+    if matches!(&places[..], [one, other] if one == other) {
+        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+    }
     // If the test does not start, nobody must take an old report for its result.
     // Something else than a file, such as /dev/stdout, stays.
     for (_, path) in &reports {
@@ -578,9 +581,6 @@ fn run_test(
             std::fs::remove_file(path)
                 .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
         }
-    }
-    if matches!(&places[..], [one, other] if one == other) {
-        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
     }
     let test = read_test(options, file)?;
     client.ensure(options)?;
@@ -605,7 +605,18 @@ fn run_test(
                 shown = place;
             }
             run = tokio::select! {
-                _ = &mut interrupt => client.post(&format!("/api/v1/test/stop?id={id}"))?,
+                _ = &mut interrupt => {
+                    match client.post(&format!("/api/v1/test/stop?id={id}")) {
+                        // It may have ended just before. Then its result counts.
+                        Err(Failure(Exit::Rejected, message)) => {
+                            match client.get::<Option<TestRun>>("/api/v1/test")? {
+                                Some(run) if run.id == id => run,
+                                _ => return Err(Failure(Exit::Rejected, message)),
+                            }
+                        }
+                        stopped => stopped?,
+                    }
+                }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {
                     match client.get::<Option<TestRun>>("/api/v1/test")? {
                         Some(run) if run.id == id => run,

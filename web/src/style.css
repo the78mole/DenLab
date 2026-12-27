@@ -278,7 +278,7 @@ main > .warning {
   border: 1px solid #4a5552;
   border-radius: 4px;
   font-size: 0.8125rem;
-  color: #6f7b77;
+  color: #8b9793;
 }
 
 .lamps .lit {
@@ -406,13 +406,19 @@ main.bench {
   flex-direction: column;
   gap: 0;
   align-items: stretch;
-  min-height: 20rem;
   padding: 0;
   background: light-dark(#cdd6d4, #161a19);
 }
 
 main.bench > .note {
+  color: var(--ink);
   padding: 0.75rem 1.25rem;
+}
+
+/* In a small window, the page scrolls instead of hiding the bench. */
+main.bench > .react-flow {
+  flex: 1 0 16rem;
+  height: auto;
 }
 
 .react-flow__edge-path {
@@ -765,9 +771,34 @@ dialog > button:first-child {
   white-space: normal;
 }
 
+@media (max-width: 30rem) {
+  .events td {
+    white-space: normal;
+  }
+}
+
 .bar input[aria-invalid="true"],
 .timeline input[aria-invalid="true"] {
   border-color: var(--warning);
+}
+
+.entry {
+  position: relative;
+}
+
+/* Over what is below, so that nothing moves while typing. */
+.entry small {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: 11rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  color: var(--warning);
+  background: var(--warning-ground);
 }
 
 .bar .warning ul {
@@ -887,12 +918,18 @@ dialog h3 {
 
 dialog fieldset {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.5rem;
+  min-width: 0;
   margin: 0.5rem 0;
   padding: 0.5rem 0.75rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+
+dialog .entry small {
+  position: static;
+  width: auto;
 }
 
 dialog fieldset button {
@@ -901,6 +938,7 @@ dialog fieldset button {
 
 dialog label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
   justify-items: start;
   font-size: 0.875rem;

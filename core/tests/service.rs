@@ -82,6 +82,23 @@ impl Lab {
         command
     }
 
+    /// Shows what the service says and does. Rarely, one does not answer on the
+    /// computers of GitHub, and nothing else would tell why.
+    fn explain(&self) {
+        let log = self.state().join(format!("service-{}.log", self.port));
+        let log = std::fs::read_to_string(log).unwrap_or_else(|error| error.to_string());
+        eprintln!("Log of the service:\n{log}");
+        if cfg!(target_os = "macos") {
+            let threads = format!(
+                "lsof -nP -iTCP:{0}; for pid in $(pgrep -f -- '--port {0}'); do sample $pid 1; done",
+                self.port
+            );
+            let output = Command::new("sh").args(["-c", &threads]).output();
+            let output = output.map(|output| output.stdout).unwrap_or_default();
+            eprintln!("{}", String::from_utf8_lossy(&output));
+        }
+    }
+
     fn state(&self) -> PathBuf {
         self.directory.path().join("state")
     }
@@ -258,6 +275,9 @@ impl Live {
 
 impl Drop for Lab {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.explain();
+        }
         let _ = self.run(&["stop"]);
     }
 }
@@ -759,6 +779,7 @@ fn test_compares_measurements_with_expected_values() {
     assert!(report.contains(">Failed<"), "{report}");
     let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(std::fs::exists(xml).unwrap(), "it is not even tried");
     // The test itself is never replaced.
     let folder = lab.directory.path().file_name().unwrap().to_str().unwrap();
     let detour = format!("{}/../{folder}/test.yaml", lab.directory.path().display());
@@ -836,6 +857,30 @@ fn test_with_an_error_switches_off() {
     lab.fault("other", "crash");
     let error = lab.aborted(test);
     assert!(error.contains("connection to other was lost"), "{error}");
+}
+
+/// @relation(SAF-001, TST-006, scope=function)
+#[test]
+fn old_values_do_not_prevent_a_test_that_is_within_the_limits() {
+    let lab = Lab::new(&TWO_CONNECTED.replace("voltage: 12 V", "voltage: 12 V, power: 10 W"));
+    let file = lab.directory.path().join("test.yaml");
+    let test = |ampere: &str| {
+        let text = format!(
+            "name: One after the other\nsteps:\n- name: On\n  duration: 300 ms\n  signals:\n    a:\n      \
+             {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 10 V}}, \
+             {{at: 0.1 s, current_limit: {ampere}, output: true}}]}}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap()
+    };
+    // 10 V at 4 A would be too much, but the output is still off.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.ok(&["test", "run", test("1 A")]);
+    let error = lab.fails(3, &["test", "run", test("2 A")]);
+    assert!(error.contains("limit of 10 W"), "{error}");
+    // Commands of a user are checked as before.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.fails(4, &["set", "first", "--voltage", "10 V"]);
 }
 
 /// @relation(TST-010, TST-015, scope=function)

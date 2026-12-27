@@ -283,7 +283,8 @@ steps:
   dauert also länger. `must` sagt, ob der Schritt mit diesem Modell bestehen
   (`pass`) oder fehlschlagen (`fail`) muss. Finden die Erwartungswerte den Fehler
   nicht, ist der ganze Test nicht bestanden. Ein Schritt mit Varianten braucht
-  selbst ein Modell und Erwartungswerte.
+  selbst ein Modell und Erwartungswerte. Löst ein Fehler einen Schutz aus, etwa
+  ein Kurzschluss, bricht der Test ab, und der Fehler gilt nicht als gefunden.
 
   ![Ergebnis: Die Erwartungswerte finden eine offene Verbindung nicht](images/test-variants.png)
 

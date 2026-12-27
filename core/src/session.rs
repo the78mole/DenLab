@@ -117,6 +117,11 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         if !setup.instruments.contains_key(name) {
             return Err(format!("the setup in the recording has no {name}"));
         }
+        if switched_off_unseen(session) {
+            notes.push(format!(
+                "{name} was switched off before it was measured, it may have been on until then, the test does not contain that"
+            ));
+        }
         let (events, guessed) = events(session);
         // One that was off all the time did nothing at the device under test.
         if events.iter().all(|e| e.output != Some(true)) {
@@ -177,8 +182,10 @@ fn events(session: &Session) -> (Vec<Event>, bool) {
                 .take_while(|(time, _)| time <= measured)
                 .map(|(_, action)| action)
         };
+        // Nobody knows whether one was on that was switched off before the
+        // first measurement. The test must not switch on what may have been off.
         let output_on = match before().find(|action| action["action"] != "set") {
-            Some(switched) => switched["action"] == "off",
+            Some(_) => false,
             None => state["output_on"] == true,
         };
         let was_set = |what: &str| before().any(|action| !action[what].is_null());
@@ -217,6 +224,21 @@ fn events(session: &Session) -> (Vec<Event>, bool) {
     let mut events: Vec<Event> = events.into_values().collect();
     without_unused(&mut events);
     (events, guessed)
+}
+
+/// Whether the first thing that switched the output was "off", before anything
+/// was measured.
+fn switched_off_unseen(session: &Session) -> bool {
+    let Some((measured, _)) = &session.first else {
+        return false;
+    };
+    let mut before = session
+        .actions
+        .iter()
+        .take_while(|(time, _)| time <= measured);
+    before
+        .find(|(_, action)| action["action"] != "set")
+        .is_some_and(|(_, action)| action["action"] == "off")
 }
 
 /// Removes values at the beginning that were changed again before the output was
@@ -400,15 +422,20 @@ connections:
     }
 
     #[test]
-    fn output_that_was_measured_late_was_on_before_it_was_switched_off() {
-        let (test, _) = converted(&[
+    fn output_that_was_switched_off_before_a_measurement_is_not_switched_on() {
+        let (test, notes) = converted(&[
             done(1, 20, "main", "off", None),
             measured(90, "main", false, 5.0, None),
+            done(2, 1000, "main", "on", None),
+            json!({"stopped": time(2000)}),
         ])
         .unwrap();
         let main = &test.steps[0].signals["main"];
-        assert!(main.settings(0.0).output_on);
-        assert!(!main.settings(0.02).output_on);
+        assert!(!main.settings(0.0).output_on);
+        assert!(!main.settings(0.9).output_on);
+        assert!(main.settings(1.0).output_on);
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("may have been on"), "{}", notes[0]);
     }
 
     #[test]

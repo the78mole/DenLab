@@ -337,6 +337,9 @@ impl Step {
         if self.duration.0 <= 0.0 {
             return Err("the duration must be more than 0 s".into());
         }
+        if self.duration > LONGEST {
+            return Err(format!("the duration must be at most {LONGEST}"));
+        }
         if self.signals.is_empty() {
             return Err("there is no signal".into());
         }
@@ -400,6 +403,9 @@ pub fn load(models: &Models, signal: &Signal) -> Option<f64> {
         .find(|model| model.hi == signal.hi && model.lo == signal.lo)
         .map(|model| model.resistance.0)
 }
+
+/// One year. The time of an event must stay a valid time of the computer.
+const LONGEST: Second = Second(365.0 * 86400.0);
 
 /// Into so many parts, the time between two events is divided to find the values
 /// of a ramp.
