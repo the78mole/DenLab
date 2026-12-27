@@ -247,6 +247,34 @@ RELATIONS:
   VALUE: UR-009
 
 [REQUIREMENT]
+MID: a5c37f35086840d093e94151085c3c27
+UID: MOD-014
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs in the setup
+STATEMENT: >>>
+The setup must name the outputs of an instrument that it uses. Every output must have limits and terminals of its own. For an instrument with one output, the user must be able to omit the name of the output. DenLab must report an output that the instrument does not have.
+<<<
+RATIONALE: >>>
+DenLab can then check a setup file without starting the program of a driver. Existing setups stay valid.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge im Aufbau
+
+Aussage: Der Aufbau muss die Ausgänge eines Geräts nennen, die er verwendet. Jeder Ausgang muss eigene Grenzen und Klemmen haben. Bei einem Gerät mit einem Ausgang muss der Nutzer den Namen des Ausgangs weglassen können. DenLab muss einen Ausgang melden, den das Gerät nicht hat.
+
+Begründung: DenLab kann eine Aufbaudatei dann prüfen, ohne das Programm eines Treibers zu starten. Bestehende Aufbauten bleiben gültig.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
 MID: e6f738e6bc244a80bf4524a3b27b0d22
 UID: MOD-010
 STATUS: Verified

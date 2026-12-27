@@ -409,6 +409,118 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: 6b6ce77451744a93b13bbf9d314f8d72
+UID: SAF-016
+STATUS: Proposed
+STAGE: Later
+TITLE: Switch off the whole instrument
+STATEMENT: >>>
+"All Outputs Off", the switch-off function of a driver and switching off after a failure or the end of the service must switch off all outputs of an instrument that can be switched remotely, including those that the setup does not name.
+<<<
+RATIONALE: >>>
+Somebody may have switched on an output on the instrument itself. When in doubt, off is the safer state.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Das ganze Gerät abschalten
+
+Aussage: "All Outputs Off", die Abschaltfunktion eines Treibers und das Abschalten nach einem Ausfall oder dem Ende des Dienstes müssen alle fernschaltbaren Ausgänge eines Geräts abschalten, auch solche, die der Aufbau nicht nennt.
+
+Begründung: Jemand kann einen Ausgang am Gerät selbst eingeschaltet haben. Im Zweifel ist ausgeschaltet der sicherere Zustand.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: fa78b3f1e11c473897e64b2a7ee0ce96
+UID: SAF-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs that only switch together
+STATEMENT: >>>
+If an instrument can only switch several outputs together, its driver must state this. DenLab must only switch on such outputs if the setup names all of them and the set values of all of them are within their limits. It must show the user which outputs are switched together.
+<<<
+RATIONALE: >>>
+Otherwise, switching on one output would put an unchecked voltage on another one.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge, die nur gemeinsam schalten
+
+Aussage: Kann ein Gerät mehrere Ausgänge nur gemeinsam schalten, muss sein Treiber das angeben. DenLab darf solche Ausgänge nur einschalten, wenn der Aufbau alle nennt und die Sollwerte aller innerhalb ihrer Grenzen liegen. Es muss dem Nutzer zeigen, welche Ausgänge gemeinsam schalten.
+
+Begründung: Sonst würde das Einschalten eines Ausgangs eine ungeprüfte Spannung an einen anderen legen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 86cdf2b8b89a480c96b7e8aaceb19183
+UID: SAF-018
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs that cannot be switched remotely
+STATEMENT: >>>
+If DenLab cannot switch an output, the driver must state this. DenLab must always show such an output as not switchable and possibly on. "All Outputs Off" must report it separately and never as switched off. A test must not use it as a signal.
+<<<
+RATIONALE: >>>
+The user must know which voltages stay on and be able to provide a switch in hardware.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nicht fernschaltbare Ausgänge
+
+Aussage: Kann DenLab einen Ausgang nicht schalten, muss der Treiber das angeben. DenLab muss einen solchen Ausgang immer als nicht schaltbar und möglicherweise eingeschaltet zeigen. "All Outputs Off" muss ihn getrennt melden und nie als abgeschaltet. Ein Test darf ihn nicht als Signal verwenden.
+
+Begründung: Der Nutzer muss wissen, welche Spannungen anliegen bleiben, und einen Schalter in Hardware vorsehen können.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: d142609895524c4c83957b546c98da96
+UID: SAF-019
+STATUS: Proposed
+STAGE: Later
+TITLE: Fixed voltage above the limit
+STATEMENT: >>>
+DenLab must not switch on an output with a fixed voltage above its limit. If the output can have several voltages and the instrument does not report the selected one, the highest one must count.
+<<<
+RATIONALE: >>>
+The user cannot lower such a voltage in DenLab, and a switch on the instrument may be in the wrong position.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Feste Spannung über der Grenze
+
+Aussage: DenLab darf einen Ausgang nicht einschalten, dessen feste Spannung über seiner Grenze liegt. Kann der Ausgang mehrere Spannungen haben und meldet das Gerät die gewählte nicht, muss die höchste zählen.
+
+Begründung: Der Nutzer kann eine solche Spannung in DenLab nicht verringern, und ein Schalter am Gerät kann falsch stehen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 95c244dd177e4209a9bf3e978cff35f1
 UID: SAF-020
 STATUS: Implemented

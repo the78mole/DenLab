@@ -427,3 +427,143 @@ Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-012
+
+[REQUIREMENT]
+MID: 4ad541874d4e44d6a15e3dd6d083695f
+UID: INS-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Several outputs of a power supply
+STATEMENT: >>>
+The instrument class ``PowerSupply`` must support instruments with one or more outputs. Every output must have a name. The user must be able to set, switch, measure and record every output separately and use it as a signal in a test, as far as the instrument allows it.
+<<<
+RATIONALE: >>>
+Many bench power supplies have two or three outputs. An instrument with one output stays as simple as before.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Mehrere Ausgänge eines Netzteils
+
+Aussage: Die Geräteklasse ``PowerSupply`` muss Geräte mit einem oder mehreren Ausgängen unterstützen. Jeder Ausgang muss einen Namen haben. Der Nutzer muss jeden Ausgang einzeln einstellen, schalten, messen, aufzeichnen und als Signal in einem Test verwenden können, soweit das Gerät es erlaubt.
+
+Begründung: Viele Labornetzteile haben zwei oder drei Ausgänge. Ein Gerät mit einem Ausgang bleibt so einfach wie bisher.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 2dcf114e693a4491a41be01b09765847
+UID: INS-018
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs with a fixed voltage
+STATEMENT: >>>
+The instrument class ``PowerSupply`` must support outputs whose voltage is fixed or can only have certain values. DenLab must reject every other set value for such an output. If the instrument does not measure an output, DenLab must show its measurements as unknown.
+<<<
+RATIONALE: >>>
+Many power supplies have an additional output for logic circuits, for example with 5 V. On some of them, a switch on the instrument selects the voltage.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge mit fester Spannung
+
+Aussage: Die Geräteklasse ``PowerSupply`` muss Ausgänge unterstützen, deren Spannung fest ist oder nur bestimmte Werte haben kann. DenLab muss jeden anderen Sollwert für einen solchen Ausgang ablehnen. Misst das Gerät einen Ausgang nicht, muss DenLab dessen Messwerte als unbekannt zeigen.
+
+Begründung: Viele Netzteile haben einen zusätzlichen Ausgang für Logikschaltungen, zum Beispiel mit 5 V. Bei manchen wählt ein Schalter am Gerät die Spannung.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 860602d7d8c64872b4eda367f42fc759
+UID: INS-019
+STATUS: Proposed
+STAGE: Later
+TITLE: Ratings reported by the driver
+STATEMENT: >>>
+A driver for a power supply must report its outputs. For every output it must state the voltages that can be set and what DenLab can set, switch and measure. It must also state the highest current and the highest power of every output and the highest total power of the instrument, as far as they are known. This must also work if the instrument is not connected. The service must reject set values outside these ratings.
+<<<
+RATIONALE: >>>
+The web UI can then offer only possible values, and tests can be edited without the instrument ([LINK: INS-014]). The ratings are also part of the capabilities according to [LINK: MOD-008]. [LINK: INS-013] remains for rules that a range cannot express, such as less current at a high voltage.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nenndaten vom Treiber
+
+Aussage: Ein Treiber für ein Netzteil muss dessen Ausgänge melden. Für jeden Ausgang muss er angeben, welche Spannungen einstellbar sind und was DenLab einstellen, schalten und messen kann. Er muss außerdem den höchsten Strom und die höchste Leistung jedes Ausgangs sowie die höchste Gesamtleistung des Geräts angeben, soweit sie bekannt sind. Das muss auch ohne angeschlossenes Gerät möglich sein. Der Dienst muss Sollwerte außerhalb dieser Nenndaten ablehnen.
+
+Begründung: Die Weboberfläche kann dann nur mögliche Werte anbieten, und Tests lassen sich ohne das Gerät bearbeiten ([LINK: INS-014]). Die Nenndaten gehören auch zu den Fähigkeiten nach [LINK: MOD-008]. [LINK: INS-013] bleibt für Regeln, die ein Bereich nicht ausdrücken kann, zum Beispiel weniger Strom bei hoher Spannung.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 26b1e0d2b93f420ba062615053be9eda
+UID: INS-020
+STATUS: Proposed
+STAGE: Later
+TITLE: Voltages are positive
+STATEMENT: >>>
+Set values and measurements of an output must be positive when the terminal ``+`` has the higher potential. For an output with a negative voltage, the driver must name the terminals accordingly and convert the values.
+<<<
+RATIONALE: >>>
+A negative set value would pass every check for values above a limit.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Spannungen sind positiv
+
+Aussage: Sollwerte und Messwerte eines Ausgangs müssen positiv sein, wenn die Klemme ``+`` das höhere Potential hat. Für einen Ausgang mit negativer Spannung muss der Treiber die Klemmen entsprechend benennen und die Werte umrechnen.
+
+Begründung: Ein negativer Sollwert würde jede Prüfung auf Werte über einer Grenze bestehen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 270e6af2831548299d61daffd87c8ab3
+UID: INS-021
+STATUS: Proposed
+STAGE: Later
+TITLE: No coupled outputs
+STATEMENT: >>>
+If a driver detects that outputs of its instrument are coupled in series, in parallel or by tracking, it must refuse to set these outputs and to switch them on. Switching off must still work.
+<<<
+RATIONALE: >>>
+With coupled outputs, a set value for one output also changes another one. The limits of the other output would not be checked.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Keine gekoppelten Ausgänge
+
+Aussage: Erkennt ein Treiber, dass Ausgänge seines Geräts in Reihe, parallel oder durch Tracking gekoppelt sind, muss er das Einstellen und Einschalten dieser Ausgänge ablehnen. Das Ausschalten muss weiterhin funktionieren.
+
+Begründung: Bei gekoppelten Ausgängen ändert ein Sollwert für einen Ausgang auch einen anderen. Dessen Grenzen würden nicht geprüft.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
