@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -55,7 +55,15 @@ struct Lab {
 
 impl Lab {
     fn new(setup: &str) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        // The simulated instruments are files. Right after compiling, Linux can
+        // stop for a second to write to the disk, and the drivers would answer
+        // too late. So the files are only in memory there.
+        let memory = Path::new("/dev/shm");
+        let directory = match cfg!(target_os = "linux") && memory.is_dir() {
+            true => tempfile::tempdir_in(memory),
+            false => tempfile::tempdir(),
+        };
+        let directory = directory.unwrap();
         std::fs::write(directory.path().join("denlab.yaml"), setup).unwrap();
         Self {
             directory,
