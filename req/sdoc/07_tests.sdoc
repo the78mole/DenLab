@@ -438,17 +438,22 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Export a test as STD and ATML
 STATEMENT: >>>
-DenLab must export a single test with its stimuli and expected values as ATML test description (IEEE 1671.1) with signals according to STD (IEEE 1641).
+DenLab must export a single test with its stimuli and expected values as ATML test description (IEEE 1671.1) with signals according to STD (IEEE 1641). It must export a limit of a stimulus, such as the current limit, as a limit and not as a capability that the instrument must have.
+<<<
+RATIONALE: >>>
+ATML distinguishes between a value that the instrument limits and one that it must be able to supply. With "1 A" as a capability, the exported test would no longer protect the device under test.
 <<<
 COMMENT: >>>
-[Claude] Decided by the78mole on 23.12.2026.
+[Claude] Decided by the78mole on 23.12.2026. The part on limits is a proposal by Claude of 27.12.2026, entered at the request of the78mole, details not agreed yet.
 <<<
 COMMENT: >>>
 [DE] Test als STD und ATML exportieren
 
-Aussage: DenLab muss einen einzelnen Test mit seinen Stimuli und Erwartungswerten als ATML-Testbeschreibung (IEEE 1671.1) mit Signalen nach STD (IEEE 1641) exportieren.
+Aussage: DenLab muss einen einzelnen Test mit seinen Stimuli und Erwartungswerten als ATML-Testbeschreibung (IEEE 1671.1) mit Signalen nach STD (IEEE 1641) exportieren. Eine Begrenzung eines Stimulus, etwa die Strombegrenzung, muss DenLab als Grenze exportieren und nicht als Fähigkeit, die das Gerät haben muss.
 
-Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+Begründung: ATML unterscheidet einen Wert, den das Gerät begrenzt, von einem, den es liefern können muss. Mit „1 A“ als Fähigkeit würde der exportierte Test den Prüfling nicht mehr schützen.
+
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden. Der Teil über Grenzen ist ein Vorschlag von Claude vom 27.12.2026, auf Wunsch von the78mole eingetragen, Einzelheiten noch nicht abgestimmt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -503,6 +508,36 @@ Begründung: Solche Messungen steuern den Aufbau normalerweise nicht direkt. Sie
 Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026, Einzelheiten noch nicht abgestimmt.
 <<<
 RELATIONS:
+- TYPE: Parent
+  VALUE: UR-011
+
+[REQUIREMENT]
+MID: de1299dd302040cab3c0d165d871e6c1
+UID: TST-023
+STATUS: Proposed
+STAGE: Later
+TITLE: Export test results as ATML
+STATEMENT: >>>
+DenLab must export the result of a test as ATML test results (IEEE 1636.1), with limits, measured values and pass or fail. The export must state whether the result comes from a dry run, a simulation or real hardware according to [LINK: TST-015].
+<<<
+RATIONALE: >>>
+ATML has a part of its own for results. Programs that read ATML can then use the results together with the exported test ([LINK: TST-020]).
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, entered at the request of the78mole, details not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Testergebnisse als ATML exportieren
+
+Aussage: DenLab muss das Ergebnis eines Tests als ATML-Testergebnis (IEEE 1636.1) exportieren, mit Grenzwerten, Messwerten und bestanden oder nicht bestanden. Der Export muss angeben, ob das Ergebnis aus einem Trockenlauf, einer Simulation oder von echter Hardware nach [LINK: TST-015] stammt.
+
+Begründung: ATML hat für Ergebnisse einen eigenen Teil. Programme, die ATML lesen, können die Ergebnisse dann zusammen mit dem exportierten Test ([LINK: TST-020]) verwenden.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, auf Wunsch von the78mole eingetragen, Einzelheiten noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-010
 - TYPE: Parent
   VALUE: UR-011
 
