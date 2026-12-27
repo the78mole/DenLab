@@ -30,6 +30,7 @@ the [requirements](https://the78mole.github.io/DenLab/requirements/).
 | [`examples`](examples) | Example of a setup |
 | [`web`](web) | Web UI in TypeScript with React, built with Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Builds the overview page for GitHub Pages |
+| [`tools/check_licenses.py`](tools/check_licenses.py) | Checks the licenses of all dependencies |
 | [`req`](req) | Requirements as StrictDoc documents |
 | [`tests`](tests) | Python tests for the tools |
 
