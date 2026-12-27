@@ -33,6 +33,7 @@ beschreiben die
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
 | [`tools/check_licenses.py`](tools/check_licenses.py) | Prüft die Lizenzen aller Abhängigkeiten |
+| [`tools/third_party_licenses.py`](tools/third_party_licenses.py) | Sammelt die Lizenztexte für das Release |
 | [`req`](req) | Anforderungen als StrictDoc-Dokumente |
 | [`tests`](tests) | Python-Tests für die Werkzeuge |
 
@@ -78,7 +79,8 @@ veröffentlicht GitHub Pages neu:
 
 - **Release:** `denlab-<version>-<plattform>` für Linux (x86_64,
   aarch64), Windows (x86_64) und macOS (Intel und Apple Silicon) sowie
-  `DenLab-Requirements-v<version>.html` (Anforderungen in einer Datei).
+  `DenLab-Requirements-v<version>.html` (Anforderungen in einer Datei). Jedes
+  Archiv enthält auch die Lizenztexte der Bestandteile.
 - **GitHub Pages:** die [Übersichtsseite](https://the78mole.github.io/DenLab/)
   mit Anforderungen, Testbericht und Coverage.
 

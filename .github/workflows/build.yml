@@ -241,6 +241,25 @@ jobs:
         run: pip install -r requirements-dev.txt -r req/requirements.txt -e drivers/python
       - name: Check licenses
         run: python tools/check_licenses.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Collect license texts
+        # The core for Linux contains the C library musl. The package in Ubuntu
+        # brings its license text.
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl
+          (cd web && npm ci --omit=dev --ignore-scripts)
+          python tools/third_party_licenses.py THIRD-PARTY-LICENSES.txt \
+            --musl /usr/share/doc/musl/copyright
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: third-party-licenses
+          path: THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+          overwrite: true
 
   requirements:
     name: Requirements (StrictDoc)
@@ -344,6 +363,14 @@ jobs:
         with:
           name: requirements-single
           path: req-single
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: third-party-licenses
+          path: licenses
+      # Only for the file LICENSE.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: repository
       - name: Pack core
         # One archive per platform (DEL-001). The upload as an artifact drops
         # the execute permission, so it is set again here.
@@ -352,13 +379,15 @@ jobs:
           for dir in core-bin/*/; do
             platform="$(basename "$dir")"
             name="denlab-${VERSION}-${platform}"
+            # Most licenses require their text next to the program (DEL-004).
+            cp repository/LICENSE licenses/THIRD-PARTY-LICENSES.txt "$dir"
             case "$platform" in
               windows-*)
-                (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/dist/${name}.zip" denlab.exe)
+                (cd "$dir" && zip -q "${GITHUB_WORKSPACE}/dist/${name}.zip" denlab.exe LICENSE THIRD-PARTY-LICENSES.txt)
                 ;;
               *)
                 chmod +x "${dir}denlab"
-                tar -czf "dist/${name}.tar.gz" -C "$dir" denlab
+                tar -czf "dist/${name}.tar.gz" -C "$dir" denlab LICENSE THIRD-PARTY-LICENSES.txt
                 ;;
             esac
           done
