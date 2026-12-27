@@ -93,7 +93,8 @@ makes one of a recording. A test opens as a test bench with a timeline:
 - A double click on an instrument shows all its events in this step. There you
   also enter the **expected values** and the **model** of the device under test
   at this instrument, see [test file](#test-file). DenLab fills in neither of
-  them from the settings.
+  them from the settings. With a model, you can also add others, such as one with
+  a fault, and state whether the step must pass or fail with it.
 
   ![Expected values and the model of the device under test in the editor](images/expected-values.png)
 
@@ -272,8 +273,7 @@ steps:
   A simulation runs the step again with each of them, so it takes longer. `must`
   says whether the step has to `pass` or to `fail` with this model. If the
   expected values do not find the fault, the whole test has failed. A step with
-  variants needs a model and expected values of its own. The editor does not show
-  variants yet, but keeps them.
+  variants needs a model and expected values of its own.
 
   ![Result: the expected values do not find an open connection](images/test-variants.png)
 

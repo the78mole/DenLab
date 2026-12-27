@@ -98,8 +98,9 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
   **Linear ramp** wählen.
 - Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt.
   Dort gibst Du auch die **Erwartungswerte** und das **Modell** des Prüflings an
-  diesem Gerät ein, siehe [Testdatei](#testdatei). DenLab füllt beides nicht aus
-  den Einstellungen aus.
+  diesem Gerät ein, siehe [Testdatei](#test-datei). DenLab füllt beides nicht aus
+  den Einstellungen aus. Mit einem Modell lassen sich weitere hinzufügen, etwa mit
+  einem Fehler, und angeben, ob der Schritt damit bestehen oder fehlschlagen muss.
 
   ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
 
@@ -282,8 +283,7 @@ steps:
   dauert also länger. `must` sagt, ob der Schritt mit diesem Modell bestehen
   (`pass`) oder fehlschlagen (`fail`) muss. Finden die Erwartungswerte den Fehler
   nicht, ist der ganze Test nicht bestanden. Ein Schritt mit Varianten braucht
-  selbst ein Modell und Erwartungswerte. Der Editor zeigt Varianten noch nicht,
-  behält sie aber.
+  selbst ein Modell und Erwartungswerte.
 
   ![Ergebnis: Die Erwartungswerte finden eine offene Verbindung nicht](images/test-variants.png)
 
