@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import { brief, show } from "./quantity";
 import type { Instrument } from "./service";
-import { useSupply } from "./supply";
+import { limitsText, useSupply } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -26,11 +26,6 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   const output = state ? (state.output_on ? "on" : "off") : "unknown";
   const lit = [state?.regulation, state?.tripped].filter((lamp) => !!lamp);
   const lamps = [...LAMPS, ...lit.filter((lamp) => !LAMPS.includes(lamp!))];
-  const limit = [
-    `${brief(limits.volt)} V`,
-    limits.ampere !== null && `${brief(limits.ampere)} A`,
-    limits.watt !== null && `${brief(limits.watt)} W`,
-  ].filter(Boolean);
 
   return (
     <section className="panel" data-output={output} aria-labelledby={title}>
@@ -113,7 +108,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <button type="button" disabled={!entered} onClick={supply.discard}>
           Discard
         </button>
-        <p className="limits">Limits: {limit.join(", ")}</p>
+        <p className="limits">Limits: {limitsText(limits)}</p>
       </form>
 
       {/* Shown before the output is switched on. */}

@@ -72,6 +72,12 @@ export const number = (value: string) => parseFloat(value);
 export const withUnit = (value: number, unit: Unit) =>
   `${Number(value.toFixed(6))} ${unit}`;
 
+/** What an event sets. Values that are not known are not part of it. */
+export const asSettings = (volt?: number | null, ampere?: number | null) => ({
+  ...(volt != null && { voltage: withUnit(volt, "V") }),
+  ...(ampere != null && { current_limit: withUnit(ampere, "A") }),
+});
+
 export const newTest = (): Test => ({ name: "New test", steps: [newStep()] });
 export const newStep = (): Step => ({
   name: "New step",
@@ -350,6 +356,36 @@ export function withLimit(
   return Object.keys(range).length > 0 ? { ...rest, [quantity]: range } : rest;
 }
 
+/** The test with an empty step at a place. */
+export const withNewStep = (test: Test, index: number): Test => ({
+  ...test,
+  steps: test.steps.toSpliced(index, 0, newStep()),
+});
+
+export const withoutStep = (test: Test, index: number): Test => ({
+  ...test,
+  steps: test.steps.toSpliced(index, 1),
+});
+
+/** The signal with a ramp to the event at a time, or with a step. */
+export const withTransition = (
+  signal: Signal,
+  at: string,
+  linear: boolean,
+): Signal => ({
+  ...signal,
+  events: signal.events.map((event) => {
+    if (event.at !== at) return event;
+    const { transition: _, ...rest } = event;
+    return linear ? { ...rest, transition: "linear" } : rest;
+  }),
+});
+
+export const withoutEvent = (signal: Signal, at: string): Signal => ({
+  ...signal,
+  events: signal.events.filter((event) => event.at !== at),
+});
+
 /** Name of a file for a test, with the characters that the service allows. */
 export const fileName = (name: string) =>
   name
@@ -361,6 +397,32 @@ export const fileName = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 100) || "test";
+
+/**
+ * Times at which something changes, in their order, and whether one of the
+ * events belongs to the chosen instrument.
+ */
+export function marksOf(
+  signals: { name: string; signal: Signal }[],
+  chosen: string | null,
+): [number, boolean][] {
+  const marks = new Map<number, boolean>();
+  for (const { name, signal } of signals) {
+    for (const { at } of signal.events) {
+      const time = number(at);
+      marks.set(time, marks.get(time) || name === chosen);
+    }
+  }
+  return [...marks].sort(([a], [b]) => a - b);
+}
+
+/** Round times are easier to read, but the last one must be reachable. */
+export function roundTime(time: number, duration: number): number {
+  if (time >= duration) return duration;
+  const grid = 10 ** Math.floor(Math.log10(duration / 100));
+  const round = Number((Math.round(time / grid) * grid).toFixed(6));
+  return Math.min(duration, round);
+}
 
 /** Times for the labels of the timeline, at most about ten. */
 export function ticks(duration: number): number[] {

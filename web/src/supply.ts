@@ -7,8 +7,17 @@ import {
   type SetStateAction,
 } from "react";
 
-import { parse } from "./quantity";
+import { brief, parse } from "./quantity";
 import { command as toService, type Instrument } from "./service";
+
+export const limitsText = ({ volt, ampere, watt }: Instrument["limits"]) =>
+  [
+    `${brief(volt)} V`,
+    ampere !== null && `${brief(ampere)} A`,
+    watt !== null && `${brief(watt)} W`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 /** What the user has entered but not set yet. `null`: nothing. */
 interface Draft {

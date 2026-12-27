@@ -235,6 +235,22 @@ test("all instruments share one timeline", async () => {
 });
 
 /** @relation(TST-032, scope=function) */
+test("the selected step and time stay inside of the test", async () => {
+  await open();
+  await enter("Time", "30");
+  await enter("Duration", "28 s");
+  expect(screen.getByLabelText<HTMLInputElement>("Time").value).toBe("28 s");
+  await click("Add step");
+  const step = () => screen.getByLabelText<HTMLSelectElement>("Step").selectedOptions[0]!.text;
+  expect(step()).toBe("2 of 2: New step");
+  await click("Undo");
+  expect(step()).toBe("1 of 1: Rises");
+  await click("Add step");
+  await click("Delete step");
+  expect(step()).toBe("1 of 1: Rises");
+});
+
+/** @relation(TST-032, scope=function) */
 test("a wrong value says what can be entered", async () => {
   await open();
   await enter("Duration", "abc");

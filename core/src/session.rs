@@ -9,7 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
-use crate::recording::{header, Lines};
+use crate::recording::{header, read_lines, Events, Lines};
 use crate::setup::{Setup, DUT};
 use crate::test_file::{Event, Kind, Signal, Step, Test, Transition};
 use crate::units::{Ampere, Second, Volt};
@@ -41,58 +41,46 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
     let mut sessions = BTreeMap::<String, Session>::new();
     let mut notes = Vec::new();
     let mut end = 0;
-    let mut stopped = false;
-    // The lines are in the order of time. Numbers may not be.
-    let mut actions = Vec::new();
-    let mut open = BTreeMap::new();
-    for line in Lines(reader) {
-        let mut line = line.map_err(|e: io::Error| e.to_string())?;
-        if !line["measurement"].is_null() {
-            let measurement = line["measurement"].take();
-            let time = since(&measurement["time"])?;
-            end = end.max(time);
-            let session = sessions.entry(name(&measurement)).or_default();
-            let tripped = measurement["tripped"].as_str().map(str::to_string);
-            // Instruments still report what happened before the recording.
-            let new = session.first.is_some() && tripped != session.tripped;
-            if let Some(protection) = tripped.as_ref().filter(|_| new) {
-                notes.push(format!(
-                    "{protection} of {} had switched off the output at {}, the test does not contain that",
-                    name(&measurement),
-                    seconds(time)
-                ));
-            }
-            session.tripped = tripped;
-            if session
-                .first
-                .as_ref()
-                .is_none_or(|(first, _)| time < *first)
-            {
-                session.first = Some((time, measurement));
-            }
-        } else if let Some(number) = line["event"]["number"].as_u64() {
-            let event = line["event"].take();
-            end = end.max(since(&event["time"])?);
-            open.insert(number, actions.len());
-            actions.push(event);
-        } else if let Some(number) = line["result"]["number"].as_u64() {
-            // Otherwise it began before the recording.
-            if let Some(event) = open.get(&number).map(|i| &mut actions[*i]) {
-                event["result"] = line["result"]["result"].take();
-                event["error"] = line["result"]["error"].take();
-            }
-        } else if !line["stopped"].is_null() {
-            stopped = true;
-            end = end.max(since(&line["stopped"])?);
+    let measured = |measurement: Value| {
+        let time = since(&measurement["time"]).map_err(io::Error::other)?;
+        end = end.max(time);
+        let session = sessions.entry(name(&measurement)).or_default();
+        let tripped = measurement["tripped"].as_str().map(str::to_string);
+        // Instruments still report what happened before the recording.
+        let new = session.first.is_some() && tripped != session.tripped;
+        if let Some(protection) = tripped.as_ref().filter(|_| new) {
+            notes.push(format!(
+                "{protection} of {} had switched off the output at {}, the test does not contain that",
+                name(&measurement),
+                seconds(time)
+            ));
         }
+        session.tripped = tripped;
+        if session
+            .first
+            .as_ref()
+            .is_none_or(|(first, _)| time < *first)
+        {
+            session.first = Some((time, measurement));
+        }
+        Ok(())
+    };
+    // The lines are in the order of time. Numbers may not be.
+    let Events { events, stopped } =
+        read_lines(Lines(reader), measured).map_err(|e| e.to_string())?;
+    for event in &events {
+        end = end.max(since(&event["time"])?);
     }
-    if !stopped {
+    if !stopped.is_null() {
+        end = end.max(since(&stopped)?);
+    }
+    if stopped.is_null() {
         notes.push(format!(
             "the recording has no end, it is still running or was interrupted. The test ends at {}",
             seconds(end)
         ));
     }
-    for event in actions {
+    for event in events {
         let action = event["action"].as_str().unwrap_or_default();
         let at = since(&event["time"])?;
         let (name, time) = (name(&event), seconds(at));
@@ -122,7 +110,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
                 "{name} was switched off before it was measured, it may have been on until then, the test does not contain that"
             ));
         }
-        let (events, guessed) = events(session);
+        let (events, guessed) = events_of(session);
         // One that was off all the time did nothing at the device under test.
         if events.iter().all(|e| e.output != Some(true)) {
             continue;
@@ -171,7 +159,7 @@ fn millis(time: &Value) -> Result<u64, String> {
 /// The state at the beginning, then every action. Those within the same
 /// millisecond become one event. Also returns whether the output was on at the
 /// beginning with values that are not known.
-fn events(session: &Session) -> (Vec<Event>, bool) {
+fn events_of(session: &Session) -> (Vec<Event>, bool) {
     let mut events = BTreeMap::<u64, Event>::new();
     let mut guessed = false;
     if let Some((measured, state)) = &session.first {

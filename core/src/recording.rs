@@ -611,6 +611,43 @@ impl Iterator for Lines {
     }
 }
 
+/// Everything in a recording apart from its measurements.
+pub(crate) struct Events {
+    /// With their results, in the order of their lines.
+    pub events: Vec<Value>,
+    /// `null` if the recording is still running or was interrupted.
+    pub stopped: Value,
+}
+
+/// Reads a recording. There may be very many measurements, so `measured` takes
+/// them one by one.
+pub(crate) fn read_lines(
+    lines: Lines,
+    mut measured: impl FnMut(Value) -> io::Result<()>,
+) -> io::Result<Events> {
+    let (mut events, mut stopped) = (Vec::new(), Value::Null);
+    let mut places = BTreeMap::new();
+    for line in lines {
+        let mut line = line?;
+        if !line["measurement"].is_null() {
+            measured(line["measurement"].take())?;
+        } else if let Some(number) = line["event"]["number"].as_u64() {
+            places.insert(number, events.len());
+            events.push(line["event"].take());
+        } else if let Some(number) = line["result"]["number"].as_u64() {
+            // Otherwise it began before the recording.
+            if let Some(place) = places.get(&number) {
+                let event: &mut Value = &mut events[*place];
+                event["result"] = line["result"]["result"].take();
+                event["error"] = line["result"]["error"].take();
+            }
+        } else if !line["stopped"].is_null() {
+            stopped = line["stopped"].take();
+        }
+    }
+    Ok(Events { events, stopped })
+}
+
 /// Number of measurements within which the order can be wrong.
 const REORDER: usize = 1000;
 
@@ -680,8 +717,6 @@ fn csv(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
 }
 
 fn full(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
-    // Events are few compared with measurements.
-    let (mut events, mut stopped) = (BTreeMap::new(), Value::Null);
     writeln!(out, "{{")?;
     for (name, value) in header.as_object().expect("checked in header()") {
         writeln!(out, "{}: {value},", json!(name))?;
@@ -696,28 +731,16 @@ fn full(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
         io::Result::Ok(())
     };
     let mut measurements = InOrder::default();
-    for line in lines {
-        let mut line = line?;
-        if !line["measurement"].is_null() {
-            if let Some(due) = measurements.next(line["measurement"].take()) {
-                write_one(due)?;
-            }
-        } else if let Some(number) = line["event"]["number"].as_u64() {
-            events.insert(number, line["event"].take());
-        } else if let Some(number) = line["result"]["number"].as_u64() {
-            // Otherwise it began before the recording.
-            if let Some(event) = events.get_mut(&number) {
-                event["result"] = line["result"]["result"].take();
-                event["error"] = line["result"]["error"].take();
-            }
-        } else if !line["stopped"].is_null() {
-            stopped = line["stopped"].take();
-        }
-    }
+    let Events {
+        mut events,
+        stopped,
+    } = read_lines(lines, |measurement| {
+        let due = measurements.next(measurement);
+        due.map_or(Ok(()), &mut write_one)
+    })?;
     measurements.rest().try_for_each(write_one)?;
-    let mut events: Vec<_> = events.into_values().collect();
-    // Those of the same time stay in the order of their numbers.
-    events.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
+    let order = |event: &Value| (event["time"].to_string(), event["number"].as_u64());
+    events.sort_by_key(order);
     writeln!(out, "\n],\n\"events\": [")?;
     for (i, event) in events.iter().enumerate() {
         let separator = if i + 1 < events.len() { "," } else { "" };

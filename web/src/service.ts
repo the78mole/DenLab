@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 
-import type { TestRun } from "./TestRun";
+import type { TestRun } from "./run";
 
 /** State of a power supply, `State` in `core/src/service.rs`. */
 export interface SupplyState {

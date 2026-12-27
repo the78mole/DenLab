@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
-use crate::player::{Progress, TestRun};
+use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
 use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service};
@@ -321,34 +321,9 @@ async fn write_test(
     with_files(app, write).await
 }
 
-/// Checks a test without setting anything on an instrument. `unchecked` has the
-/// instruments whose drivers have not checked the values.
-///
 /// @relation(TST-034, TST-035, scope=function)
-async fn check_test(State(app): State<App>, Json(test): Json<Test>) -> Json<serde_json::Value> {
-    let setup = &app.service.setup.setup;
-    if let Err(problem) = test.check(setup) {
-        return Json(json!({ "problem": problem, "unchecked": [] }));
-    }
-    let checks = test.values(setup).into_iter().map(|(name, places)| {
-        let service = &app.service;
-        async move {
-            let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
-            (name, places, service.check_values(name, &values).await)
-        }
-    });
-    let (mut problem, mut unchecked) = (None, Vec::new());
-    for (name, places, reasons) in futures_util::future::join_all(checks).await {
-        let Some(reasons) = reasons else {
-            unchecked.push(name);
-            continue;
-        };
-        let mut invalid = places.iter().zip(reasons);
-        problem = problem.or_else(|| {
-            invalid.find_map(|((place, _), reason)| Some(format!("{place}: {name}: {}", reason?)))
-        });
-    }
-    Json(json!({ "problem": problem, "unchecked": unchecked }))
+async fn check_test(State(app): State<App>, Json(test): Json<Test>) -> Json<TestCheck> {
+    Json(app.service.check_test(&test).await)
 }
 
 /// Makes a test of a recording, without saving it.

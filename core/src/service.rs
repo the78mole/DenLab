@@ -381,7 +381,7 @@ impl Service {
                     view: Mutex::new(InstrumentView {
                         name: name.clone(),
                         class: config.class,
-                        simulated: matches!(config.driver, Driver::BuiltIn(BuiltIn::Simulated)),
+                        simulated: config.driver.is_simulated(),
                         connection: Connection::Connecting,
                         error: None,
                         info: None,
