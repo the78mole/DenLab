@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
-use crate::service::{rejected, Connection, Error, OffResult, Service};
+use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service};
 use crate::setup::{BuiltIn, Driver};
 use crate::test_file::{Settings, Signal, Step, Test};
 
@@ -46,6 +46,9 @@ pub struct TestRun {
     pub delay: f64,
     /// Why the test was aborted.
     pub error: Option<String>,
+    /// Whether all outputs of the test were switched off at its end. `null`
+    /// while it is running.
+    pub outputs_off: Option<bool>,
 }
 
 /// The place for one test at a time.
@@ -84,12 +87,40 @@ impl Player {
     /// Aborts the running test. The first reason stays.
     pub fn abort(&self, reason: &str) {
         if let Some(current) = &*self.0.lock().unwrap() {
-            current.abort.send_if_modified(|old| {
-                let first = old.is_none();
-                old.get_or_insert_with(|| reason.into());
-                first
-            });
+            current.abort(reason);
         }
+    }
+
+    /// Nothing can abort the test between looking for that and its end.
+    fn finish(
+        &self,
+        run: &watch::Sender<TestRun>,
+        abort: &Abort,
+        mut errors: Vec<String>,
+        off: bool,
+    ) {
+        let _current = self.0.lock().unwrap();
+        if let (true, Err(reason)) = (errors.is_empty(), aborted(abort)) {
+            errors.push(reason);
+        }
+        run.send_modify(|run| {
+            run.progress = match errors.is_empty() {
+                true => Progress::Completed,
+                false => Progress::Aborted,
+            };
+            run.error = (!errors.is_empty()).then(|| errors.join("; "));
+            run.outputs_off = Some(off);
+        });
+    }
+}
+
+impl Current {
+    fn abort(&self, reason: &str) {
+        self.abort.send_if_modified(|old| {
+            let first = old.is_none();
+            old.get_or_insert_with(|| reason.into());
+            first
+        });
     }
 }
 
@@ -125,6 +156,10 @@ impl Service {
         }
         let (run, abort) = {
             let mut current = self.player.0.lock().unwrap();
+            // Stopping the service aborts a test that is here before.
+            if self.is_stopping() {
+                return Err(rejected("the service is stopping"));
+            }
             let last = current.as_ref().map(|current| current.run.borrow().clone());
             if let Some(last) = last.as_ref().filter(|l| l.progress == Progress::Running) {
                 let message = format!("the test \"{}\" is already running", last.name);
@@ -139,6 +174,7 @@ impl Service {
                 step_name: test.steps[0].name.clone(),
                 delay: 0.0,
                 error: None,
+                outputs_off: None,
             });
             let abort = watch::Sender::new(None);
             let receiver = abort.subscribe();
@@ -152,33 +188,26 @@ impl Service {
         // From here on, nobody else can set these instruments or switch them on.
         for name in &instruments {
             if let Err(error) = self.free(name).await {
-                run.send_modify(|run| {
-                    run.progress = Progress::Aborted;
-                    run.error = Some(error.message.clone());
-                });
+                // The test has switched nothing.
+                let errors = vec![error.message.clone()];
+                self.player.finish(&run, &abort, errors, false);
                 return Err(error);
             }
         }
         let view = run.borrow().clone();
         let service = self.clone();
         tokio::spawn(async move {
-            let (player, state) = (service.clone(), run.clone());
-            let work = async move { player.play(&test, &state, &abort).await };
+            let (player, state, stop) = (service.clone(), run.clone(), abort.clone());
+            let work = async move { player.play(&test, &state, &stop).await };
             let result = tokio::spawn(work)
                 .await
                 .unwrap_or_else(|e| Err(format!("error in DenLab: {e}")));
-            let error = match (result, service.outputs_off(&instruments).await) {
-                (Ok(()), Ok(())) => None,
-                (Err(error), Ok(())) | (Ok(()), Err(error)) => Some(error),
-                (Err(error), Err(off)) => Some(format!("{error}; {off}")),
-            };
-            run.send_modify(|run| {
-                run.progress = match error {
-                    None => Progress::Completed,
-                    Some(_) => Progress::Aborted,
-                };
-                run.error = error;
-            });
+            let off = service.outputs_off(&instruments).await;
+            let is_off = off.is_ok();
+            let errors = [result, off].into_iter().filter_map(Result::err);
+            service
+                .player
+                .finish(&run, &abort, errors.collect(), is_off);
         });
         Ok(view)
     }
@@ -187,21 +216,22 @@ impl Service {
     ///
     /// @relation(TST-008, scope=function)
     pub async fn stop_test(&self) -> Result<TestRun, Error> {
-        let (run, instruments) = {
+        let (mut run, instruments) = {
             let current = self.player.0.lock().unwrap();
             let running = current
                 .as_ref()
                 .filter(|current| current.run.borrow().progress == Progress::Running)
                 .ok_or_else(|| rejected("no test is running"))?;
+            running.abort("the test was stopped");
             (running.run.subscribe(), running.instruments.clone())
         };
-        self.player.abort("the test was stopped");
         // At once, not only after the command that is just running. If it
         // fails, the end of the test tries it again and reports it.
         let _ = self.outputs_off(&instruments).await;
-        let _ = timeout(END_TIMEOUT, self.player.ended()).await;
-        let view = run.borrow().clone();
-        Ok(view)
+        let ended = run.wait_for(|run| run.progress != Progress::Running);
+        let ended = timeout(END_TIMEOUT, ended).await;
+        let ended = ended.ok().and_then(Result::ok).map(|run| run.clone());
+        ended.ok_or_else(|| not_carried_out("the test does not end, an output may still be on"))
     }
 
     /// An error if the instrument cannot be used by a test now.
@@ -279,7 +309,7 @@ impl Service {
             // if one is late. A look between them is left out then.
             let event = events.next_if(|event| *event <= look);
             let time = event.unwrap_or(look);
-            let end = time >= duration;
+            let end = event.is_none() && time >= duration;
             let time = time.min(duration);
             let due = started + Duration::from_secs_f64(time);
             let mut abort_now = abort.clone();
@@ -292,19 +322,24 @@ impl Service {
             if end {
                 break;
             }
-            if event.is_some() {
-                let delay = due.elapsed().as_secs_f64();
-                run.send_if_modified(|run| {
-                    let longer = delay > run.delay;
-                    run.delay = run.delay.max(delay);
-                    longer
-                });
-            }
+            let delay = due.elapsed().as_secs_f64();
+            run.send_if_modified(|run| {
+                let longer = delay > run.delay;
+                run.delay = run.delay.max(delay);
+                longer
+            });
             let changes = signals
                 .iter_mut()
                 .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
             try_join_all(changes).await?;
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
+        }
+        // A protection may have tripped since the last look.
+        for (name, (_, settings)) in &signals {
+            if settings.output_on {
+                self.read_alone(name).await.map_err(|e| e.message)?;
+                self.still_on(name)?;
+            }
         }
         let instruments: Vec<String> = signals.keys().map(|name| name.to_string()).collect();
         self.outputs_off(&instruments).await

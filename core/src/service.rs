@@ -76,7 +76,7 @@ pub(crate) fn rejected(message: impl Into<String>) -> Error {
     }
 }
 
-fn not_carried_out(message: impl Into<String>) -> Error {
+pub(crate) fn not_carried_out(message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::NotCarriedOut,
         message: message.into(),
@@ -834,6 +834,8 @@ impl Service {
             running.spawn(async move { service.switch_off(&instrument).await });
         }
         let mut results = running.join_all().await;
+        // A test may have started in the meantime.
+        self.player.abort("all outputs were switched off");
         results.sort_by(|a, b| a.name.cmp(&b.name));
         results
     }
@@ -845,7 +847,9 @@ impl Service {
         self.stopping.store(true, Ordering::SeqCst);
         let results = self.all_outputs_off().await;
         // It still uses the drivers.
-        let _ = timeout(STOP_TIMEOUT, self.player.ended()).await;
+        if timeout(STOP_TIMEOUT, self.player.ended()).await.is_err() {
+            log("test", "does not end, the drivers are stopped anyway");
+        }
         // The outputs are off. A disk that hangs must not hold up the rest.
         let recording = timeout(STOP_TIMEOUT, self.recorder.close()).await;
         if let Ok(Some(Running {
@@ -1129,6 +1133,10 @@ impl Service {
             .await
     }
 
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     /// How often the output was switched off.
     pub(crate) fn switched_off(&self, name: &str) -> u64 {
         self.instruments[name].switched_off.load(Ordering::SeqCst)
@@ -1194,10 +1202,15 @@ impl Service {
 
     pub async fn switch_off_one(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        if self.player.uses(name) {
-            self.player.abort(&format!("{name} was switched off"));
-        }
+        let abort = || {
+            if self.player.uses(name) {
+                self.player.abort(&format!("{name} was switched off"));
+            }
+        };
+        abort();
         let result = self.switch_off(instrument).await;
+        // A test may have started in the meantime.
+        abort();
         match result.off {
             true => Ok(instrument.view()),
             false => Err(not_carried_out(result.detail)),

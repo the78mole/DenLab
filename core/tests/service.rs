@@ -575,10 +575,12 @@ fn test_runs_with_simulated_instruments() {
         .filter_map(|e| e["volt"].as_f64())
         .collect();
     assert_eq!((volt[0], volt[volt.len() - 1]), (2.0, 4.0));
-    assert!(volt.len() >= 4, "{volt:?}");
+    assert!(volt.len() >= 7, "{volt:?}");
     assert!(volt.windows(2).all(|v| v[0] < v[1]), "{volt:?}");
     let on = first.iter().filter(|e| e["action"] == "on").count();
     assert_eq!(on, 2, "once in each step");
+    let second = |e: &&Value| e["instrument"] == "second" && e["action"] == "on";
+    assert_eq!(events.iter().filter(second).count(), 1);
 
     // The next one can start, and values above a limit never get there.
     let text = std::fs::read_to_string(&file).unwrap();
@@ -623,7 +625,9 @@ fn test_with_an_error_switches_off() {
     assert_eq!(lab.aborted(test), "all outputs were switched off");
 
     let test = lab.start_test(&file);
-    assert_eq!(lab.ok(&["test", "stop"])["progress"], "aborted");
+    let stopped = lab.ok(&["test", "stop"]);
+    assert_eq!(stopped["progress"], "aborted");
+    assert_eq!(stopped["outputs_off"], true);
     assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
     assert_eq!(lab.aborted(test), "the test was stopped");
     lab.fails(4, &["test", "stop"]);

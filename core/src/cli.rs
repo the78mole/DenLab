@@ -460,6 +460,10 @@ fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()>
             }
             let run: TestRun = client.post("/api/v1/test/stop")?;
             show(options, &run, || print_test(&run));
+            if run.outputs_off != Some(true) {
+                // The reason is already shown.
+                return Err(Failure::new(Exit::NotCarriedOut, ""));
+            }
         }
         TestCommand::Schema => print!("{}", test_file::schema()),
         TestCommand::Check { file } => {
