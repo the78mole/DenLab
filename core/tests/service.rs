@@ -489,6 +489,171 @@ fn recording_becomes_a_test() {
     );
 }
 
+const TWO_CONNECTED: &str = "instruments:
+  first: {class: PowerSupply, driver: simulated, limits: {voltage: 12 V}}
+  second: {class: PowerSupply, driver: simulated}
+  other: {class: PowerSupply, driver: simulated}
+connections:
+  a: [first.+, dut.A]
+  b: [second.+, dut.B]
+  ground: [first.-, second.-, dut.GND]
+";
+
+impl Lab {
+    /// Writes a test with both signals that are on for `duration`.
+    fn test_file(&self, duration: &str) -> String {
+        let signal = |hi| {
+            format!(
+                "{{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [\
+                 {{at: 0 s, voltage: 2 V, current_limit: 1 A, output: true}}, \
+                 {{at: 1 s, voltage: 4 V, transition: linear}}]}}"
+            )
+        };
+        let text = format!(
+            "name: Both\nsteps:\n- {{name: On, duration: {duration}, signals: {{a: {}, b: {}}}}}\n\
+             - {{name: Again, duration: 200 ms, signals: {{a: {}}}}}\n",
+            signal("A"),
+            signal("B"),
+            signal("A").replace("1 s", "0.1 s"),
+        );
+        let file = self.directory.path().join("test.yaml");
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap().into()
+    }
+
+    /// Starts a test and waits until both outputs are on.
+    fn start_test(&self, file: &str) -> Child {
+        let mut command = self.command(&["--json", "test", "run", file]);
+        let test = command.stdout(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(self.instrument("first").output_on && self.instrument("second").output_on) {
+            assert!(Instant::now() < deadline, "the test does not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        test
+    }
+
+    /// Checks that a test was aborted with all outputs off, and returns why.
+    #[track_caller]
+    fn aborted(&self, test: Child) -> String {
+        let output = test.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert!(!self.instrument("first").output_on);
+        assert!(!self.instrument("second").output_on);
+        let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(run["progress"], "aborted");
+        run["error"].as_str().unwrap().into()
+    }
+}
+
+/// @relation(TST-006, TST-032, scope=function)
+#[test]
+fn test_runs_with_simulated_instruments() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.test_file("1.5 s");
+    lab.ok(&["record", "start"]);
+    let run = lab.ok(&["test", "run", &file]);
+    lab.ok(&["record", "stop"]);
+    assert_eq!(
+        (&run["progress"], &run["step"]),
+        (&"completed".into(), &2.into())
+    );
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
+
+    let output = lab.run(&["record", "export", "--format", "json"]);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let events = json["events"].as_array().unwrap();
+    let first: Vec<_> = events
+        .iter()
+        .filter(|e| e["instrument"] == "first" && e["result"] == "ok")
+        .collect();
+    let off = first.iter().position(|e| e["action"] == "off").unwrap();
+    // The ramp of the first step rises in many small parts up to its end.
+    let volt: Vec<f64> = first[..off]
+        .iter()
+        .filter_map(|e| e["volt"].as_f64())
+        .collect();
+    assert_eq!((volt[0], volt[volt.len() - 1]), (2.0, 4.0));
+    assert!(volt.len() >= 4, "{volt:?}");
+    assert!(volt.windows(2).all(|v| v[0] < v[1]), "{volt:?}");
+    let on = first.iter().filter(|e| e["action"] == "on").count();
+    assert_eq!(on, 2, "once in each step");
+
+    // The next one can start, and values above a limit never get there.
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("4 V", "13 V")).unwrap();
+    let error = lab.fails(3, &["test", "run", &file]);
+    assert!(error.contains("above the limit of 12 V"), "{error}");
+}
+
+/// @relation(TST-008, scope=function)
+#[test]
+fn test_with_an_error_switches_off() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.test_file("60 s");
+
+    // The output of one instrument goes off by itself.
+    let test = lab.start_test(&file);
+    let mut instrument = lab.instrument("second");
+    instrument.output_on = false;
+    lab.prepare("second", &instrument);
+    let error = lab.aborted(test);
+    assert!(error.contains("second is off, but must be on"), "{error}");
+
+    // Only the test may change its instruments, but everybody may switch off.
+    let test = lab.start_test(&file);
+    for command in [
+        &["set", "first", "--voltage", "1 V"][..],
+        &["on", "first"],
+        &["release", "first"],
+    ] {
+        let error = lab.fails(4, command);
+        assert!(error.contains("a test is using first"), "{error}");
+    }
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("already running"), "{error}");
+    lab.ok(&["set", "other", "--voltage", "1 V"]);
+    lab.ok(&["off", "first"]);
+    assert_eq!(lab.aborted(test), "first was switched off");
+
+    let test = lab.start_test(&file);
+    lab.ok(&["all-off"]);
+    assert_eq!(lab.aborted(test), "all outputs were switched off");
+
+    let test = lab.start_test(&file);
+    assert_eq!(lab.ok(&["test", "stop"])["progress"], "aborted");
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
+    assert_eq!(lab.aborted(test), "the test was stopped");
+    lab.fails(4, &["test", "stop"]);
+
+    // The connection to an instrument is lost that the test does not use.
+    let test = lab.start_test(&file);
+    lab.fault("other", "crash");
+    let error = lab.aborted(test);
+    assert!(error.contains("connection to other was lost"), "{error}");
+}
+
+#[test]
+fn test_needs_simulated_instruments_that_are_off() {
+    let lab = Lab::new(TWO_CONNECTED);
+    let file = lab.test_file("60 s");
+    lab.switch_on(&["second"]);
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("second is on"), "{error}");
+    // It was on before and has nothing to do with the test.
+    assert!(lab.instrument("second").output_on);
+    lab.ok(&["stop"]);
+
+    let program = env!("CARGO_BIN_EXE_denlab").replace('\\', "/");
+    let driver = format!("driver: [\"{program}\", driver, simulated]}}\n  other");
+    let setup = TWO_CONNECTED.replace("driver: simulated}\n  other", &driver);
+    std::fs::write(lab.directory.path().join("denlab.yaml"), setup).unwrap();
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("only with simulated instruments"), "{error}");
+}
+
 /// @relation(OPS-006, scope=function)
 #[test]
 fn recording_contains_measurements_and_actions() {

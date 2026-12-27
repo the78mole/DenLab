@@ -149,7 +149,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a13ca3f7a0e24597a8cbce16d12542a8
 UID: TST-006
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Later
 TITLE: Tests use the service and its clock
 STATEMENT: >>>
@@ -197,7 +197,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d3bdb2f18f7543ae9e530b228fb38fa5
 UID: TST-008
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Switch off after a failed test
 STATEMENT: >>>

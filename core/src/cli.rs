@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::player::{Progress, TestRun};
 use crate::recording::{self, Format, Running};
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::session;
@@ -168,6 +169,10 @@ enum TestCommand {
     },
     /// Check a test file with the setup. Switches nothing.
     Check { file: PathBuf },
+    /// Run a test with simulated instruments. Ctrl+C stops it.
+    Run { file: PathBuf },
+    /// Stop the running test and switch off its outputs
+    Stop,
     /// Show the JSON Schema of the test file
     Schema,
 }
@@ -223,7 +228,7 @@ fn run(cli: &Cli) -> Result<()> {
             );
         }
         Command::Record(command) => record(options, &client, command)?,
-        Command::Test(command) => test(options, command)?,
+        Command::Test(command) => test(options, &client, command)?,
         Command::Stop => stop(options, &client)?,
         Command::AllOff => {
             // Whatever the setup in this folder is: all outputs off.
@@ -263,7 +268,10 @@ fn run(cli: &Cli) -> Result<()> {
                 volt: voltage.map(|v| v.0),
                 ampere: current.map(|a| a.0),
             };
-            show_instrument(options, &client.set(&address(instrument, "/set"), &values)?);
+            show_instrument(
+                options,
+                &client.send(&address(instrument, "/set"), &values)?,
+            );
         }
         Command::On { instrument } => {
             client.ensure(options)?;
@@ -440,17 +448,22 @@ fn open_recording(id: Option<&str>) -> Result<File> {
     })
 }
 
-/// Works without the service, so nothing can be switched.
+/// Only `run` and `stop` use the service. The others cannot switch anything.
 ///
 /// @relation(TST-005, scope=function)
-fn test(options: &Options, command: &TestCommand) -> Result<()> {
+fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()> {
     match command {
+        TestCommand::Run { file } => run_test(options, client, file)?,
+        TestCommand::Stop => {
+            if client.info()?.is_none() {
+                return Err(Failure::new(Exit::Rejected, "no test is running"));
+            }
+            let run: TestRun = client.post("/api/v1/test/stop")?;
+            show(options, &run, || print_test(&run));
+        }
         TestCommand::Schema => print!("{}", test_file::schema()),
         TestCommand::Check { file } => {
-            let setup = read_setup(&setup_path(options))?.setup;
-            let test = Test::read(file).map_err(|e| Failure(Exit::Setup, e))?;
-            test.check(&setup)
-                .map_err(|e| Failure(Exit::Setup, format!("{}: {e}", file.display())))?;
+            let test = read_test(options, file)?;
             let steps: Vec<_> = test.steps.iter().map(|step| &step.name).collect();
             show(
                 options,
@@ -486,6 +499,78 @@ fn test(options: &Options, command: &TestCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_test(options: &Options, file: &Path) -> Result<Test> {
+    let setup = read_setup(&setup_path(options))?.setup;
+    let test = Test::read(file).map_err(|e| Failure(Exit::Setup, e))?;
+    test.check(&setup)
+        .map_err(|e| Failure(Exit::Setup, format!("{}: {e}", file.display())))?;
+    Ok(test)
+}
+
+/// Starts a test in the service and waits for its end.
+///
+/// @relation(TST-006, scope=function)
+fn run_test(options: &Options, client: &Client, file: &Path) -> Result<()> {
+    let test = read_test(options, file)?;
+    client.ensure(options)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Failure::new(Exit::Other, e))?;
+    runtime.block_on(async {
+        // Listens before the test starts, so that no Ctrl+C is missed.
+        let interrupt = tokio::signal::ctrl_c();
+        tokio::pin!(interrupt);
+        let _ = futures_util::poll!(&mut interrupt);
+        let mut run: TestRun = client.send("/api/v1/test/start", &test)?;
+        let (id, mut shown) = (run.id, 0);
+        while run.progress == Progress::Running {
+            if run.step != shown && !options.json {
+                println!("Step {} of {}: {}", run.step, run.steps, run.step_name);
+                shown = run.step;
+            }
+            run = tokio::select! {
+                _ = &mut interrupt => client.post("/api/v1/test/stop")?,
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    match client.get::<Option<TestRun>>("/api/v1/test")? {
+                        Some(run) if run.id == id => run,
+                        _ => {
+                            let message = "the end of the test is unknown, another one has started";
+                            return Err(Failure::new(Exit::Service, message));
+                        }
+                    }
+                }
+            };
+        }
+        show(options, &run, || print_test(&run));
+        match run.progress {
+            Progress::Completed => Ok(()),
+            // Already shown.
+            _ => Err(Failure::new(Exit::NotCarriedOut, "")),
+        }
+    })
+}
+
+fn print_test(run: &TestRun) {
+    match (&run.progress, &run.error) {
+        (Progress::Completed, _) => {
+            println!(
+                "Completed: {}. Measured values were not evaluated.",
+                run.name
+            )
+        }
+        (Progress::Running, _) => println!("Still running: {}", run.name),
+        (Progress::Aborted, error) => {
+            let error = error.as_deref().unwrap_or("no reason given");
+            println!("Aborted: {}: {error}", run.name);
+        }
+    }
+    // Smaller ones are normal on a computer.
+    if run.delay > 0.1 {
+        println!("  WARNING:  a change came {:.1} s too late", run.delay);
+    }
 }
 
 fn export(recording: File, format: Format, output: Option<&Path>) -> Result<()> {
@@ -644,7 +729,7 @@ impl Client {
         self.answer(request.send_empty())
     }
 
-    fn set<T: DeserializeOwned>(&self, path: &str, values: &SetValues) -> Result<T> {
+    fn send<T: DeserializeOwned>(&self, path: &str, values: &impl Serialize) -> Result<T> {
         let request = self.agent.post(format!("{}{path}", self.base));
         self.answer(request.send_json(values))
     }

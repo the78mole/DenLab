@@ -39,6 +39,8 @@ denlab stop
 | `denlab record export [ID] -o DATEI` | schreibt eine Aufzeichnung als CSV oder JSON, ohne `ID` die neueste |
 | `denlab test from-recording [ID] -o DATEI` | macht aus einer Aufzeichnung einen [Test](#test-datei) |
 | `denlab test check DATEI` | prüft eine Test-Datei mit dem Aufbau |
+| `denlab test run DATEI` | [führt einen Test aus](#einen-test-ausführen), mit simulierten Geräten, und wartet auf sein Ende |
+| `denlab test stop` | beendet den laufenden Test und schaltet seine Ausgänge ab |
 | `denlab test schema` | zeigt das JSON-Schema der Test-Datei |
 | `denlab check` | prüft die Aufbau-Datei |
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
@@ -189,8 +191,8 @@ nach `denlab stop`.
 ## Test-Datei
 
 > [!NOTE]
-> DenLab kann Tests prüfen, aber noch nicht ausführen. Das Format kann sich noch
-> ändern.
+> Tests laufen bisher nur mit simulierten Geräten, und DenLab wertet Messwerte noch
+> nicht aus. Das Format kann sich noch ändern.
 
 Ein Test beschreibt Signale an den Anschlüssen des Prüflings, keine Befehle für
 ein Gerät. Er ist YAML oder JSON, beschrieben durch
@@ -233,6 +235,24 @@ nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommenta
 am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
 JSON kennt keine Kommentare, dort wird es nur angezeigt.
 
+### Einen Test ausführen
+
+`denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
+beendet ihn. Der Exit-Code ist 0, wenn alle Schritte gelaufen sind, und 5, wenn
+der Test abgebrochen wurde. Jedes Gerät des Tests muss den Treiber `simulated`
+haben, und sein Ausgang muss am Anfang aus sein.
+
+- Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.
+- Solange ein Test läuft, kann nur er seine Geräte einstellen, einschalten und
+  freigeben. Abschalten kann sie jeder, und das bricht den Test ab.
+- Der Test wird auch abgebrochen, wenn ein Befehl fehlschlägt, ein Schutz auslöst
+  oder die Verbindung zu einem Gerät des Aufbaus verloren geht. DenLab schaltet
+  dann alle Ausgänge des Tests ab.
+- Kam eine Änderung mehr als 0,1 s zu spät, etwa weil der Rechner ausgelastet war,
+  steht das im Ergebnis.
+
+Eine laufende [Aufzeichnung](#aufzeichnungen) enthält auch den Test.
+
 ## Was der Dienst von selbst tut
 
 - **Verbinden** ändert nichts am Gerät. Ist ein Ausgang schon eingeschaltet und
@@ -265,5 +285,8 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
+| `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
+| `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON. Antwortet, wenn der Test gestartet ist |
+| `POST /api/v1/test/stop` | wie der Befehl |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
-| `GET /api/v1/live` | WebSocket: sendet alle Geräte und die laufende Aufzeichnung nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |
+| `GET /api/v1/live` | WebSocket: sendet alle Geräte, die laufende Aufzeichnung und den Test nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |
