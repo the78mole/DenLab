@@ -15,7 +15,7 @@ use tokio::time::{sleep_until, timeout};
 
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::setup::{BuiltIn, Driver};
-use crate::test_file::{Range, Settings, Signal, Step, Test};
+use crate::test_file::{Expected, Range, Settings, Signal, Step, Test};
 
 /// Time between two set values of a ramp and between two looks at the
 /// instruments.
@@ -32,12 +32,13 @@ pub enum Progress {
     Aborted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Passed,
     Failed,
     /// Nothing was expected, or it could not be evaluated.
+    #[default]
     NotEvaluated,
 }
 
@@ -122,8 +123,12 @@ pub struct TestRun {
     /// Whether all outputs of the test were switched off at its end. `null`
     /// while it is running.
     pub outputs_off: Option<bool>,
+    /// A service that is still running may be older than the command line and
+    /// evaluate nothing.
+    #[serde(default)]
     pub verdict: Verdict,
     /// Results of the steps that are over.
+    #[serde(default)]
     pub checks: Vec<Check>,
 }
 
@@ -346,17 +351,20 @@ impl Service {
 
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
+        let mut errors = Vec::new();
         for name in instruments {
             let load = &self.setup.setup.instruments[name].simulation.load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
-                let simulate = self.simulate(name, load.as_ref().map(|load| load.0));
-                simulate
-                    .await
-                    .map_err(|e| format!("{name}: {}", e.message))?;
+                if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
+                    errors.push(format!("{name}: {}", error.message));
+                }
             }
         }
-        Ok(())
+        match errors.is_empty() {
+            true => Ok(()),
+            false => Err(errors.join("; ")),
+        }
     }
 
     /// @relation(TST-008, scope=function)
@@ -433,6 +441,17 @@ impl Service {
         let duration = step.duration.0;
         let started = Instant::now();
         let started_ns = self.now_ns();
+        let is_in = |expected: &Expected, state: &State| {
+            let time = state.time_ns as f64 - started_ns as f64;
+            (expected.from.0 * 1e9..=expected.to.0 * 1e9).contains(&time)
+        };
+        // A long step has many measurements.
+        let needed = |signal: &str, state: &State| {
+            let expected = step.expected.iter();
+            expected
+                .filter(|expected| expected.signal == signal)
+                .any(|expected| is_in(expected, state))
+        };
         let mut look = 0.0;
         loop {
             // Events all take place, in their order and with their values, even
@@ -462,8 +481,9 @@ impl Service {
                 .iter_mut()
                 .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
             try_join_all(changes).await?;
-            for (_, receiver, states) in measurements.values_mut() {
+            for (signal, (_, receiver, states)) in &mut measurements {
                 receive(receiver, states)?;
+                states.retain(|state| needed(signal, state));
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
@@ -483,10 +503,7 @@ impl Service {
         for expected in &step.expected {
             let (instrument, _, states) = &measurements[expected.signal.as_str()];
             let (from, to) = (expected.from.0, expected.to.0);
-            let states = states.iter().filter(|state| {
-                let time = state.time_ns as f64 - started_ns as f64;
-                (from * 1e9..=to * 1e9).contains(&time)
-            });
+            let states = states.iter().filter(|state| is_in(expected, state));
             let check = |quantity, min, max| Check {
                 step: run.borrow().step,
                 mode: match step.model {

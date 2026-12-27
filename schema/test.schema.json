@@ -78,14 +78,7 @@
       "type": "object",
       "properties": {
         "current": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Range2"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Range2"
         },
         "from": {
           "description": "Beginning in the step. Leave time for the values to settle.",
@@ -100,17 +93,22 @@
           "$ref": "#/$defs/Second"
         },
         "voltage": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Range"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Range"
         }
       },
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "voltage"
+          ]
+        },
+        {
+          "required": [
+            "current"
+          ]
+        }
+      ],
       "required": [
         "signal",
         "from",
@@ -171,54 +169,28 @@
       "type": "object",
       "properties": {
         "max": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Volt"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Volt"
         },
         "min": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Volt"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Volt"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "Range2": {
       "description": "Lowest and highest value that is good. At least one of them.",
       "type": "object",
       "properties": {
         "max": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Ampere"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Ampere"
         },
         "min": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Ampere"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/Ampere"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "minProperties": 1
     },
     "Second": {
       "description": "Value with the unit s, such as \"10 s\"",
