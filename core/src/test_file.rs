@@ -302,8 +302,14 @@ impl Test {
                 let (mut last, mut before) = (0.0, None);
                 for event in &signal.events {
                     for part in 1..=PARTS {
-                        let part = part as f64 / PARTS as f64;
-                        let at = Second(last + (event.at.0 - last) * part);
+                        let at = match part {
+                            // Calculated, it could be just before the event.
+                            PARTS => event.at,
+                            _ => {
+                                let part = part as f64 / PARTS as f64;
+                                Second(last + (event.at.0 - last) * part)
+                            }
+                        };
                         let Settings { volt, ampere, .. } = signal.settings(at.0);
                         if before.replace((volt, ampere)) != Some((volt, ampere)) {
                             let place =
@@ -704,6 +710,17 @@ connections:
         assert_eq!(at("10 s"), Some((20.0, 1.0)));
         // Nothing changes after that.
         assert_eq!(values.len(), 1 + 20 + 20);
+    }
+
+    /// @relation(TST-035, scope=function)
+    #[test]
+    fn values_of_the_last_event_are_always_checked() {
+        // 0.2 + (0.9 - 0.2) is less than 0.9.
+        let events = "{at: 0.2 s, voltage: 10 V, current_limit: 1 A}, \
+            {at: 0.9 s, voltage: 20 V}";
+        let setup = Setup::parse(SETUP).unwrap();
+        let values = &test(&[("a", signal(events))]).values(&setup)["main"];
+        assert_eq!(values.last().unwrap().1.volt, Some(20.0));
     }
 
     #[test]
