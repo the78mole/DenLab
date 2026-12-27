@@ -88,8 +88,7 @@ export function App() {
           <Recordings
             key={live?.recording?.id}
             makeTest={(id) => {
-              // Does not replace what is not saved yet.
-              if (!editor.dirty) void editor.convert(id);
+              void editor.convert(id);
               setChosen("tests");
             }}
           />
