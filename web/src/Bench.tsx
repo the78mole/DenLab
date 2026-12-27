@@ -11,7 +11,13 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   ADAPTER_WIDTH,
@@ -26,11 +32,15 @@ import type { Instrument, Setup } from "./service";
 import { useSupply } from "./supply";
 
 type DeviceNode = Node<
-  { instrument: Instrument; open: (name: string) => void },
+  {
+    instrument: Instrument;
+    open: (name: string) => void;
+    choose?: (name: string) => void;
+  },
   "device"
 >;
 type DutNode = Node<
-  { name: string; pads: Pad[]; supplies: Instrument[] },
+  { name: string; pads: Pad[]; supplies: Instrument[]; planned?: boolean },
   "dut"
 >;
 type AdapterNode = Node<{ name: string; pads: Pad[] }, "adapter">;
@@ -42,8 +52,17 @@ type AroundEdge = Edge<{ left: number; y: number }, "around">;
  *
  * @relation(MOD-010, ARCH-007, scope=function)
  */
-export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
-  const { instruments, setup } = props;
+export function Bench(props: {
+  instruments: Instrument[];
+  setup: Setup;
+  /** The values are settings of a test and not measured. */
+  planned?: boolean;
+  /** Called when an instrument is used. */
+  choose?: (name: string) => void;
+  /** Instead of the panel. */
+  details?: (instrument: Instrument) => ReactNode;
+}) {
+  const { instruments, setup, planned, choose } = props;
   const [open, setOpen] = useState<string | null>(null);
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
@@ -68,7 +87,7 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
       position: { x, y },
       width: DEVICE.width,
       height: DEVICE.height,
-      data: { instrument: part(name), open: setOpen },
+      data: { instrument: part(name), open: setOpen, choose },
     })),
     ...(plan.adapter
       ? [
@@ -97,6 +116,7 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
         name: setup.dut.name || "Device under test",
         pads: plan.dut.pads,
         supplies: instruments.filter(({ name }) => joined.has(name)),
+        planned,
       },
     },
   ];
@@ -150,29 +170,35 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
       {details && (
         <Details
           key={details.name}
-          instrument={details}
+          name={details.name}
           close={() => setOpen(null)}
-        />
+        >
+          {props.details?.(details) ?? <Panel instrument={details} />}
+        </Details>
       )}
     </>
   );
 }
 
-function Details(props: { instrument: Instrument; close: () => void }) {
+function Details(props: {
+  name: string;
+  close: () => void;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Not modal: "All Outputs Off" must stay within reach.
   useEffect(() => dialog.current?.show(), []);
   return (
     <dialog
       ref={dialog}
-      aria-label={`Details of ${props.instrument.name}`}
+      aria-label={`Details of ${props.name}`}
       onClose={props.close}
       onKeyDown={(event) => event.key === "Escape" && props.close()}
     >
       <button type="button" onClick={props.close}>
         Close
       </button>
-      <Panel instrument={props.instrument} />
+      {props.children}
     </dialog>
   );
 }
@@ -184,7 +210,7 @@ const JACKS = [
 
 /** Stylised power supply with its basic functions. */
 function Device({ data }: NodeProps<DeviceNode>) {
-  const { instrument, open } = data;
+  const { instrument, open, choose } = data;
   const { name, info, state, connection } = instrument;
   const supply = useSupply(instrument);
   const messages = [
@@ -204,6 +230,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
     <article
       className="device"
       aria-label={name}
+      onFocus={() => choose?.(name)}
+      onPointerDown={() => choose?.(name)}
       onDoubleClick={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest("button, input")) open(name);
@@ -316,7 +344,7 @@ function Dut({ data }: NodeProps<DutNode>) {
             {!state
               ? "unknown"
               : state.output_on
-                ? `${show(state.volt, 2)} V, ${show(state.ampere, 3)} A`
+                ? `${show(state.volt, 2)} V, ${data.planned ? "up to " : ""}${show(state.ampere, 3)} A`
                 : "off"}
           </li>
         ))}

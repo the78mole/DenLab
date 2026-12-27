@@ -24,9 +24,11 @@ use tokio::sync::{mpsc, watch};
 
 use crate::player::TestRun;
 use crate::recording::{self, Entry, Format, Running};
-use crate::service::{Error, ErrorKind, InstrumentView, OffResult, Service};
+use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service};
+use crate::session;
 use crate::setup::SetupFile;
 use crate::test_file::Test;
+use crate::test_store::{self, Changed, Stored};
 
 /// Answer to `GET /api/v1/service`. The command line recognises by it that it
 /// speaks to DenLab.
@@ -243,6 +245,68 @@ async fn stop_test(State(app): State<App>) -> Result<Json<TestRun>, Error> {
         .map(Json)
 }
 
+/// Reads or writes files without holding up other requests.
+async fn with_files<T: Send + 'static>(
+    app: App,
+    work: impl FnOnce(&Service, &FilePath) -> Result<T, Error> + Send + 'static,
+) -> Result<Json<T>, Error> {
+    let work = move || work(&app.service, &test_store::folder(&app.service.setup.path));
+    let result = tokio::task::spawn_blocking(work).await;
+    result.expect("reading files does not panic").map(Json)
+}
+
+async fn tests(State(app): State<App>) -> Result<Json<Vec<String>>, Error> {
+    with_files(app, |_, folder| test_store::list(folder)).await
+}
+
+async fn read_test(
+    State(app): State<App>,
+    Path(name): Path<String>,
+) -> Result<Json<Stored>, Error> {
+    let read = move |service: &Service, folder: &FilePath| {
+        test_store::read(folder, &name, &service.setup.setup)
+    };
+    with_files(app, read).await
+}
+
+async fn write_test(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    Json(new): Json<Changed>,
+) -> Result<Json<Stored>, Error> {
+    let write = move |service: &Service, folder: &FilePath| {
+        test_store::write(folder, &name, new, &service.setup.setup)
+    };
+    with_files(app, write).await
+}
+
+/// Checks a test without setting anything on an instrument.
+///
+/// @relation(TST-034, scope=function)
+async fn check_test(State(app): State<App>, Json(test): Json<Test>) -> Json<serde_json::Value> {
+    let problem = test.check(&app.service.setup.setup).err();
+    Json(json!({ "problem": problem }))
+}
+
+/// Makes a test of a recording, without saving it.
+///
+/// @relation(TST-005, scope=function)
+async fn recorded_test(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, Error> {
+    let convert = move |service: &Service, _: &FilePath| {
+        if service.recording().is_some_and(|running| running.id == id) {
+            return Err(rejected("the recording is still running"));
+        }
+        let file = recording::open(&recording::folder(&service.state_dir), &id)
+            .map_err(|e| rejected(format!("the recording cannot be read: {e}")))?;
+        let (test, notes) = session::to_test(file).map_err(rejected)?;
+        Ok(json!({ "test": test, "notes": notes }))
+    };
+    with_files(app, convert).await
+}
+
 /// Why a recording cannot be read.
 fn unreadable(error: std::io::Error) -> Response {
     let status = match error.kind() {
@@ -429,7 +493,11 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/recordings", get(recordings))
         .route("/api/v1/recordings/start", post(start_recording))
         .route("/api/v1/recordings/stop", post(stop_recording))
+        .route("/api/v1/recordings/{id}/test", get(recorded_test))
         .route("/api/v1/recordings/{id}/{format}", get(download))
+        .route("/api/v1/tests", get(tests))
+        .route("/api/v1/tests/{name}", get(read_test).put(write_test))
+        .route("/api/v1/test/check", post(check_test))
         .route("/api/v1/test", get(test_state))
         .route("/api/v1/test/start", post(start_test))
         .route("/api/v1/test/stop", post(stop_test))

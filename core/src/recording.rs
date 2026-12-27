@@ -461,7 +461,7 @@ fn create(path: &Path) -> io::Result<File> {
     file.write(true).create_new(true).open(path)
 }
 
-fn hash(text: &str) -> String {
+pub(crate) fn hash(text: &str) -> String {
     let hash = Sha256::digest(text.as_bytes());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }

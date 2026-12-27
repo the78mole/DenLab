@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import { parse } from "./quantity";
-import { command, type Instrument } from "./service";
+import { command as toService, type Instrument } from "./service";
 
 /** What the user has entered but not set yet. `null`: nothing. */
 interface Draft {
@@ -23,9 +23,21 @@ export const DraftsContext = createContext<
   [Drafts, Dispatch<SetStateAction<Drafts>>]
 >([{}, () => {}]);
 
+/**
+ * What carries out the commands. The editor for tests puts its own in, so that
+ * nothing in it reaches an instrument.
+ *
+ * @relation(TST-034, scope=function)
+ */
+export const CommandContext =
+  createContext<(...args: Parameters<typeof toService>) => Promise<unknown>>(
+    toService,
+  );
+
 /** Entries and commands for one power supply, the same in every view. */
 export function useSupply({ name, state }: Instrument) {
   const [drafts, setDrafts] = useContext(DraftsContext);
+  const command = useContext(CommandContext);
   const { volt, ampere } = drafts[name] ?? NOTHING;
   const change = (update: (now: Draft) => Partial<Draft>) =>
     setDrafts((all) => {

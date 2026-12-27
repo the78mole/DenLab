@@ -1,0 +1,280 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { App } from "../src/App";
+import type { Test } from "../src/test";
+
+const INSTRUMENT = {
+  name: "supply",
+  class: "PowerSupply",
+  connection: "connected",
+  error: null,
+  info: { manufacturer: "", model: "Simulated", serial_number: "1", output_stays_on: false },
+  limits: { volt: 30, ampere: null, watt: null },
+  state: {
+    time: "2026-12-27T00:00:00Z",
+    output_on: false,
+    set_volt: 1,
+    set_ampere: 1,
+    volt: 0,
+    ampere: 0,
+    watt: 0,
+    regulation: null,
+    tripped: null,
+    controls_locked: false,
+  },
+  warnings: [],
+};
+const TEST: Test = {
+  name: "Board",
+  steps: [
+    {
+      name: "Rises",
+      duration: "30 s",
+      signals: {
+        vin: {
+          type: "dc_supply",
+          hi: "dut.VIN",
+          lo: "dut.GND",
+          events: [
+            { at: "0 s", voltage: "12 V", current_limit: "1 A", output: true },
+            { at: "28 s", current_limit: "0.5 A" },
+          ],
+        },
+        coil: {
+          type: "dc_supply",
+          hi: "second.+",
+          lo: "second.-",
+          events: [{ at: "3 s", voltage: "5 V" }],
+        },
+      },
+      expected: [{ signal: "vin", from: "1 s", to: "2 s", voltage: { min: "11.9 V" } }],
+    },
+  ],
+};
+
+/** Requests other than those that only read. */
+let sent: [string, any][];
+let problem: string | null;
+let live: () => void;
+
+const button = (name: string | RegExp) =>
+  screen.getByRole<HTMLButtonElement>("button", { name });
+const click = (name: string | RegExp) =>
+  act(async () => fireEvent.click(button(name)));
+async function enter(label: string, value: string) {
+  const field = screen.getByLabelText<HTMLInputElement>(label);
+  await act(async () => {
+    fireEvent.change(field, { target: { value } });
+  });
+  await act(async () => {
+    fireEvent.keyDown(field, { key: "Enter" });
+  });
+}
+const device = () => within(screen.getByRole("article", { name: "supply" }));
+const shown = () => device().getByTestId("volt").textContent;
+/** Instruments with an event at the selected time. */
+const signalsShown = () =>
+  within(screen.getByRole("region", { name: "Timeline" }))
+    .queryAllByLabelText(/^Transition of/)
+    .map((select) => select.getAttribute("aria-label")!.split(" ")[2]);
+/** The test that would be saved now. */
+async function saved(): Promise<Test> {
+  await click("Save");
+  return sent.findLast(([name]) => name.startsWith("PUT"))![1].test;
+}
+
+beforeEach(() => {
+  sent = [];
+  problem = null;
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      onmessage?: (message: { data: string }) => void;
+      close() {}
+      constructor() {
+        live = () =>
+          act(() =>
+            this.onmessage!({
+              data: JSON.stringify({ instruments: [INSTRUMENT, { ...INSTRUMENT, name: "second" }], recording: null }),
+            }),
+          );
+      }
+    },
+  );
+  // React Flow needs it, and jsdom does not have it.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("fetch", async (address: URL, options: RequestInit = {}) => {
+    const path = address.pathname.replace("/api/v1/", "");
+    const method = options.method ?? "GET";
+    if (method !== "GET") {
+      const body = options.body ? JSON.parse(String(options.body)) : null;
+      sent.push([`${method} ${path}`, body]);
+      if (path === "test/check") return Response.json({ problem });
+      if (method === "PUT" && body.version === "old") {
+        return Response.json({ error: { message: "changed by somebody" } }, { status: 409 });
+      }
+      return Response.json({ name: "board", version: "2", test: body?.test });
+    }
+    const answers: Record<string, object> = {
+      service: { version: "1", setup: "/lab.yaml", setup_changed: false },
+      setup: {
+        station: { name: "" },
+        adapter: { name: "" },
+        dut: { name: "" },
+        connections: { vin: ["supply.+", "dut.VIN"], ground: ["supply.-", "dut.GND"] },
+      },
+      tests: ["board"],
+      "tests/board": { name: "board", version: "1", test: TEST, problem: null },
+      recordings: {
+        running: null,
+        recordings: [
+          { id: "7", started: "2026-12-27T00:00:00Z", stopped: "2026-12-27T00:01:00Z", size: 1 },
+        ],
+      },
+      "recordings/7/test": { test: TEST, notes: ["OVP had switched off"] },
+    };
+    return Response.json(answers[path]);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function open() {
+  render(<App />);
+  live();
+  await screen.findByText(/lab.yaml/);
+  await click("Tests");
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "board" })));
+  await screen.findByRole("region", { name: "Timeline" });
+}
+
+/** @relation(TST-030, TST-031, TST-032, TST-034, scope=function) */
+test("a ramp is made on the timeline without setting an instrument", async () => {
+  await open();
+  expect(shown()).toBe("12.000");
+  await enter("Time", "10");
+  await act(async () => {
+    fireEvent.pointerDown(screen.getByRole("article", { name: "supply" }));
+  });
+  await click("Hold values of supply here");
+  await enter("Time", "20 s");
+  await act(async () => {
+    fireEvent.change(device().getByLabelText("Voltage in V"), { target: { value: "24" } });
+  });
+  await act(async () => {
+    fireEvent.click(device().getByRole("button", { name: "Set" }));
+  });
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Transition of supply at 20 s"), {
+      target: { value: "linear" },
+    });
+  });
+  // Forwards and backwards, also with the slider.
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Selected time"), { target: { value: "15.04" } });
+  });
+  expect(shown()).toBe("18.000");
+  expect(device().getByText("Ramp until 20 s")).toBeTruthy();
+  await click("Next event");
+  expect(shown()).toBe("24.000");
+  expect(signalsShown()).toEqual(["supply"]);
+  await enter("Time", "25");
+  await act(async () => {
+    fireEvent.click(device().getByRole("button", { name: "Off" }));
+  });
+
+  const { signals, expected } = (await saved()).steps[0]!;
+  expect(signals["vin"]!.events).toEqual([
+    { at: "0 s", voltage: "12 V", current_limit: "1 A", output: true },
+    { at: "10 s", voltage: "12 V", current_limit: "1 A" },
+    { at: "20 s", voltage: "24 V", transition: "linear" },
+    { at: "25 s", output: false },
+    { at: "28 s", current_limit: "0.5 A" },
+  ]);
+  expect(signals["coil"]).toEqual(TEST.steps[0]!.signals["coil"]);
+  // What cannot be edited here stays.
+  expect(expected).toEqual(TEST.steps[0]!.expected);
+  await act(() => new Promise((done) => setTimeout(done, 250)));
+  const commands = new Set(sent.map(([name]) => name));
+  expect([...commands].sort()).toEqual(["POST test/check", "PUT tests/board"]);
+});
+
+/** @relation(TST-033, scope=function) */
+test("all instruments share one timeline", async () => {
+  await open();
+  expect(screen.getAllByRole("article", { name: /supply|second/ })).toHaveLength(2);
+  expect(screen.getAllByRole("slider")).toHaveLength(1);
+  // It stops at the events of all of them.
+  await click("Next event");
+  expect(signalsShown()).toEqual(["second"]);
+});
+
+/** @relation(TST-037, scope=function) */
+test("a double click opens all events of an instrument", async () => {
+  // jsdom has no dialogs.
+  HTMLDialogElement.prototype.show = vi.fn();
+  await open();
+  await act(async () => {
+    fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
+  });
+  const details = within(screen.getByRole("dialog", { hidden: true }));
+  details.getByText("12 V, up to 1 A, output on");
+  details.getByText("up to 0.5 A");
+  details.getByText("1 s to 2 s: at least 11.9 V");
+});
+
+test("problems are shown and changes can be undone", async () => {
+  await open();
+  problem = "step \"Rises\": 90 V is above the limit";
+  await enter("Duration", "0");
+  expect(screen.getByLabelText<HTMLInputElement>("Duration").getAttribute("aria-invalid")).toBe("true");
+  await enter("Duration", "40 s");
+  await screen.findByText(problem);
+  expect(button("Discard changes")).toBeTruthy();
+  await click("Undo");
+  expect(screen.getByLabelText<HTMLInputElement>("Duration").value).toBe("30 s");
+  expect(button("Save").disabled).toBe(true);
+  expect(button("Close")).toBeTruthy();
+});
+
+test("another name saves a new file", async () => {
+  await open();
+  fireEvent.change(screen.getByLabelText("File"), { target: { value: "copy" } });
+  await click("Save");
+  const [path, { version }] = sent.findLast(([name]) => name.startsWith("PUT"))!;
+  expect([path, version]).toEqual(["PUT tests/copy", null]);
+  // The next one is a change of this file.
+  await enter("Name of the step", "Other");
+  await click("Save");
+  expect(sent.findLast(([name]) => name.startsWith("PUT"))![1].version).toBe("2");
+});
+
+/** @relation(TST-005, scope=function) */
+test("a recording becomes a test", async () => {
+  render(<App />);
+  live();
+  await screen.findByText(/lab.yaml/);
+  await click("Recordings");
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Make test of 7" })));
+  await screen.findByText("OVP had switched off");
+  // It is still there after a look at another view.
+  await click("Panels");
+  await click("Tests");
+  expect(button("Discard changes")).toBeTruthy();
+  // Another one does not replace it, and says so.
+  await click("Recordings");
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Make test of 7" })));
+  expect(screen.getByRole("alert").textContent).toContain("Save or discard them first");
+  expect(await saved()).toEqual(TEST);
+});

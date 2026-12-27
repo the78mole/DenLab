@@ -217,7 +217,12 @@ impl Test {
     pub fn read(path: &Path) -> Result<Self, String> {
         let shown = path.display();
         let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
-        serde_yaml_ng::from_str(&text).map_err(|e| format!("{shown}{}", place(e)))
+        Self::parse(&text).map_err(|e| format!("{shown}{e}"))
+    }
+
+    /// The error begins with the line, so that a path can be put before it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        serde_yaml_ng::from_str(text).map_err(place)
     }
 
     /// Checks the sequence, and with a setup the instruments and their limits.

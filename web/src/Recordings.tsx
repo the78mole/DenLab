@@ -71,11 +71,11 @@ interface Entry {
 }
 
 /**
- * All recordings with links to download them.
+ * All recordings with links to download them and to make a test of them.
  *
  * @relation(OPS-006, scope=function)
  */
-export function Recordings() {
+export function Recordings(props: { makeTest: (id: string) => void }) {
   const { answer, error } = useAnswer<{
     running: Recording | null;
     recordings: Entry[];
@@ -98,6 +98,7 @@ export function Recordings() {
           <th>Duration</th>
           <th>Size</th>
           <th>Download</th>
+          <th>Test</th>
         </tr>
       </thead>
       <tbody>
@@ -123,6 +124,17 @@ export function Recordings() {
                   {format.toUpperCase()}
                 </a>
               ))}
+            </td>
+            <td>
+              <button
+                type="button"
+                className="link"
+                aria-label={`Make test of ${id}`}
+                disabled={id === answer.running?.id}
+                onClick={() => props.makeTest(id)}
+              >
+                Make test
+              </button>
             </td>
           </tr>
         ))}

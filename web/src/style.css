@@ -696,3 +696,200 @@ dialog > button {
   display: block;
   margin: 0 0 0.75rem auto;
 }
+
+.files {
+  display: grid;
+  gap: 1rem;
+}
+
+.bar {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.bar > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.bar label {
+  display: grid;
+  font-size: 0.875rem;
+  color: var(--quiet);
+}
+
+.bar input,
+.bar select,
+.timeline input:not([type="range"]),
+.timeline select,
+.events select {
+  min-height: 2.5rem;
+  width: 11rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  background: var(--ground);
+}
+
+.bar select {
+  width: 14rem;
+}
+
+.bar input.short,
+.timeline input.short:not([type="range"]) {
+  width: 5.5rem;
+}
+
+.timeline select,
+.events select {
+  width: auto;
+}
+
+.events td {
+  white-space: nowrap;
+}
+
+.events td:nth-child(2) {
+  white-space: normal;
+}
+
+.bar input[aria-invalid="true"],
+.timeline input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+
+.bar .warning ul {
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+/* Dark in both themes, like the instruments. */
+.timeline {
+  color-scheme: dark;
+  padding: 0.75rem 1.5rem 0.625rem;
+  color: #f4f6f4;
+  background: #1f2524;
+}
+
+.timeline button,
+.timeline select,
+.timeline input:not([type="range"]) {
+  border-color: #6f7a76;
+  color: inherit;
+  background: #2a3130;
+}
+
+.timeline .at {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.timeline .at label,
+.timeline li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.timeline .at ul {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+}
+
+.timeline .track {
+  position: relative;
+  margin-top: 0.5rem;
+}
+
+/* The middle of the thumb moves between half its width from both ends. */
+.timeline .marks,
+.timeline .ticks {
+  position: relative;
+  height: 1.25rem;
+  margin: 0 10px;
+}
+
+.timeline .marks button {
+  position: absolute;
+  top: 0.25rem;
+  width: 0.75rem;
+  min-height: 0.75rem;
+  margin-left: -0.375rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #aab3af;
+  transform: rotate(45deg);
+}
+
+.timeline .marks button[data-chosen="true"] {
+  background: #8ecbff;
+}
+
+.timeline input[type="range"] {
+  display: block;
+  width: 100%;
+  height: 1.5rem;
+  margin: 0;
+  border-radius: 4px;
+  background: #3d4644;
+  appearance: none;
+  cursor: pointer;
+}
+
+.timeline input[type="range"]::-webkit-slider-thumb {
+  width: 20px;
+  height: 1.5rem;
+  border: 0;
+  border-inline: 8px solid transparent;
+  background: #ff8a2b padding-box;
+  appearance: none;
+}
+
+.timeline input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 20px;
+  height: 1.5rem;
+  border: 0;
+  border-inline: 8px solid transparent;
+  border-radius: 0;
+  background: #ff8a2b padding-box;
+}
+
+.timeline .ticks span {
+  position: absolute;
+  font-size: 0.875rem;
+  color: #aab3af;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.events {
+  width: 100%;
+  margin: 0.75rem 0;
+  border-collapse: collapse;
+}
+
+.events th,
+.events td {
+  padding: 0.25rem 0.5rem 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.events tr[aria-current="true"] {
+  font-weight: 600;
+}

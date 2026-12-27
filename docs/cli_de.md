@@ -78,6 +78,32 @@ Gerät ein Bedienfeld:
 - **Record** startet eine [Aufzeichnung](#aufzeichnungen), **Recordings** zeigt
   alle mit Download als CSV und JSON.
 
+### Einen Test bearbeiten
+
+**Tests** zeigt die [Tests](#test-datei) im Ordner `tests` neben der Setup-Datei.
+**New test** beginnt einen leeren, und **Make test** unter **Recordings** macht
+einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleiste:
+
+![Editor für Tests mit dem Prüfplatz und einer Zeitleiste für alle Geräte](images/timeline.png)
+
+- Beim Bearbeiten wird **nichts an einem Gerät eingestellt**.
+- Der Prüfplatz zeigt die Einstellungen zum gewählten Zeitpunkt. Er lässt sich
+  mit dem Schieber, dem Feld **Time**, den Marken oder den Pfeilen ändern, die
+  zum nächsten Ereignis springen.
+- Eine Änderung an einem Gerät wird ein Ereignis zu diesem Zeitpunkt. Die
+  Zeitleiste zeigt die Ereignisse dort und kann sie löschen.
+- **Linear ramp** ändert die Werte gleichmäßig vom letzten Ereignis bis zu
+  diesem. Für eine Rampe von 12 V bei 10 s auf 24 V bei 20 s bei 10 s 12 V
+  einstellen (oder **Hold values** benutzen), dann bei 20 s 24 V, und dort
+  **Linear ramp** wählen.
+- Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt und
+  seine Erwartungswerte. Diese lassen sich bisher nur in der Datei ändern.
+- DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
+  und sagt, warum er nicht laufen kann. Die Treiber prüfen noch keine Werte.
+- **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.
+  Kommentare in der Datei gehen verloren. Hat jemand anderes die Datei geändert,
+  hilft Speichern unter anderem Namen.
+
 ## Aufzeichnungen
 
 ```sh
@@ -302,8 +328,12 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
+| `GET /api/v1/recordings/ID/test` | ein Test aus der Aufzeichnung, und was er nicht enthält |
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl |
+| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann |
+| `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
+| `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
 | `GET /api/v1/live` | WebSocket: sendet alle Geräte, die laufende Aufzeichnung und den Test nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |

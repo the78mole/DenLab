@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use denlab_core::mock::{self, Instrument};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 
 const ONE: &str = "instruments:
@@ -176,9 +176,22 @@ impl Lab {
 
     /// Reads an address and returns status line, headers and content.
     fn get(&self, path: &str) -> String {
+        self.request("GET", path, "")
+    }
+
+    /// Sends JSON and returns the same as `get`.
+    fn send(&self, method: &str, path: &str, body: &Value) -> String {
+        self.request(method, path, &body.to_string())
+    }
+
+    fn request(&self, method: &str, path: &str, body: &str) -> String {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{}", self.port);
-        let request = format!("GET {path} HTTP/1.1\r\n{host}\r\nConnection: close\r\n\r\n");
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            self.port,
+            body.len()
+        );
         stream.write_all(request.as_bytes()).unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
@@ -473,10 +486,18 @@ fn recording_becomes_a_test() {
     let lab = Lab::new(&format!(
         "{ONE}connections: {{vin: [supply.+, dut.VIN], ground: [supply.-, dut.GND]}}\n"
     ));
-    lab.ok(&["record", "start"]);
+    let recording = lab.ok(&["record", "start"]);
     lab.switch_on(&["supply"]);
     lab.ok(&["off", "supply"]);
+    let id = recording["id"].as_str().unwrap();
+    let web_ui = || lab.get(&format!("/api/v1/recordings/{id}/test"));
+    assert!(web_ui().contains("still running"), "{}", web_ui());
     lab.ok(&["record", "stop"]);
+    assert!(
+        web_ui().contains(r#""name":"Recorded session""#),
+        "{}",
+        web_ui()
+    );
     lab.ok(&["stop"]);
     let file = lab.directory.path().join("test.yaml");
     let file = file.to_str().unwrap();
@@ -562,6 +583,42 @@ impl Lab {
         assert_eq!(run["progress"], "aborted");
         run["error"].as_str().unwrap().into()
     }
+}
+
+/// @relation(TST-030, TST-034, scope=function)
+#[test]
+fn web_ui_reads_checks_and_writes_tests() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let json = |answer: String| -> Value {
+        serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    assert_eq!(json(lab.get("/api/v1/tests")), json!([]));
+    let folder = lab.directory.path().join("tests");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::rename(lab.test_file("1 s"), folder.join("both.yaml")).unwrap();
+    assert_eq!(json(lab.get("/api/v1/tests")), json!(["both"]));
+
+    let mut stored = json(lab.get("/api/v1/tests/both"));
+    assert_eq!(stored["problem"], Value::Null);
+    let test = &mut stored["test"];
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "13 V".into();
+    let checked = json(lab.send("POST", "/api/v1/test/check", test));
+    let problem = checked["problem"].as_str().unwrap();
+    assert!(problem.contains("above the limit of 12 V"), "{problem}");
+    // It can be saved and changed later, but it does not run.
+    let changed = json!({"version": stored["version"], "test": stored["test"]});
+    let answer = json(lab.send("PUT", "/api/v1/tests/both", &changed));
+    assert_eq!(answer["problem"], problem);
+    let text = std::fs::read_to_string(folder.join("both.yaml")).unwrap();
+    assert!(text.contains("voltage: 13 V"), "{text}");
+    // Somebody else has changed it since then.
+    std::fs::write(folder.join("both.yaml"), text + "# mine\n").unwrap();
+    let answer = lab.send("PUT", "/api/v1/tests/both", &changed);
+    assert!(answer.contains("changed by somebody else"), "{answer}");
+    let answer = lab.get("/api/v1/tests/..%2Fdenlab");
+    assert!(answer.contains("name of a test"), "{answer}");
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
 }
 
 /// @relation(TST-006, TST-032, scope=function)
