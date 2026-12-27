@@ -83,6 +83,10 @@ pub trait PowerSupply: Sized + Send + 'static {
     ) -> Outcome<()>;
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
+    /// Resistance at the output from now on, only for simulated instruments.
+    fn simulate(&mut self, _load_ohm: Option<f64>) -> Outcome<()> {
+        Err(Failure::Refused("the instrument is not simulated".into()))
+    }
 }
 
 /// Compares set values with the ones read back from the instrument.
@@ -125,6 +129,7 @@ fn carry_out<T: PowerSupply>(device: &mut T, request: Request) -> Outcome<pb::Po
         }
         Request::SwitchOff(_) => device.switch(false)?,
         Request::Release(_) | Request::Stop(_) => device.release()?,
+        Request::Simulate(simulate) => device.simulate(simulate.load_ohm)?,
         _ => return Err(Failure::Refused("unknown request".into())),
     }
     device.read()

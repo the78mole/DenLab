@@ -10,8 +10,8 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::setup::{place, Limits, Setup};
-use crate::units::{Ampere, Second, Volt};
+use crate::setup::{place, stated, Limits, Setup};
+use crate::units::{Ampere, Ohm, Second, Volt};
 
 /// Test for DenLab, in YAML or JSON. It names no commands of instruments, so
 /// it also runs with other ones.
@@ -38,6 +38,85 @@ pub struct Step {
     #[serde(deserialize_with = "unique_signals")]
     #[schemars(extend("minProperties" = 1))]
     pub signals: BTreeMap<String, Signal>,
+    /// What is measured if the device under test is good.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expected: Vec<Expected>,
+    /// How the device under test behaves in a simulation, by name. An empty
+    /// one says that nothing is connected. Without a model, a simulation does
+    /// not evaluate the expected values.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "BTreeMap<String, Model>")]
+    pub model: Option<BTreeMap<String, Model>>,
+}
+
+/// Limits for everything that is measured at a signal in a part of the step.
+///
+/// @relation(TST-001, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Expected {
+    /// Name of a signal of this step.
+    pub signal: String,
+    /// Beginning in the step. Leave time for the values to settle.
+    pub from: Second,
+    /// End in the step.
+    pub to: Second,
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voltage: Option<Range<Volt>>,
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub current: Option<Range<Ampere>>,
+}
+
+/// Lowest and highest value that is good. At least one of them.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Range<T> {
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub min: Option<T>,
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max: Option<T>,
+}
+
+/// Part of the device under test in a simulation, between two terminals. The
+/// names come from STD (IEEE 1641).
+///
+/// @relation(TST-011, TST-012, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Model {
+    #[serde(rename = "type")]
+    pub kind: ModelKind,
+    /// The same terminals as those of a signal.
+    pub hi: String,
+    pub lo: String,
+    pub resistance: Ohm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelKind {
+    /// A resistor.
+    Load,
 }
 
 /// A signal between two terminals. The names `hi` and `lo` come from STD
@@ -176,7 +255,66 @@ impl Step {
             let limits = &setup.instruments[instrument].limits;
             signal.check(self.duration, limits).map_err(error)?;
         }
+        for expected in &self.expected {
+            expected
+                .check(self)
+                .map_err(|e| format!("expected value for \"{}\": {e}", expected.signal))?;
+        }
+        let mut places = Vec::new();
+        for (name, model) in self.model.iter().flatten() {
+            let error = |e| {
+                Err(format!(
+                    "model \"{name}\": {e} {} and {}",
+                    model.hi, model.lo
+                ))
+            };
+            let mut signals = self.signals.values();
+            if !signals.any(|s| s.hi == model.hi && s.lo == model.lo) {
+                return error("the step has no signal at");
+            }
+            if places.contains(&(&model.hi, &model.lo)) {
+                return error("there is already another one at");
+            }
+            places.push((&model.hi, &model.lo));
+        }
         Ok(())
+    }
+
+    /// The resistance that the model has at a signal.
+    pub fn load(&self, signal: &Signal) -> Option<f64> {
+        let mut models = self.model.iter().flat_map(BTreeMap::values);
+        models
+            .find(|model| model.hi == signal.hi && model.lo == signal.lo)
+            .map(|model| model.resistance.0)
+    }
+}
+
+impl Expected {
+    fn check(&self, step: &Step) -> Result<(), String> {
+        if !step.signals.contains_key(&self.signal) {
+            return Err("the step has no such signal".into());
+        }
+        if self.from >= self.to {
+            return Err("\"from\" must be before \"to\"".into());
+        }
+        if self.to > step.duration {
+            return Err(format!("the step ends at {}", step.duration));
+        }
+        if self.voltage.is_none() && self.current.is_none() {
+            return Err("\"voltage\", \"current\" or both must be stated".into());
+        }
+        self.voltage.iter().try_for_each(Range::check)?;
+        self.current.iter().try_for_each(Range::check)
+    }
+}
+
+impl<T: PartialOrd + fmt::Display> Range<T> {
+    fn check(&self) -> Result<(), String> {
+        match (&self.min, &self.max) {
+            (None, None) => Err("\"min\", \"max\" or both must be stated".into()),
+            (Some(min), Some(max)) if min > max => Err(format!("{min} is more than {max}")),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -375,6 +513,8 @@ connections:
                 name: "One".into(),
                 duration: Second(30.0),
                 signals: signals.collect(),
+                expected: vec![],
+                model: None,
             }],
         }
         .check(&Setup::parse(SETUP).unwrap())
@@ -474,6 +614,64 @@ connections:
         }
     }
 
+    /// @relation(TST-001, TST-011, TST-012, scope=function)
+    #[test]
+    fn expected_values_and_model_belong_to_a_signal() {
+        let checked = |more: &str| {
+            let text = format!(
+                "name: a\nsteps:\n- {{name: b, duration: 30 s, signals: {{vin: {{type: dc_supply, \
+                 hi: dut.VIN, lo: dut.GND, events: [{RAMP}]}}}}, {more}}}"
+            );
+            let test: Test = serde_yaml_ng::from_str(&text).map_err(|e| e.to_string())?;
+            test.check(&Setup::parse(SETUP).unwrap())?;
+            Ok::<_, String>(test.steps[0].load(&test.steps[0].signals["vin"]))
+        };
+        let load = "{type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}";
+        let expected = "signal: vin, from: 1 s, to: 2 s";
+        assert_eq!(
+            checked(&format!(
+                "model: {{relay: {load}}}, expected: [{{{expected}, current: {{max: 1 A}}}}]"
+            )),
+            Ok(Some(48.0))
+        );
+        assert_eq!(checked("model: {}"), Ok(None));
+        for (more, reason) in [
+            (
+                "expected: [{signal: a, from: 1 s, to: 2 s, voltage: {min: 1 V}}]".into(),
+                "no such signal",
+            ),
+            (
+                "expected: [{signal: vin, from: 2 s, to: 2 s, voltage: {min: 1 V}}]".into(),
+                "before",
+            ),
+            (
+                "expected: [{signal: vin, from: 2 s, to: 31 s, voltage: {min: 1 V}}]".into(),
+                "ends at 30 s",
+            ),
+            (format!("expected: [{{{expected}}}]"), "must be stated"),
+            (
+                format!("expected: [{{{expected}, voltage: {{}}}}]"),
+                "must be stated",
+            ),
+            (
+                format!("expected: [{{{expected}, voltage: {{min: }}}}]"),
+                "invalid type",
+            ),
+            (
+                format!("expected: [{{{expected}, voltage: {{min: 2 V, max: 1 V}}}}]"),
+                "more than",
+            ),
+            (format!("model: {{a: {load}, b: {load}}}"), "another one"),
+            (
+                format!("model: {{a: {}}}", load.replace("VIN", "COIL")),
+                "no signal at dut.COIL",
+            ),
+        ] {
+            let error = checked(&more).unwrap_err();
+            assert!(error.contains(reason), "{error} instead of {reason}");
+        }
+    }
+
     #[test]
     fn error_names_the_line() {
         let directory = tempfile::tempdir().unwrap();
@@ -504,6 +702,8 @@ connections:
                 name: "yes".into(),
                 duration: Second(0.25),
                 signals: [("on".to_string(), signal(RAMP))].into(),
+                expected: vec![],
+                model: Some(BTreeMap::new()),
             }],
         };
         let text = test.yaml(&["first\nsteps: []".into()]);

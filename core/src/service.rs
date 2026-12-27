@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
@@ -49,6 +49,9 @@ const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// A driver that stops reading fills its queue. Sending must not wait for it.
 const SEND_TIMEOUT: Duration = Duration::from_millis(50);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// A test reads its measurements about as often as they are taken.
+const MEASUREMENTS_WAITING: usize = 1000;
 
 /// Kind of an error. It determines the exit code of the command (OPS-002).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,7 +152,7 @@ pub struct State {
     /// @relation(INS-012, scope=line)
     pub controls_locked: bool,
     #[serde(skip)]
-    time_ns: u64,
+    pub(crate) time_ns: u64,
 }
 
 impl State {
@@ -267,6 +270,8 @@ struct Instrument {
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
     recorder: Arc<Recorder>,
+    /// For a test that evaluates the measurements.
+    measured: broadcast::Sender<State>,
 }
 
 #[derive(Default)]
@@ -301,6 +306,8 @@ impl Instrument {
         }
         view.warnings = self.config.limits.warnings(&state);
         self.recorder.measurement(&self.name, state.time_ns, &state);
+        // An error only means that nobody needs it.
+        let _ = self.measured.send(state.clone());
         view.state = Some(state);
     }
 
@@ -381,6 +388,7 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
+                    measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
                 (name.clone(), Arc::new(instrument))
             })
@@ -1145,6 +1153,28 @@ impl Service {
     /// What is known now, without waiting.
     pub(crate) fn view_of(&self, name: &str) -> InstrumentView {
         self.instruments[name].view()
+    }
+
+    /// The measurements of an instrument from now on.
+    pub(crate) fn measurements(&self, name: &str) -> broadcast::Receiver<State> {
+        self.instruments[name].measured.subscribe()
+    }
+
+    /// Time on the clock of the measurements.
+    pub(crate) fn now_ns(&self) -> u64 {
+        self.clock.now()
+    }
+
+    /// What is connected to a simulated instrument from now on.
+    ///
+    /// @relation(TST-016, scope=function)
+    pub(crate) async fn simulate(&self, name: &str, load_ohm: Option<f64>) -> Result<()> {
+        let instrument = self.instrument(name)?;
+        let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        let simulate = Request::Simulate(pb::Simulate { load_ohm });
+        self.command_to(instrument, &token, simulate).await?;
+        Ok(())
     }
 
     /// Switches off one instrument for a test, without aborting the test.

@@ -589,6 +589,57 @@ fn test_runs_with_simulated_instruments() {
     assert!(error.contains("above the limit of 12 V"), "{error}");
 }
 
+/// @relation(TST-001, TST-011, TST-012, TST-014, TST-015, TST-016, scope=function)
+#[test]
+fn test_compares_measurements_with_expected_values() {
+    let setup = TWO_CONNECTED.replace(
+        "limits: {voltage: 12 V}",
+        "limits: {voltage: 12 V}, simulation: {load: 5 Ohm}",
+    );
+    let lab = Lab::new(&setup);
+    lab.ok(&["status"]);
+    let file = lab.directory.path().join("test.yaml");
+    let run = |code: i32, model: &str, highest: &str| -> Value {
+        let text = format!(
+            "name: Load\nsteps:\n- name: On\n  duration: 1 s\n  signals:\n    a: {{type: dc_supply, \
+             hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 5 V, current_limit: 2 A, output: true}}]}}\n  \
+             expected:\n  - {{signal: a, from: 400 ms, to: 900 ms, voltage: {{min: 4.9 V}}, \
+             current: {{min: 450 mA, max: {highest}}}}}\n  {model}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        let output = lab.run(&["--json", "test", "run", file.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let load = "model: {relay: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}";
+
+    let passed = run(0, load, "550 mA");
+    assert_eq!(passed["verdict"], "passed", "{passed}");
+    assert_eq!(passed["checks"][0]["quantity"], "voltage");
+    let current = &passed["checks"][1];
+    assert_eq!(current["highest"], 0.5);
+    assert_eq!(current["mode"], "simulation");
+    assert!(current["measurements"].as_u64().unwrap() >= 2, "{current}");
+
+    let failed = run(7, load, "460 mA");
+    assert_eq!(failed["verdict"], "failed", "{failed}");
+    assert_eq!(failed["checks"][0]["verdict"], "passed");
+    assert_eq!(failed["checks"][1]["verdict"], "failed");
+    // An empty model: nothing is connected.
+    assert_eq!(run(7, "model: {}", "1 A")["checks"][1]["highest"], 0.0);
+
+    // Without a model, nothing can pass or fail. The setup says 5 Ohm.
+    let dry = run(0, "", "550 mA");
+    assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
+    assert_eq!(dry["checks"][1]["mode"], "dry_run");
+    assert_eq!(dry["checks"][1]["highest"], 1.0);
+    // That also applies after a test with a model.
+    run(0, load, "550 mA");
+    lab.ok(&["on", "first"]);
+    let view = lab.ok(&["measure", "first"]);
+    assert_eq!(view["state"]["ampere"], 1.0);
+}
+
 /// @relation(TST-008, scope=function)
 #[test]
 fn test_with_an_error_switches_off() {

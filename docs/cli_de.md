@@ -126,6 +126,7 @@ Dateien aber löschen.
 | 4 | von DenLab abgelehnt, zum Beispiel wegen eines Limits |
 | 5 | vom Gerät nicht ausgeführt, oder sein Zustand ist unbekannt |
 | 6 | der Dienst startet nicht, antwortet nicht oder läuft mit einem anderen Aufbau |
+| 7 | ein Test ist gelaufen, aber ein Messwert war nicht wie erwartet |
 
 Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
 Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
@@ -191,8 +192,8 @@ nach `denlab stop`.
 ## Test-Datei
 
 > [!NOTE]
-> Tests laufen bisher nur mit simulierten Geräten, und DenLab wertet Messwerte noch
-> nicht aus. Das Format kann sich noch ändern.
+> Tests laufen bisher nur mit simulierten Geräten. Das Format kann sich noch
+> ändern.
 
 Ein Test beschreibt Signale an den Anschlüssen des Prüflings, keine Befehle für
 ein Gerät. Er ist YAML oder JSON, beschrieben durch
@@ -213,6 +214,10 @@ steps:
           - {at: 10 s, voltage: 12 V}
           - {at: 20 s, voltage: 24 V, transition: linear}
           - {at: 25 s, output: false}
+    expected:
+      - {signal: eingang, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
+    model:
+      platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
 ```
 
 - **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
@@ -222,6 +227,13 @@ steps:
   bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
   gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
   Spannung von 12 V bei 10 s auf 24 V bei 20 s.
+- **Erwartungswerte:** Jede Messung zwischen `from` und `to` muss zwischen `min`
+  und `max` liegen, und es muss mindestens eine geben. Die Spannung ist die am
+  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind.
+- **Modell:** beschreibt, wie sich der Prüfling in einer Simulation verhält, bisher
+  als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
+  Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
+  Erwartungswerte aber nicht. Es leitet sie nie aus dem Modell ab.
 - **Schritte** beginnen mit abgeschalteten Ausgängen, und an ihrem Ende werden
   alle abgeschaltet.
 
@@ -238,8 +250,10 @@ JSON kennt keine Kommentare, dort wird es nur angezeigt.
 ### Einen Test ausführen
 
 `denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
-beendet ihn. Der Exit-Code ist 0, wenn alle Schritte gelaufen sind, und 5, wenn
-der Test abgebrochen wurde. Jedes Gerät des Tests muss den Treiber `simulated`
+beendet ihn. Das Ergebnis nennt zu jedem Erwartungswert, was gemessen wurde, und
+ob das eine Simulation oder ein Trockenlauf war. Der Exit-Code ist 0, wenn nichts
+falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5, wenn der Test
+abgebrochen wurde. Jedes Gerät des Tests muss den Treiber `simulated`
 haben, und sein Ausgang muss am Anfang aus sein.
 
 - Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.

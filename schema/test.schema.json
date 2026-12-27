@@ -73,6 +73,50 @@
         "at"
       ]
     },
+    "Expected": {
+      "description": "Limits for everything that is measured at a signal in a part of the step.\n\n@relation(TST-001, scope=class)",
+      "type": "object",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Range2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "description": "Beginning in the step. Leave time for the values to settle.",
+          "$ref": "#/$defs/Second"
+        },
+        "signal": {
+          "description": "Name of a signal of this step.",
+          "type": "string"
+        },
+        "to": {
+          "description": "End in the step.",
+          "$ref": "#/$defs/Second"
+        },
+        "voltage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Range"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "signal",
+        "from",
+        "to"
+      ]
+    },
     "Kind": {
       "oneOf": [
         {
@@ -81,6 +125,100 @@
           "const": "dc_supply"
         }
       ]
+    },
+    "Model": {
+      "description": "Part of the device under test in a simulation, between two terminals. The\nnames come from STD (IEEE 1641).\n\n@relation(TST-011, TST-012, scope=class)",
+      "type": "object",
+      "properties": {
+        "hi": {
+          "description": "The same terminals as those of a signal.",
+          "type": "string"
+        },
+        "lo": {
+          "type": "string"
+        },
+        "resistance": {
+          "$ref": "#/$defs/Ohm"
+        },
+        "type": {
+          "$ref": "#/$defs/ModelKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "hi",
+        "lo",
+        "resistance"
+      ]
+    },
+    "ModelKind": {
+      "oneOf": [
+        {
+          "description": "A resistor.",
+          "type": "string",
+          "const": "load"
+        }
+      ]
+    },
+    "Ohm": {
+      "description": "Value with the unit Ohm, such as \"10 Ohm\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?Ohm\\s*$"
+    },
+    "Range": {
+      "description": "Lowest and highest value that is good. At least one of them.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Volt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Volt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Range2": {
+      "description": "Lowest and highest value that is good. At least one of them.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ampere"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ampere"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Second": {
       "description": "Value with the unit s, such as \"10 s\"",
@@ -133,6 +271,20 @@
         "duration": {
           "description": "At its end, the outputs of all signals are switched off.",
           "$ref": "#/$defs/Second"
+        },
+        "expected": {
+          "description": "What is measured if the device under test is good.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Expected"
+          }
+        },
+        "model": {
+          "description": "How the device under test behaves in a simulation, by name. An empty\none says that nothing is connected. Without a model, a simulation does\nnot evaluate the expected values.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Model"
+          }
         },
         "name": {
           "description": "Name to show, such as \"Input voltage rises\".",
