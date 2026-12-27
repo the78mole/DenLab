@@ -230,7 +230,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Capabilities of an instrument
 STATEMENT: >>>
-The description of an instrument must state which signals it can generate and measure, with their ranges. It must also state the resolution and the accuracy, as far as they are known.
+The description of an instrument must state which signals it can generate and measure, with their ranges. It must also state the resolution and the accuracy, or state that they are unknown. An unknown accuracy must not count as sufficient if a test requires a certain accuracy.
 <<<
 RATIONALE: >>>
 Without the accuracy, DenLab cannot tell whether an instrument is good enough for a measurement. The capabilities in ATML contain these values too.
@@ -241,7 +241,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Fähigkeiten eines Geräts
 
-Aussage: Die Beschreibung eines Geräts muss angeben, welche Signale es in welchen Bereichen erzeugen und messen kann. Sie muss auch die Auflösung und die Genauigkeit angeben, soweit sie bekannt sind.
+Aussage: Die Beschreibung eines Geräts muss angeben, welche Signale es in welchen Bereichen erzeugen und messen kann. Sie muss auch die Auflösung und die Genauigkeit angeben oder angeben, dass sie unbekannt sind. Eine unbekannte Genauigkeit darf nicht als ausreichend gelten, wenn ein Test eine bestimmte Genauigkeit verlangt.
 
 Begründung: Ohne die Genauigkeit kann DenLab nicht erkennen, ob ein Gerät für eine Messung gut genug ist. Auch die Fähigkeiten in ATML enthalten diese Werte.
 
@@ -414,7 +414,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Edition of the standards
 STATEMENT: >>>
-The export must follow the latest editions of the standards that can be used together in one export. This also applies to an edition that the IEEE lists as inactive, if there is no newer one that fits. The documentation must name the editions.
+The export must follow the latest editions of the standards that can be used together in one export. This also applies to an edition that the IEEE lists as inactive, if there is no newer one that fits. The documentation must name one fixed set of editions. If editions do not fit together, the edition that the schema of the exported document requires takes precedence.
 <<<
 RATIONALE: >>>
 The latest edition of every single standard does not always fit the others. The schema of the test description of 2017 (IEEE 1671.1) only accepts signals according to the edition of 2010 of IEEE 1641 or an older one, although there is an edition of 2022. Several parts of ATML are listed as inactive without a successor.
@@ -425,7 +425,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Ausgabe der Normen
 
-Aussage: Der Export muss den neuesten Ausgaben der Normen folgen, die sich in einem Export gemeinsam verwenden lassen. Das gilt auch für eine Ausgabe, die die IEEE als inaktiv führt, wenn es keine neuere passende gibt. Die Dokumentation muss die Ausgaben nennen.
+Aussage: Der Export muss den neuesten Ausgaben der Normen folgen, die sich in einem Export gemeinsam verwenden lassen. Das gilt auch für eine Ausgabe, die die IEEE als inaktiv führt, wenn es keine neuere passende gibt. Die Dokumentation muss einen festen Satz von Ausgaben nennen. Passen Ausgaben nicht zusammen, hat die Ausgabe Vorrang, die das Schema des exportierten Dokuments verlangt.
 
 Begründung: Die neueste Ausgabe jeder einzelnen Norm passt nicht immer zu den anderen. Das Schema der Testbeschreibung von 2017 (IEEE 1671.1) nimmt nur Signale nach der Ausgabe 2010 von IEEE 1641 oder einer älteren an, obwohl es eine Ausgabe von 2022 gibt. Mehrere Teile von ATML werden ohne Nachfolger als inaktiv geführt.
 
@@ -442,10 +442,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Report what cannot be exported
 STATEMENT: >>>
-If a part of a definition cannot be represented in STD or ATML, the export must report this part instead of omitting it silently. The export may additionally contain this part as an extension of its own, as far as the standard allows extensions there. An extension must be documented and have a schema.
+If a part of a definition cannot be represented in STD or ATML, the export must report this part instead of omitting it silently. The export may additionally contain this part as an extension of its own, as far as the standard allows extensions there. An extension must be documented and have a schema. If the part is a protective limit, the standard part of the export must contain a limit that is at least as strict. If that is not possible, the export must fail.
 <<<
 RATIONALE: >>>
-ATML allows extensions with a schema and documentation of their own, and other programs can skip them. Examples are outputs that only switch together ([LINK: SAF-017]) and separate limits for the two directions of the current ([LINK: INS-022]).
+ATML allows extensions with a schema and documentation of their own, and other programs can skip them. A limit that is only in an extension would therefore not protect anything there. Examples are outputs that only switch together ([LINK: SAF-017]) and separate limits for the two directions of the current ([LINK: INS-022]).
 <<<
 COMMENT: >>>
 [Claude] Proposal by Claude of 23.12.2026, extended on 27.12.2026 after a comparison with the texts of the standards. Entered at the request of the78mole, the details are not agreed yet.
@@ -453,9 +453,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Nicht Exportierbares melden
 
-Aussage: Lässt sich ein Teil einer Definition in STD oder ATML nicht abbilden, muss der Export diesen Teil melden, statt ihn stillschweigend wegzulassen. Der Export darf diesen Teil zusätzlich als eigene Erweiterung enthalten, soweit die Norm dort Erweiterungen zulässt. Eine Erweiterung muss dokumentiert sein und ein Schema haben.
+Aussage: Lässt sich ein Teil einer Definition in STD oder ATML nicht abbilden, muss der Export diesen Teil melden, statt ihn stillschweigend wegzulassen. Der Export darf diesen Teil zusätzlich als eigene Erweiterung enthalten, soweit die Norm dort Erweiterungen zulässt. Eine Erweiterung muss dokumentiert sein und ein Schema haben. Ist der Teil ein schützender Grenzwert, muss der genormte Teil des Exports einen mindestens ebenso strengen Grenzwert enthalten. Ist das nicht möglich, muss der Export fehlschlagen.
 
-Begründung: ATML erlaubt Erweiterungen mit eigenem Schema und eigener Dokumentation, und andere Programme können sie überspringen. Beispiele sind Ausgänge, die sich nur gemeinsam schalten lassen ([LINK: SAF-017]), und getrennte Grenzen für die beiden Richtungen des Stroms ([LINK: INS-022]).
+Begründung: ATML erlaubt Erweiterungen mit eigenem Schema und eigener Dokumentation, und andere Programme können sie überspringen. Ein Grenzwert, der nur in einer Erweiterung steht, würde dort also nichts schützen. Beispiele sind Ausgänge, die sich nur gemeinsam schalten lassen ([LINK: SAF-017]), und getrennte Grenzen für die beiden Richtungen des Stroms ([LINK: INS-022]).
 
 Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, am 27.12.2026 nach einem Abgleich mit den Normtexten ergänzt. Auf Wunsch von the78mole eingetragen, Einzelheiten noch nicht abgestimmt.
 <<<
