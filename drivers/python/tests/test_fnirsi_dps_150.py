@@ -71,6 +71,12 @@ def test_only_values_that_the_supply_allows_are_set(instrument):
             driver.set(*values)
     state = driver.read()
     assert (round(state.set_volt, 3), round(state.set_ampere, 3)) == (20.0, 5.1)
+    # The buttons stay unlocked.
+    driver.release()
+    with pytest.raises(Refused, match="can reach"):
+        driver.set(20.1, None)
+    time.sleep(0.05)
+    assert not instrument.session
     instrument.supply = 12.0
     time.sleep(0.01)
     driver.read()

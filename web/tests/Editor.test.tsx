@@ -306,9 +306,11 @@ test("problems are shown and changes can be undone", async () => {
 // @relation(TST-035, scope=function)
 test("instruments whose driver cannot check values are shown", async () => {
   await open();
+  expect(screen.queryByText(/The values are checked/)).toBeNull();
   await screen.findByText(/The values are checked/);
   unchecked = ["supply"];
   await enter("Duration", "40 s");
+  expect(screen.queryByText(/The values are checked/)).toBeNull();
   await screen.findByText(/not whether these instruments accept the values: supply/);
   expect(button("Save").disabled).toBe(false);
 });

@@ -336,7 +336,7 @@ and watts.
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
-| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers |
+| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers; the drivers are only asked if nothing else is wrong |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |

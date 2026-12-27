@@ -278,6 +278,8 @@ struct Instrument {
     recorder: Arc<Recorder>,
     /// The driver can check set values.
     checks_values: AtomicBool,
+    /// Held while it does, so that there is only one more process.
+    checking: tokio::sync::Mutex<()>,
     /// For a test that evaluates the measurements.
     measured: broadcast::Sender<State>,
 }
@@ -398,6 +400,7 @@ impl Service {
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
                     checks_values: AtomicBool::new(false),
+                    checking: tokio::sync::Mutex::default(),
                     measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
                 (name.clone(), Arc::new(instrument))
@@ -524,6 +527,7 @@ impl Service {
             sleep(Duration::from_millis(10)).await;
         }
         let run = async {
+            let _one = instrument.checking.lock().await;
             let mut child = self
                 .command(instrument, "check")?
                 .stdin(Stdio::piped())
@@ -534,7 +538,11 @@ impl Service {
             let write = async move { input.write_all(&values).await };
             let (written, output) = tokio::join!(write, child.wait_with_output());
             written?;
-            let reasons: Vec<Option<String>> = serde_json::from_slice(&output?.stdout)?;
+            let output = output?;
+            if !output.status.success() {
+                return Err(std::io::Error::other(output.status.to_string()));
+            }
+            let reasons: Vec<Option<String>> = serde_json::from_slice(&output.stdout)?;
             std::io::Result::Ok(reasons)
         };
         let problem = match timeout(CHECK_TIMEOUT, run).await {

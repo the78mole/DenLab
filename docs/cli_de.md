@@ -348,7 +348,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
-| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben |
+| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |

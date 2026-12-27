@@ -378,7 +378,7 @@ function Bar(props: {
 }) {
   const { editor, open, step, editStep, real } = props;
   const { test } = open;
-  const { problem, unchecked } = useCheck(test);
+  const { problem, unchecked, checked } = useCheck(test);
   /** The test for which the question about real instruments is shown. */
   const [asked, setAsked] = useState<Test | null>(null);
   async function run() {
@@ -530,9 +530,11 @@ function Bar(props: {
       <p role="status" className={problem ? "warning" : "note"}>
         {problem ??
           `Editing: nothing is set on the instruments. ${
-            unchecked.length
-              ? `The limits of the setup are checked, but not whether these instruments accept the values: ${unchecked.join(", ")}.`
-              : "The values are checked."
+            checked !== test
+              ? "" // The check is still running.
+              : unchecked.length
+                ? `The limits of the setup are checked, but not whether these instruments accept the values: ${unchecked.join(", ")}.`
+                : "The values are checked."
           }`}
       </p>
     </section>
@@ -546,13 +548,22 @@ interface Check {
   unchecked: string[];
 }
 
+interface Checked extends Check {
+  /** The test that this is about. It is an older one while the check runs. */
+  checked: Test | null;
+}
+
 /**
  * Lets the service check the test after every change.
  *
  * @relation(TST-034, TST-035, scope=function)
  */
-function useCheck(test: Test): Check {
-  const [check, setCheck] = useState<Check>({ problem: null, unchecked: [] });
+function useCheck(test: Test): Checked {
+  const [check, setCheck] = useState<Checked>({
+    problem: null,
+    unchecked: [],
+    checked: null,
+  });
   useEffect(() => {
     let ended = false;
     const timer = setTimeout(async () => {
@@ -563,7 +574,7 @@ function useCheck(test: Test): Check {
         const problem = `The test is not checked. ${(reason as Error).message}`;
         check = { problem, unchecked: [] };
       }
-      if (!ended) setCheck(check);
+      if (!ended) setCheck({ ...check, checked: test });
     }, 200);
     return () => {
       ended = true;

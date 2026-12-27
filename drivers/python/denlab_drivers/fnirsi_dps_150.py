@@ -151,10 +151,12 @@ class Dps150(driver.PowerSupply):
 
         @relation(INS-016, scope=function)
         """
-        self._open_session()
         if self._highest is None:
+            self._open_session()
             self._read()
+        # Before the session, which locks the buttons.
         self._check(volt, ampere, self._highest, "that the instrument can reach with its supply")
+        self._open_session()
         self._set_floats([(SET_VOLT, 4, 0.006, volt), (SET_AMPERE, 8, 0.0006, ampere)])
 
     def set_protection(self, volt: float | None, ampere: float | None, watt: float | None) -> None:
