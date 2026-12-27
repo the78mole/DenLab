@@ -74,6 +74,29 @@ double click opens all settings. **Panels** shows a panel for every instrument:
 - **Record** starts a [recording](#recordings), **Recordings** lists all of them
   with downloads as CSV and JSON.
 
+### Editing a test
+
+**Tests** lists the [tests](#test-file) in the folder `tests` next to the setup
+file. **New test** starts an empty one, and **Make test** under **Recordings**
+makes one of a recording. A test opens as a test bench with a timeline:
+
+![Editor for tests with the test bench and one timeline for all instruments](images/timeline.png)
+
+- **Nothing is set on an instrument** while a test is edited.
+- The bench shows the settings at the selected time. Move it with the slider, the
+  field **Time**, the marks or the arrows, which go to the next event.
+- A change on an instrument becomes an event at this time. The timeline shows
+  the events there, and deletes them.
+- **Linear ramp** changes the values evenly from the last event to this one. For
+  a ramp from 12 V at 10 s to 24 V at 20 s, set 12 V at 10 s (or use **Hold
+  values**), then 24 V at 20 s, and choose **Linear ramp** there.
+- A double click on an instrument shows all its events in this step and its
+  expected values, which can so far only be changed in the file.
+- DenLab checks the test against the setup and its limits after every change and
+  says why it cannot run. The drivers do not check values yet.
+- **Save** writes the file, also if the test cannot run yet. Comments in the file
+  are lost. If somebody else has changed the file, save under another name.
+
 ## Recordings
 
 ```sh
@@ -293,8 +316,12 @@ and watts.
 | `GET /api/v1/recordings` | all recordings and the one that is running |
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |
+| `GET /api/v1/recordings/ID/test` | a test made of the recording, and what it does not contain |
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command |
+| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run |
+| `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
+| `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
 | `GET /api/v1/live` | WebSocket: sends all instruments, the running recording and the test after a change, at most every 0.1 s and at least every 0.5 s |

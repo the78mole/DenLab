@@ -228,7 +228,8 @@ test("a value that is not a number does not break the panel", () => {
   render(<App />);
   send(supply({ volt: null, watt: null, set_volt: null }));
   expect(screen.getByTestId("volt").textContent).toBe("–––");
-  expect(field("Voltage in V").value).toBe("–");
+  expect(field("Voltage in V").value).toBe("");
+  expect(field("Voltage in V").placeholder).toBe("–");
   expect(button("Off").disabled).toBe(false);
 });
 

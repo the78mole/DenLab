@@ -15,6 +15,7 @@ pub mod service;
 pub mod session;
 pub mod setup;
 pub mod test_file;
+pub mod test_store;
 pub mod units;
 pub mod web;
 

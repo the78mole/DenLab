@@ -185,7 +185,8 @@ export function Field(props: {
           autoComplete="off"
           aria-label={`${label} in ${unit}`}
           aria-invalid={invalid}
-          value={entry ?? (current === undefined ? "" : brief(current))}
+          value={entry ?? (current == null ? "" : brief(current))}
+          placeholder={current === null ? "–" : undefined}
           disabled={current === undefined}
           onChange={(event) => props.onChange(event.target.value)}
           onKeyDown={(event) => event.key === "Escape" && props.onChange(null)}

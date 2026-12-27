@@ -6,8 +6,8 @@ const PREFIXES: Record<string, number> = { "": 0, m: -3, u: -6, µ: -6, μ: -6 }
  * Reads an entry such as `5`, `3,3`, `12 V` or `100 mA`. A number alone is in
  * `unit`, which is shown next to the field. Returns `null` if it is not valid.
  */
-export function parse(text: string, unit: "V" | "A"): number | null {
-  const match = /^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:([muµμ]?)([VA]))?$/.exec(
+export function parse(text: string, unit: "V" | "A" | "s"): number | null {
+  const match = /^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:([muµμ]?)([VAs]))?$/.exec(
     text.trim(),
   );
   if (!match || (match[3] && match[3] !== unit)) return null;

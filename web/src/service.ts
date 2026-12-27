@@ -177,10 +177,20 @@ export function useAnswer<T>(path: string, connected: boolean) {
   return { answer, error };
 }
 
-/** Sends a command. Fails with the reason in words. */
-export function post<T>(path: string, body?: object): Promise<T> {
+/** Fails with the reason in words, like all requests. */
+export const get = <T>(path: string) => request<T>(path);
+
+/** Sends a command. */
+export const post = <T>(path: string, body?: object) =>
+  send<T>("POST", path, body);
+
+/** Writes a file. */
+export const put = <T>(path: string, body: object) =>
+  send<T>("PUT", path, body);
+
+function send<T>(method: string, path: string, body?: object): Promise<T> {
   return request<T>(path, {
-    method: "POST",
+    method,
     headers: body && { "Content-Type": "application/json" },
     body: body && JSON.stringify(body),
   });

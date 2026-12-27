@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Bench } from "./Bench";
+import { Tests, useEditor } from "./Editor";
 import { Panel } from "./Panel";
 import { Recorder, Recordings } from "./Recordings";
 import {
@@ -16,6 +17,7 @@ const VIEWS = {
   bench: "Test bench",
   panels: "Panels",
   recordings: "Recordings",
+  tests: "Tests",
 };
 type View = keyof typeof VIEWS;
 
@@ -30,12 +32,15 @@ export function App() {
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
+  const editor = useEditor();
   const [chosen, setChosen] = useState<View | null>(null);
   // The panels are easier to use on a small screen.
   const connected = !!setup && Object.keys(setup.connections).length > 0;
   const wanted: View =
     chosen ?? (connected && window.innerWidth >= 900 ? "bench" : "panels");
   const view = wanted === "bench" && !setup ? "panels" : wanted;
+  const benchShown =
+    view === "bench" || (view === "tests" && !!setup && editor.open !== null);
   return (
     <DraftsContext value={drafts}>
       <header className="top">
@@ -67,7 +72,7 @@ export function App() {
       {error && !setup && (
         <p className="warning">The test bench is not available: {error}</p>
       )}
-      <main className={instruments && view === "bench" ? "bench" : ""}>
+      <main className={instruments && benchShown ? "bench" : ""}>
         {instruments === null ? (
           <p className="warning" role="alert">
             No connection to the service. The state of all outputs is unknown.
@@ -78,7 +83,16 @@ export function App() {
           <Bench instruments={instruments} setup={setup} />
         ) : view === "recordings" ? (
           // A new list when a recording starts or ends.
-          <Recordings key={live?.recording?.id} />
+          <Recordings
+            key={live?.recording?.id}
+            makeTest={(id) => {
+              // Does not replace what is not saved yet.
+              if (!editor.dirty) void editor.convert(id);
+              setChosen("tests");
+            }}
+          />
+        ) : view === "tests" ? (
+          <Tests editor={editor} instruments={instruments} setup={setup} />
         ) : (
           instruments.map((instrument) => (
             <Panel key={instrument.name} instrument={instrument} />
