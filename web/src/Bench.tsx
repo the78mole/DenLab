@@ -1,10 +1,12 @@
 import {
+  BaseEdge,
   ConnectionMode,
   Controls,
   Handle,
   Position,
   ReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -32,6 +34,7 @@ type DutNode = Node<
   "dut"
 >;
 type AdapterNode = Node<{ name: string; pads: Pad[] }, "adapter">;
+type AroundEdge = Edge<{ left: number; y: number }, "around">;
 
 /**
  * The setup as a test bench: device under test in the middle, sources on its
@@ -97,13 +100,18 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
       },
     },
   ];
-  const edges: Edge[] = plan.cables.map(({ id, net, from, to, plus }) => ({
+  const edges: Edge[] = plan.cables.map(({ id, net, from, to, plus, below }) => ({
     id,
+    ...(below !== undefined &&
+      plan.adapter && {
+        type: "around",
+        data: { left: plan.adapter.x, y: below },
+      }),
     source: from.part,
     // The adapter has two contacts for every pad, one on each side.
-    sourceHandle: from.part === "adapter" ? `${from.terminal} out` : from.terminal,
+    sourceHandle: from.part === "adapter" ? `out ${net}` : from.terminal,
     target: to.part,
-    targetHandle: to.terminal,
+    targetHandle: to.part === "adapter" ? `in ${net}` : to.terminal,
     className: plus ? "plus" : "minus",
     ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
   }));
@@ -123,6 +131,7 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         connectionMode={ConnectionMode.Loose}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -338,20 +347,20 @@ function Adapter({ data }: NodeProps<AdapterNode>) {
   return (
     <article className="adapter" aria-label="Test adapter">
       <h2>{data.name}</h2>
-      {data.pads.map(({ terminal, top }) => (
-        <div key={terminal}>
+      {data.pads.map(({ id, terminal, top }) => (
+        <div key={id}>
           <span className="pad" style={{ top }}>
             {terminal}
           </span>
           <Handle
-            id={terminal}
+            id={`in ${id}`}
             type="source"
             position={Position.Left}
             className="gold"
             style={{ top }}
           />
           <Handle
-            id={`${terminal} out`}
+            id={`out ${id}`}
             type="source"
             position={Position.Right}
             className="gold"
@@ -363,4 +372,24 @@ function Adapter({ data }: NodeProps<AdapterNode>) {
   );
 }
 
+/** Cable that does not use the test adapter and runs below it. */
+function Around(props: EdgeProps<AroundEdge>) {
+  const { sourceX, sourceY, targetX, targetY, data } = props;
+  const { left, y } = data!;
+  const right = left + ADAPTER_WIDTH;
+  const bend = 100;
+  return (
+    <BaseEdge
+      id={props.id}
+      path={
+        `M ${sourceX},${sourceY} ` +
+        `C ${sourceX + bend},${sourceY} ${left - bend},${y} ${left},${y} ` +
+        `L ${right},${y} ` +
+        `C ${right + bend},${y} ${targetX - bend},${targetY} ${targetX},${targetY}`
+      }
+    />
+  );
+}
+
 const NODE_TYPES = { device: Device, adapter: Adapter, dut: Dut };
+const EDGE_TYPES = { around: Around };

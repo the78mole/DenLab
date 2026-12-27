@@ -7,14 +7,17 @@ export const ADAPTER_WIDTH = 220;
 const GAP = 220;
 const PAD_TOP = 70;
 const PAD_STEP = 48;
+const BELOW_STEP = 16;
 
 export interface Cable {
   id: string;
   net: string;
   from: { part: string; terminal: string };
   to: { part: string; terminal: string };
-  /** Whether it comes from the terminal "+" of an instrument. */
+  /** Whether only terminals "+" of instruments feed it. */
   plus: boolean;
+  /** Height at which it passes below the test adapter without touching it. */
+  below?: number;
 }
 
 export interface Layout {
@@ -33,6 +36,8 @@ export interface Board {
 }
 
 export interface Pad {
+  /** The terminal, or the net for the test adapter: labels may be the same. */
+  id: string;
   terminal: string;
   /** Distance from the top edge of the part. */
   top: number;
@@ -60,6 +65,7 @@ export function layout(
   const pads = new Map<string, number>();
   /** The same for the test adapter, which has one pad for every net. */
   const passes = new Map<string, number>();
+  const labels = new Map<string, string>();
   for (const [net, texts] of Object.entries(setup.connections)) {
     const terminals = texts.map(split);
     const sources = terminals.filter(({ part }) => order.includes(part));
@@ -75,9 +81,12 @@ export function layout(
     let hub = targets[0] ?? sources[0];
     if (passed.length > 0) {
       const terminal = passed.map((pad) => pad.terminal).join(" – ");
-      passes.set(terminal, rank);
+      passes.set(net, rank);
+      labels.set(net, terminal);
       hub = { part: "adapter", terminal };
     }
+    const plus =
+      sources.length > 0 && sources.every(({ terminal }) => terminal === "+");
     // A cable has two ends, so all others go to one terminal of the net.
     for (const end of [...sources, ...targets]) {
       if (!hub || end === hub) continue;
@@ -88,7 +97,7 @@ export function layout(
         net,
         from: onward ? hub : end,
         to: onward ? end : hub,
-        plus: (end.part === "dut" ? sources[0] : end)?.terminal === "+",
+        plus: end.part === "dut" ? plus : end.terminal === "+",
       });
     }
   }
@@ -107,16 +116,28 @@ export function layout(
     pads: [...joined]
       // In the order of the instruments, so that few cables cross.
       .sort(([, a], [, b]) => a - b)
-      .map(([terminal], i) => ({ terminal, top: PAD_TOP + i * PAD_STEP })),
+      .map(([id], i) => ({
+        id,
+        terminal: joined === passes ? labels.get(id)! : id,
+        top: PAD_TOP + i * PAD_STEP,
+      })),
   });
   const next = DEVICE.width + GAP;
+  const adapter = hasAdapter ? board(next, passes) : null;
+  if (adapter) {
+    cables
+      .filter(({ from, to }) => order.includes(from.part) && to.part === "dut")
+      .forEach((cable, i) => {
+        cable.below = adapter.y + adapter.height + (i + 2) * BELOW_STEP;
+      });
+  }
   return {
     devices: order.map((name, i) => ({
       name,
       x: 0,
       y: middle - column / 2 + i * (DEVICE.height + DEVICE.gap),
     })),
-    adapter: hasAdapter ? board(next, passes) : null,
+    adapter,
     dut: board(hasAdapter ? next + ADAPTER_WIDTH + GAP : next, pads),
     cables,
   };

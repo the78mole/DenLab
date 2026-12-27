@@ -65,6 +65,34 @@ test("cables run through the test adapter", () => {
     "adapter X3 dut SENSE false",
   ]);
   expect(new Set(cables.map(({ id }) => id)).size).toBe(cables.length);
+  // The direct cable passes below the test adapter.
+  const direct = cables.find(({ net }) => net === "direct")!;
+  expect(direct.below).toBeGreaterThan(adapter!.y + adapter!.height);
+  expect(cables.filter(({ below }) => below !== undefined)).toEqual([direct]);
   // A setup without a test adapter does not show one.
   expect(layout(instruments, { ...parts, dut: { name: "" }, connections: {} }).adapter).toBeNull();
+});
+
+test("every net has its own contact at the test adapter", () => {
+  const { adapter, cables } = layout(instruments, {
+    ...parts,
+    dut: { name: "" },
+    connections: {
+      one: ["a.+", "adapter.A", "adapter.B – C", "dut.V"],
+      two: ["b.+", "adapter.A – B", "adapter.C", "dut.W"],
+    },
+  });
+  expect(adapter!.pads.map(({ id }) => id)).toEqual(["one", "two"]);
+  expect(cables).toHaveLength(4);
+});
+
+test("the colour of a cable does not depend on the order of the terminals", () => {
+  const colour = (net: string[]) =>
+    layout(instruments, {
+      ...parts,
+      dut: { name: "" },
+      connections: { net },
+    }).cables.find(({ to }) => to.part === "dut")!.plus;
+  expect(colour(["a.+", "b.-", "adapter.X", "dut.V"])).toBe(false);
+  expect(colour(["b.-", "a.+", "adapter.X", "dut.V"])).toBe(false);
 });
