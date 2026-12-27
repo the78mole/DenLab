@@ -521,6 +521,62 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: bf03243b4cd041c298ee479c16567f54
+UID: SAF-025
+STATUS: Proposed
+STAGE: Later
+TITLE: Negative voltage only if the setup allows it
+STATEMENT: >>>
+DenLab must only set a negative voltage on an output if the setup states a limit for negative voltages of this output, and must reject a set voltage beyond this limit. A measured voltage below this limit must count as above the limit. Without such a limit, every measured negative voltage must count so if it exceeds the inaccuracy of the measurement. The limit for the current must apply to both directions, out of ``+`` and into ``+``, unless the setup states a separate one for a direction. The limit for the power must apply to delivering and absorbing. The thresholds according to [LINK: SAF-003] must be set for both polarities and both directions, if the instrument has them. Without a limit for negative voltages, the threshold for them must be as close to 0 V as the instrument allows.
+<<<
+RATIONALE: >>>
+A wrong polarity destroys many devices under test. A typing error in the sign must not be enough for that.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Negative Spannung nur, wenn der Aufbau sie erlaubt
+
+Aussage: DenLab darf an einem Ausgang nur dann eine negative Spannung einstellen, wenn der Aufbau für diesen Ausgang eine Grenze für negative Spannungen nennt, und muss eine Sollspannung jenseits dieser Grenze ablehnen. Eine gemessene Spannung unter dieser Grenze muss als über der Grenze zählen. Ohne eine solche Grenze muss jede gemessene negative Spannung so zählen, wenn sie die Messungenauigkeit übersteigt. Die Grenze für den Strom muss für beide Richtungen gelten, aus ``+`` heraus und in ``+`` hinein, wenn der Aufbau für eine Richtung keine eigene nennt. Die Grenze für die Leistung muss für das Abgeben und das Aufnehmen gelten. Die Schwellen nach [LINK: SAF-003] müssen für beide Polaritäten und beide Richtungen gesetzt werden, wenn das Gerät sie hat. Ohne eine Grenze für negative Spannungen muss die Schwelle dafür so nah an 0 V liegen, wie das Gerät es erlaubt.
+
+Begründung: Eine falsche Polarität zerstört viele Prüflinge. Ein Tippfehler im Vorzeichen darf dafür nicht reichen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 38d78d9520d544b98ac7b81c4ab7e66e
+UID: SAF-026
+STATUS: Proposed
+STAGE: Later
+TITLE: State of an output that is switched off
+STATEMENT: >>>
+The driver must state whether an output that is switched off is disconnected, holds 0 V or behaves in another way, or that this is unknown. If the output is not certainly disconnected, DenLab must show this as long as the setup is loaded, and "All Outputs Off" must report it. If the instrument measures voltage or current at an output that is switched off, DenLab must show them.
+<<<
+RATIONALE: >>>
+Some four-quadrant power supplies hold 0 V when they are switched off. A connected battery is then short-circuited through the instrument. If the output is disconnected, the voltage of the battery remains at the terminals.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Zustand eines ausgeschalteten Ausgangs
+
+Aussage: Der Treiber muss angeben, ob ein ausgeschalteter Ausgang getrennt ist, 0 V hält oder sich anders verhält, oder dass dies unbekannt ist. Ist der Ausgang nicht sicher getrennt, muss DenLab das anzeigen, solange der Aufbau geladen ist, und "All Outputs Off" muss es melden. Misst das Gerät an einem ausgeschalteten Ausgang Spannung oder Strom, muss DenLab sie zeigen.
+
+Begründung: Manche Vierquadranten-Netzteile halten ausgeschaltet 0 V. Ein angeschlossener Akku wird dann über das Gerät kurzgeschlossen. Ist der Ausgang getrennt, bleibt die Spannung des Akkus an den Klemmen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 95c244dd177e4209a9bf3e978cff35f1
 UID: SAF-020
 STATUS: Implemented
