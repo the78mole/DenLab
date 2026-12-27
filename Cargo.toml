@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["core"]
+members = ["core", "drivers/templates/rust"]
+# `cargo run` starts denlab. `--workspace` includes the template.
+default-members = ["core"]
+
+# In this repository, the template uses the code next to it.
+[patch."https://github.com/the78mole/DenLab"]
+denlab-core = { path = "core" }
 
 [profile.release]
 lto = true
