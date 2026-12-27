@@ -272,5 +272,9 @@ test("a recording becomes a test", async () => {
   await click("Panels");
   await click("Tests");
   expect(button("Discard changes")).toBeTruthy();
+  // Another one does not replace it, and says so.
+  await click("Recordings");
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Make test of 7" })));
+  expect(screen.getByRole("alert").textContent).toContain("Save or discard them first");
   expect(await saved()).toEqual(TEST);
 });
