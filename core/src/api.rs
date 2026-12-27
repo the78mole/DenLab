@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
-use crate::player::TestRun;
+use crate::player::{Progress, TestRun};
 use crate::recording::{self, Entry, Format, Running};
+use crate::report;
 use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service};
 use crate::session;
 use crate::setup::SetupFile;
@@ -244,6 +245,36 @@ async fn start_test(
     complete(async move { app.service.start_test(test, options.real).await })
         .await
         .map(Json)
+}
+
+/// The result of the last test as a file.
+///
+/// @relation(TST-021, scope=function)
+async fn test_report(
+    State(app): State<App>,
+    Path((id, format)): Path<(u64, report::Format)>,
+) -> Response {
+    let run = app.service.player.view();
+    let ended = |run: &TestRun| run.id == id && run.progress != Progress::Running;
+    let Some(run) = run.filter(ended) else {
+        let message = "there is only a report of the last test, after its end";
+        return (StatusCode::NOT_FOUND, message).into_response();
+    };
+    let (content_type, end) = match format {
+        report::Format::Junit => ("application/xml", "xml"),
+        report::Format::Html => ("text/html; charset=utf-8", "html"),
+    };
+    let time = run.started.replace([':', '.'], "-");
+    let name = format!("attachment; filename=\"denlab-test-{time}.{end}\"");
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, name.as_str()),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        format.report(&run),
+    )
+        .into_response()
 }
 
 async fn stop_test(
@@ -527,6 +558,7 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/recordings/stop", post(stop_recording))
         .route("/api/v1/recordings/{id}/test", get(recorded_test))
         .route("/api/v1/recordings/{id}/{format}", get(download))
+        .route("/api/v1/test/{id}/{format}", get(test_report))
         .route("/api/v1/tests", get(tests))
         .route("/api/v1/tests/{name}", get(read_test).put(write_test))
         .route("/api/v1/test/check", post(check_test))

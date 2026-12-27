@@ -4,6 +4,7 @@
 //! @relation(TST-006, scope=file)
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,11 @@ use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
+use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::setup::{BuiltIn, Driver};
 use crate::test_file::{Expected, Range, Settings, Signal, Step, Test};
+use crate::units::{Ampere, Volt};
 
 /// Time between two set values of a ramp and between two looks at the
 /// instruments.
@@ -69,6 +72,8 @@ pub enum Quantity {
 pub struct Check {
     /// Number of the step, from 1.
     pub step: usize,
+    #[serde(default)]
+    pub step_name: String,
     pub mode: Mode,
     pub signal: String,
     pub instrument: String,
@@ -86,6 +91,37 @@ pub struct Check {
 }
 
 impl Check {
+    fn show(&self, value: f64) -> String {
+        match self.quantity {
+            Quantity::Voltage => Volt(value).to_string(),
+            Quantity::Current => Ampere(value).to_string(),
+        }
+    }
+
+    /// The limits in words.
+    pub fn expected(&self) -> String {
+        match (self.min, self.max) {
+            (Some(min), Some(max)) => format!("{} to {}", self.show(min), self.show(max)),
+            (Some(min), None) => format!("at least {}", self.show(min)),
+            (None, Some(max)) => format!("at most {}", self.show(max)),
+            (None, None) => "nothing".into(),
+        }
+    }
+
+    /// The lowest and the highest measured value.
+    pub fn measured(&self) -> String {
+        match (self.lowest, self.highest) {
+            (Some(lowest), Some(highest)) => {
+                let (lowest, highest) = (self.show(lowest), self.show(highest));
+                match lowest == highest {
+                    true => lowest,
+                    false => format!("{lowest} to {highest}"),
+                }
+            }
+            _ => "nothing".into(),
+        }
+    }
+
     fn evaluated(mut self, values: impl Iterator<Item = f64>) -> Self {
         let check = &mut self;
         // A value that is not a number is not good.
@@ -129,12 +165,58 @@ pub struct TestRun {
     /// evaluate nothing.
     #[serde(default)]
     pub verdict: Verdict,
+    /// Beginning and end in UTC, as in RFC 3339.
+    #[serde(default)]
+    pub started: String,
+    #[serde(default)]
+    pub ended: Option<String>,
     /// Results of the steps that are over.
     #[serde(default)]
     pub checks: Vec<Check>,
 }
 
+impl fmt::Display for Verdict {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Passed => "Passed",
+            Self::Failed => "Failed",
+            Self::NotEvaluated => "Not evaluated",
+        })
+    }
+}
+
+impl fmt::Display for Mode {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::DryRun => "dry run without a model",
+            Self::Simulation => "simulation",
+            Self::Real => "real instrument",
+        })
+    }
+}
+
+impl fmt::Display for Quantity {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Voltage => "voltage",
+            Self::Current => "current",
+        })
+    }
+}
+
 impl TestRun {
+    /// What the test has shown, in a few words.
+    pub fn outcome(&self) -> &'static str {
+        match (self.progress, self.verdict) {
+            (Progress::Running, _) => "Still running",
+            (Progress::Aborted, _) => "Aborted",
+            (_, Verdict::Passed) => "Passed",
+            (_, Verdict::Failed) => "Failed",
+            _ if self.checks.is_empty() => "Completed, nothing was expected",
+            _ => "Completed, not everything was evaluated",
+        }
+    }
+
     /// A test has only passed if everything that it expects was evaluated.
     ///
     /// @relation(TST-012, TST-014, scope=function)
@@ -201,6 +283,7 @@ impl Player {
         abort: &Abort,
         mut errors: Vec<String>,
         off: bool,
+        ended_ns: u64,
     ) {
         let _current = self.0.lock().unwrap();
         if let (true, Err(reason)) = (errors.is_empty(), aborted(abort)) {
@@ -213,6 +296,7 @@ impl Player {
             };
             run.error = (!errors.is_empty()).then(|| errors.join("; "));
             run.outputs_off = Some(off);
+            run.ended = Some(rfc3339(ended_ns));
             run.verdict = run.verdict();
         });
     }
@@ -280,6 +364,8 @@ impl Service {
                 delay: 0.0,
                 error: None,
                 outputs_off: None,
+                started: rfc3339(self.now_ns()),
+                ended: None,
                 verdict: Verdict::NotEvaluated,
                 checks: Vec::new(),
             });
@@ -297,7 +383,8 @@ impl Service {
             if let Err(error) = self.free(name).await {
                 // The test has switched nothing.
                 let errors = vec![error.message.clone()];
-                self.player.finish(&run, &abort, errors, false);
+                self.player
+                    .finish(&run, &abort, errors, false, self.now_ns());
                 return Err(error);
             }
         }
@@ -315,7 +402,7 @@ impl Service {
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
             service
                 .player
-                .finish(&run, &abort, errors.collect(), is_off);
+                .finish(&run, &abort, errors.collect(), is_off, service.now_ns());
         });
         Ok(view)
     }
@@ -526,6 +613,7 @@ impl Service {
             let states = states.iter().filter(|state| is_in(expected, state));
             let check = |quantity, min, max| Check {
                 step: run.borrow().step,
+                step_name: step.name.clone(),
                 mode: match step.model {
                     _ if !self.simulated(instrument) => Mode::Real,
                     Some(_) => Mode::Simulation,
@@ -627,6 +715,7 @@ mod tests {
     fn check(mode: Mode, values: &[f64]) -> Check {
         let check = Check {
             step: 1,
+            step_name: "One".into(),
             mode,
             signal: "a".into(),
             instrument: "b".into(),

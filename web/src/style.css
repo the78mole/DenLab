@@ -977,6 +977,10 @@ dialog input[aria-invalid="true"] {
   justify-content: space-between;
 }
 
+.result a {
+  margin-right: 1rem;
+}
+
 .result .checks {
   overflow: auto;
   max-height: 30vh;

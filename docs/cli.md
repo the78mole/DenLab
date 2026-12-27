@@ -301,6 +301,20 @@ says. DenLab ignores the model there.
 
 A [recording](#recordings) that is running also contains the test.
 
+`--junit FILE` and `--html FILE` also write the result as a report, with the
+limits, the lowest and highest measured value and pass or fail:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build servers read JUnit XML. There, a test that was aborted is an error, and a
+value from a dry run is skipped. The HTML file is for people and needs nothing
+else, so it can be archived. A file with this name is replaced. The web UI offers
+both reports below the result of the last test.
+
+![HTML report of a test with a current that is too high](images/test-report.png)
+
 ## What the service does by itself
 
 - **Connecting** changes nothing on the instrument. If an output is already on
@@ -336,6 +350,7 @@ and watts.
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | report of the last test, `id` as in its result |
 | `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers; the drivers are only asked if nothing else is wrong |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |

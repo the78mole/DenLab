@@ -693,12 +693,34 @@ fn test_compares_measurements_with_expected_values() {
     assert_eq!(current["mode"], "simulation");
     assert!(current["measurements"].as_u64().unwrap() >= 2, "{current}");
 
+    // @relation(TST-021, scope=line)
+    let id = passed["id"].as_u64().unwrap();
+    let report = lab.get(&format!("/api/v1/test/{id}/junit"));
+    assert!(report.contains("failures=\"0\" errors=\"0\""), "{report}");
+    let report = lab.get(&format!("/api/v1/test/{id}/html"));
+    assert!(
+        report.contains("450 mA") || report.contains("0.45 A"),
+        "{report}"
+    );
+    let report = lab.get(&format!("/api/v1/test/{}/html", id + 1));
+    assert!(report.starts_with("HTTP/1.1 404"), "{report}");
+
     let failed = run(7, load, "460 mA");
     assert_eq!(failed["verdict"], "failed", "{failed}");
     assert_eq!(failed["checks"][0]["verdict"], "passed");
     assert_eq!(failed["checks"][1]["verdict"], "failed");
     // An empty model: nothing is connected.
     assert_eq!(run(7, "model: {}", "1 A")["checks"][1]["highest"], 0.0);
+
+    // The reports are also there if the test fails.
+    let (xml, html) = (file.with_extension("xml"), file.with_extension("html"));
+    let [test, xml, html] = [&file, &xml, &html].map(|path| path.to_str().unwrap());
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", html]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let report = std::fs::read_to_string(xml).unwrap();
+    assert!(report.contains("failures=\"1\""), "{report}");
+    let report = std::fs::read_to_string(html).unwrap();
+    assert!(report.contains(">Failed<"), "{report}");
 
     // Without a model, nothing can pass or fail. The setup says 5 Ohm.
     let dry = run(0, "", "550 mA");
