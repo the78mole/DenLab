@@ -22,6 +22,8 @@ USB_ID = (0x1234, 0x5678)
 IDENTITY = "ExampleCorp,PS-3005"
 BAUD_RATE = 115200
 
+# CHANGE: highest set values of the instrument in volts and amperes.
+HIGHEST_SET = (30.0, 5.0)
 # CHANGE: highest thresholds of the instrument for OVP and OCP.
 HIGHEST_OVP = 33.0
 HIGHEST_OCP = 5.5
@@ -41,6 +43,15 @@ class MySupply(driver.PowerSupply):
         super().__init__(config)
         self._port: Any = None
         self._locked = False
+
+    def check(self, volt: float | None, ampere: float | None) -> None:
+        """Checks set values without the instrument, while a test is edited.
+
+        CHANGE: remove this if you do not know what the instrument accepts.
+        """
+        for value, highest, unit in zip((volt, ampere), HIGHEST_SET, "VA"):
+            if value is not None and value > highest:
+                raise Refused(f"{value:g} {unit} is more than the {highest:g} {unit} of the instrument")
 
     def connect(self) -> Info:
         """Opens the connection. This must not change anything on the instrument."""
