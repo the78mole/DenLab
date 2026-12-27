@@ -216,7 +216,7 @@ pub fn main() -> ExitCode {
                 let error = serde_json::json!({ "error": { "message": message } });
                 println!("{error}");
             } else {
-                eprintln!("Error: {message}");
+                eprintln!("Error: {}", plain(&message));
             }
             ExitCode::from(exit as u8)
         }
@@ -538,6 +538,24 @@ fn read_test(options: &Options, file: &Path) -> Result<Test> {
     Ok(test)
 }
 
+/// The same for every way to write the path of a file, which may not exist yet.
+fn place(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| {
+        let folder = path.parent().filter(|folder| *folder != Path::new(""));
+        let folder = folder.unwrap_or(Path::new(".")).canonicalize();
+        match (folder, path.file_name()) {
+            (Ok(folder), Some(name)) => folder.join(name),
+            _ => path.into(),
+        }
+    })
+}
+
+/// Names come from files, and a terminal would obey control characters.
+fn plain(text: &str) -> String {
+    let harmless = |char: char| char == '\n' || !char.is_control();
+    text.replace(|char| !harmless(char), "\u{fffd}")
+}
+
 /// Starts a test in the service and waits for its end.
 ///
 /// @relation(TST-006, scope=function)
@@ -548,21 +566,23 @@ fn run_test(
     real: bool,
     reports: Vec<(report::Format, &Path)>,
 ) -> Result<()> {
-    let test = read_test(options, file)?;
-    if let [(_, one), (_, other)] = reports[..] {
-        if one == other {
-            return Err(Failure::new(Exit::Usage, "both reports have the same name"));
-        }
+    let places: Vec<_> = reports.iter().map(|(_, path)| place(path)).collect();
+    if places.contains(&place(file)) {
+        let message = "a report must not replace the test";
+        return Err(Failure::new(Exit::Usage, message));
     }
     // If the test does not start, nobody must take an old report for its result.
+    // Something else than a file, such as /dev/stdout, stays.
     for (_, path) in &reports {
-        match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(Failure(Exit::Other, format!("{}: {e}", path.display())));
-            }
-            _ => {}
+        if std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
+            std::fs::remove_file(path)
+                .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
         }
     }
+    if matches!(&places[..], [one, other] if one == other) {
+        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+    }
+    let test = read_test(options, file)?;
     client.ensure(options)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -581,7 +601,7 @@ fn run_test(
                 let variant = run.variant.iter();
                 let variant: String = variant.map(|v| format!(", model {v}")).collect();
                 let (step, steps, name) = (run.step, run.steps, &run.step_name);
-                println!("Step {step} of {steps}: {name}{variant}");
+                say(format!("Step {step} of {steps}: {name}{variant}"));
                 shown = place;
             }
             run = tokio::select! {
@@ -624,8 +644,12 @@ fn verdict(verdict: Verdict) -> &'static str {
     }
 }
 
+fn say(text: String) {
+    println!("{}", plain(&text));
+}
+
 fn print_check(check: &Check) {
-    println!(
+    say(format!(
         "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
         check.step,
         check.quantity,
@@ -636,23 +660,23 @@ fn print_check(check: &Check) {
         check.measured(),
         check.expected(),
         check.mode,
-    );
+    ));
 }
 
 /// @relation(TST-015, scope=function)
 fn print_test(run: &TestRun) {
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {
-        println!(
+        say(format!(
             "  Step {} with the model {}: {}, {}",
             variant.step,
             variant.name,
             verdict(variant.verdict),
-            variant.result()
-        );
+            variant.result(),
+        ));
     }
     match (&run.progress, &run.error) {
-        (Progress::Completed, _) => println!(
+        (Progress::Completed, _) => say(format!(
             "{}: {}",
             match run.verdict {
                 Verdict::Passed => "PASSED",
@@ -661,11 +685,11 @@ fn print_test(run: &TestRun) {
                 Verdict::NotEvaluated => "Completed, not everything was evaluated",
             },
             run.name
-        ),
-        (Progress::Running, _) => println!("Still running: {}", run.name),
+        )),
+        (Progress::Running, _) => say(format!("Still running: {}", run.name)),
         (Progress::Aborted, error) => {
             let error = error.as_deref().unwrap_or("no reason given");
-            println!("Aborted: {}: {error}", run.name);
+            say(format!("Aborted: {}: {error}", run.name));
         }
     }
     // Smaller ones are normal on a computer.

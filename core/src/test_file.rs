@@ -48,7 +48,7 @@ pub struct Step {
     /// not evaluate the expected values.
     #[serde(
         default,
-        deserialize_with = "stated",
+        deserialize_with = "stated_models",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Models")]
@@ -75,6 +75,7 @@ pub struct Variant {
     /// What the step has to do with this model.
     pub must: Must,
     /// As the model of the step, which it replaces.
+    #[serde(deserialize_with = "unique")]
     pub model: Models,
 }
 
@@ -255,6 +256,10 @@ fn unique<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
         }
     }
     d.deserialize_map(Visitor(PhantomData))
+}
+
+fn stated_models<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Models>, D::Error> {
+    unique(d).map(Some)
 }
 
 impl Test {
@@ -823,6 +828,8 @@ connections:
         assert_eq!(checked(&format!("model: {{}}, {expected}, {open}")), Ok(()));
         let elsewhere = "variants: {open: {must: pass, model: {a: {type: load, hi: dut.COIL, \
                          lo: dut.GND, resistance: 1 Ohm}}}}";
+        let load = "a: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 1 Ohm}";
+        let models = format!("{{{load}, {load}}}");
         let twice = "variants: {open: {must: fail, model: {}}, open: {must: pass, model: {}}}";
         for (more, reason) in [
             (
@@ -835,6 +842,16 @@ connections:
                 "variant \"open\": model \"a\": the step has no signal at",
             ),
             (format!("model: {{}}, {expected}, {twice}"), "there twice"),
+            (
+                format!("model: {models}, {expected}"),
+                "\"a\" is there twice",
+            ),
+            (
+                format!(
+                    "model: {{}}, {expected}, variants: {{b: {{must: fail, model: {models}}}}}"
+                ),
+                "\"a\" is there twice",
+            ),
             (
                 format!("model: {{}}, {expected}, variants: {{open: {{model: {{}}}}}}"),
                 "missing field `must`",

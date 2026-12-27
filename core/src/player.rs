@@ -154,7 +154,8 @@ pub struct VariantResult {
     pub name: String,
     pub must: Must,
     /// Passed if the step does with this model what it must. So that is also
-    /// the case if it must fail and a check has failed.
+    /// the case if it must fail and a check has failed. Without a measurement,
+    /// nobody knows whether the fault was found, so that is never good.
     pub verdict: Verdict,
     pub checks: Vec<Check>,
 }
@@ -170,6 +171,7 @@ impl VariantResult {
             None
         };
         self.verdict = match found {
+            _ if self.unmeasured() => Verdict::Failed,
             Some(found) if found == self.must => Verdict::Passed,
             Some(_) => Verdict::Failed,
             None => Verdict::NotEvaluated,
@@ -177,11 +179,16 @@ impl VariantResult {
         self
     }
 
+    fn unmeasured(&self) -> bool {
+        self.checks.iter().any(|check| check.measurements == 0)
+    }
+
     /// What was wrong with the step or the model, in words.
     pub fn result(&self) -> &'static str {
         match (self.verdict, self.must) {
             (Verdict::Passed, Must::Fail) => "it fails, as it must",
             (Verdict::Passed, Must::Pass) => "it passes, as it must",
+            (Verdict::Failed, _) if self.unmeasured() => "a measurement is missing",
             (Verdict::Failed, Must::Fail) => "it passes, but it must fail",
             (Verdict::Failed, Must::Pass) => "it fails, but it must pass",
             (Verdict::NotEvaluated, _) => "not evaluated",
@@ -846,6 +853,8 @@ mod tests {
         assert_eq!(verdict(Must::Fail, vec![good(), good()]), Verdict::Failed);
         assert_eq!(verdict(Must::Pass, vec![good(), bad()]), Verdict::Failed);
         assert_eq!(verdict(Must::Pass, vec![good(), good()]), Verdict::Passed);
+        let nothing = check(Mode::Simulation, &[]);
+        assert_eq!(verdict(Must::Fail, vec![nothing, bad()]), Verdict::Failed);
         let dry = check(Mode::DryRun, &[3.0]);
         assert_eq!(verdict(Must::Fail, vec![dry]), Verdict::NotEvaluated);
     }

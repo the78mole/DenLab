@@ -31,6 +31,7 @@ interface Variant {
   must: "pass" | "fail";
   /** Passed if the step does what it must with this model. */
   verdict: Verdict;
+  checks: Check[];
 }
 type Verdict = "passed" | "failed" | "not_evaluated";
 
@@ -183,11 +184,15 @@ export function TestStatus({ run }: { run: TestRun }) {
       )}
       {run.variants.length > 0 && (
         <ul aria-label="Other models">
-          {run.variants.map(({ step, name, must, verdict }) => (
+          {run.variants.map(({ step, name, must, verdict, checks }) => (
             <li key={`${step} ${name}`} data-verdict={verdict}>
               Step {step} with the model {name}:{" "}
               <strong>{VERDICTS[verdict]}</strong>
-              {verdict !== "not_evaluated" && `, ${variantResult(must, verdict)}`}
+              {verdict !== "not_evaluated" && `, ${
+                checks.some(({ highest }) => highest === null)
+                  ? "a measurement is missing"
+                  : variantResult(must, verdict)
+              }`}
             </li>
           ))}
         </ul>

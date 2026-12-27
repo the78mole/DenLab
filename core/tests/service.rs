@@ -721,8 +721,14 @@ fn test_compares_measurements_with_expected_values() {
     let variant = &found["variants"][0];
     assert_eq!(variant["verdict"], "passed");
     assert_eq!(variant["checks"][1]["highest"], 0.0);
-    let missed = run(7, &open("pass"), "550 mA");
+    let wrong = run(7, &open("pass"), "550 mA");
+    assert_eq!(wrong["variants"][0]["verdict"], "failed", "{wrong}");
+    // The fault takes more current, but not more than the highest one.
+    let more = "variants: {more: {must: fail, model: {relay: {type: load, hi: dut.A, \
+                lo: dut.GND, resistance: 9.5 Ohm}}}}";
+    let missed = run(7, &format!("{load}\n  {more}"), "550 mA");
     assert_eq!(missed["verdict"], "failed", "{missed}");
+    assert_eq!(missed["checks"][1]["verdict"], "passed");
     assert_eq!(missed["variants"][0]["verdict"], "failed");
 
     // The reports are also there if the test fails.
@@ -737,7 +743,14 @@ fn test_compares_measurements_with_expected_values() {
     assert!(report.contains(">Failed<"), "{report}");
     let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+    // The test itself is never replaced.
+    let folder = lab.directory.path().file_name().unwrap().to_str().unwrap();
+    let detour = format!("{}/../{folder}/test.yaml", lab.directory.path().display());
+    let output = lab.run(&["test", "run", test, "--junit", &detour]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(file.exists());
     // A test that does not start leaves no old report.
+    std::fs::write(xml, "old").unwrap();
     lab.ok(&["on", "first"]);
     let output = lab.run(&["test", "run", test, "--junit", xml]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
