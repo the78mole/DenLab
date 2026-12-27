@@ -767,10 +767,12 @@ impl Service {
         }
         let new = signal.settings(time);
         if settings.output_on && !new.output_on {
-            // A protection may have tripped since the last look.
-            self.read_alone(name).await.map_err(|e| e.message)?;
-            self.still_on(name)?;
+            // A protection may have tripped since the last look. Switching off
+            // does not wait for an instrument that does not answer.
+            let _ = timeout(TICK, self.read_alone(name)).await;
+            let still_on = self.still_on(name);
             self.outputs_off(&[name.to_string()]).await?;
+            still_on?;
         }
         let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);
         let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
