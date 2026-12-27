@@ -7,6 +7,7 @@ import type { Test } from "../src/test";
 const INSTRUMENT = {
   name: "supply",
   class: "PowerSupply",
+  simulated: true,
   connection: "connected",
   error: null,
   info: { manufacturer: "", model: "Simulated", serial_number: "1", output_stays_on: false },
@@ -55,7 +56,9 @@ const TEST: Test = {
 
 /** Requests other than those that only read. */
 let sent: [string, any][];
+let queries: string[];
 let problem: string | null;
+let simulated: boolean;
 let live: () => void;
 
 const button = (name: string | RegExp) =>
@@ -86,7 +89,9 @@ async function saved(): Promise<Test> {
 
 beforeEach(() => {
   sent = [];
+  queries = [];
   problem = null;
+  simulated = true;
   vi.stubGlobal(
     "WebSocket",
     class {
@@ -96,7 +101,10 @@ beforeEach(() => {
         live = () =>
           act(() =>
             this.onmessage!({
-              data: JSON.stringify({ instruments: [INSTRUMENT, { ...INSTRUMENT, name: "second" }], recording: null }),
+              data: JSON.stringify({
+                instruments: ["supply", "second"].map((name) => ({ ...INSTRUMENT, name, simulated })),
+                recording: null,
+              }),
             }),
           );
       }
@@ -117,6 +125,7 @@ beforeEach(() => {
     if (method !== "GET") {
       const body = options.body ? JSON.parse(String(options.body)) : null;
       sent.push([`${method} ${path}`, body]);
+      if (address.search) queries.push(address.search);
       if (path === "test/check") return Response.json({ problem });
       if (method === "PUT" && body.version === "old") {
         return Response.json({ error: { message: "changed by somebody" } }, { status: 409 });
@@ -277,4 +286,32 @@ test("a recording becomes a test", async () => {
   await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Make test of 7" })));
   expect(screen.getByRole("alert").textContent).toContain("Save or discard them first");
   expect(await saved()).toEqual(TEST);
+});
+
+/** @relation(TST-006, scope=function) */
+test("a test runs as it is shown, and the live values follow", async () => {
+  await open();
+  await enter("Duration", "40 s");
+  await click("Run");
+  const [path, test] = sent.findLast(([name]) => name.includes("start"))!;
+  expect([path, test.steps[0].duration]).toEqual(["POST test/start", "40 s"]);
+  expect(queries.at(-1)).toBe("?real=false");
+  expect(button("Test bench").getAttribute("aria-pressed")).toBe("true");
+});
+
+/** @relation(TST-010, scope=function) */
+test("real instruments need a consent for every run", async () => {
+  simulated = false;
+  await open();
+  const started = () => sent.some(([name]) => name === "POST test/start");
+  await click("Run");
+  screen.getByText(/switches real outputs: supply, second/);
+  // It does not count for another test.
+  await enter("Duration", "40 s");
+  expect(screen.queryByText(/switches real outputs/)).toBe(null);
+  await click("Run");
+  expect(started()).toBe(false);
+  await click("Run on real instruments");
+  expect(started()).toBe(true);
+  expect(queries.at(-1)).toBe("?real=true");
 });

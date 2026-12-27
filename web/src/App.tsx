@@ -12,6 +12,7 @@ import {
   type OffResult,
 } from "./service";
 import { DraftsContext, type Drafts } from "./supply";
+import { TestStatus } from "./TestRun";
 
 const VIEWS = {
   bench: "Test bench",
@@ -72,6 +73,7 @@ export function App() {
       {error && !setup && (
         <p className="warning">The test bench is not available: {error}</p>
       )}
+      {live?.test && <TestStatus run={live.test} />}
       <main className={instruments && benchShown ? "bench" : ""}>
         {instruments === null ? (
           <p className="warning" role="alert">
@@ -91,7 +93,14 @@ export function App() {
             }}
           />
         ) : view === "tests" ? (
-          <Tests editor={editor} instruments={instruments} setup={setup} />
+          <Tests
+            editor={editor}
+            instruments={instruments}
+            setup={setup}
+            running={live?.test?.progress === "running"}
+            // There are the live values.
+            started={() => setChosen("bench")}
+          />
         ) : (
           instruments.map((instrument) => (
             <Panel key={instrument.name} instrument={instrument} />

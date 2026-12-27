@@ -223,6 +223,13 @@ async fn test_state(State(app): State<App>) -> Json<Option<TestRun>> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StopTest {
+    /// Number of the test. Without it, the one that is running.
+    id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StartTest {
     /// Real instruments are allowed.
     #[serde(default)]
@@ -239,8 +246,11 @@ async fn start_test(
         .map(Json)
 }
 
-async fn stop_test(State(app): State<App>) -> Result<Json<TestRun>, Error> {
-    complete(async move { app.service.stop_test().await })
+async fn stop_test(
+    State(app): State<App>,
+    Query(options): Query<StopTest>,
+) -> Result<Json<TestRun>, Error> {
+    complete(async move { app.service.stop_test(options.id).await })
         .await
         .map(Json)
 }

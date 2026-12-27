@@ -5,6 +5,8 @@
  */
 import { useEffect, useState } from "react";
 
+import type { TestRun } from "./TestRun";
+
 /** State of a power supply, `State` in `core/src/service.rs`. */
 export interface SupplyState {
   time: string;
@@ -24,6 +26,8 @@ export interface SupplyState {
 export interface Instrument {
   name: string;
   class: string;
+  /** Tests need a consent for all others. */
+  simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
   error: string | null;
   info: {
@@ -55,6 +59,8 @@ export interface Recording {
 export interface Live {
   instruments: Instrument[];
   recording: Recording | null;
+  /** The test that is running, or the last one. */
+  test: TestRun | null;
 }
 
 /** Terminals are written as `supply.+`, `adapter.X1` or `dut.VIN`. */

@@ -70,7 +70,7 @@ export function useEditor() {
     return () => window.removeEventListener("beforeunload", ask);
   }, [dirty]);
 
-  const start = (test: Test, rest: Partial<Open> = {}) =>
+  const show = (test: Test, rest: Partial<Open> = {}) =>
     setOpen({
       // The editor always shows a step.
       test: test.steps.length > 0 ? test : { ...test, steps: [newStep()] },
@@ -106,12 +106,12 @@ export function useEditor() {
     update,
     create: () => {
       const test = newTest();
-      start(test, { saved: test });
+      show(test, { saved: test });
     },
     read: (name: string) =>
       run(async () => {
         const { test, version } = await get<Stored>(`tests/${name}`);
-        start(test, { saved: test, file: { name, version }, target: name });
+        show(test, { saved: test, file: { name, version }, target: name });
       }),
     /** @relation(TST-005, scope=function) */
     convert: (recording: string) =>
@@ -124,7 +124,7 @@ export function useEditor() {
         const { test, notes } = await get<{ test: Test; notes: string[] }>(
           `recordings/${recording}/test`,
         );
-        start(test, { notes });
+        show(test, { notes });
       }),
     edit: (change: (test: Test) => Test) =>
       setOpen(
@@ -154,6 +154,15 @@ export function useEditor() {
         // It may have been changed again in the meantime.
         update({ saved: test, file: { name: target, version } });
       }),
+    /** Starts the test as it is shown, also if it is not saved. */
+    start: async (path: string) => {
+      let started = false;
+      await run(async () => {
+        await post(path, open!.test);
+        started = true;
+      });
+      return started;
+    },
     close: () => {
       setOpen(null);
       setError(null);
@@ -167,6 +176,10 @@ export function Tests(props: {
   editor: EditorState;
   instruments: Instrument[];
   setup: Setup | null;
+  /** Whether a test is running. */
+  running: boolean;
+  /** Called when a test was started here. */
+  started: () => void;
 }) {
   const { editor, instruments, setup } = props;
   if (!setup) {
@@ -178,6 +191,8 @@ export function Tests(props: {
       open={editor.open}
       instruments={instruments}
       setup={setup}
+      running={props.running}
+      started={props.started}
     />
   ) : (
     <Files editor={editor} />
@@ -237,6 +252,8 @@ function Editor(props: {
   open: Open;
   instruments: Instrument[];
   setup: Setup;
+  running: boolean;
+  started: () => void;
 }) {
   const { editor, open, setup } = props;
   const { test, time } = open;
@@ -255,6 +272,9 @@ function Editor(props: {
     editStep((step) => withSignal(step, name, names, setup, update));
   const setAt = (name: string, settings: Omit<Event, "at">) =>
     editSignal(name, (signal) => change(signal, time, settings));
+
+  const used = (name: string) =>
+    test.steps.some((step) => signalOf(step, name, names, setup));
 
   /** Takes the place of the service for the instruments on the bench. */
   async function command(
@@ -302,7 +322,17 @@ function Editor(props: {
   return (
     <DraftsContext value={drafts}>
       <CommandContext value={command}>
-        <Bar editor={editor} open={open} step={step} editStep={editStep} />
+        <Bar
+          editor={editor}
+          open={open}
+          step={step}
+          editStep={editStep}
+          running={props.running}
+          started={props.started}
+          real={props.instruments
+            .filter(({ name, simulated }) => !simulated && used(name))
+            .map(({ name }) => name)}
+        />
         <Bench
           planned
           instruments={instruments}
@@ -342,10 +372,21 @@ function Bar(props: {
   open: Open;
   step: Step;
   editStep: (update: (step: Step) => Step) => void;
+  running: boolean;
+  started: () => void;
+  /** Real instruments that the test uses. */
+  real: string[];
 }) {
-  const { editor, open, step, editStep } = props;
+  const { editor, open, step, editStep, real } = props;
   const { test } = open;
   const problem = useProblem(test);
+  /** The test for which the question about real instruments is shown. */
+  const [asked, setAsked] = useState<Test | null>(null);
+  async function run() {
+    setAsked(null);
+    const path = `test/start?real=${real.length > 0}`;
+    if (await editor.start(path)) props.started();
+  }
   const select = (step: number) => editor.update({ step, time: 0 });
   return (
     <section className="bar" aria-label="Test">
@@ -439,10 +480,32 @@ function Bar(props: {
         >
           Save
         </button>
+        <button
+          type="button"
+          className="on"
+          disabled={editor.busy || props.running || problem !== null}
+          onClick={() => (real.length > 0 ? setAsked(test) : void run())}
+        >
+          Run
+        </button>
         <button type="button" disabled={editor.busy} onClick={editor.close}>
           {editor.dirty ? "Discard changes" : "Close"}
         </button>
       </div>
+      {asked === test && real.length > 0 && (
+        <div className="warning" role="alert">
+          <p>
+            This test switches real outputs: {real.join(", ")}. Check that the
+            device under test is connected as the setup says.
+          </p>
+          <button type="button" className="on" onClick={() => void run()}>
+            Run on real instruments
+          </button>{" "}
+          <button type="button" onClick={() => setAsked(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {editor.error && (
         <p className="warning" role="alert">
           {editor.error}

@@ -543,7 +543,7 @@ fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Resu
                 shown = run.step;
             }
             run = tokio::select! {
-                _ = &mut interrupt => client.post("/api/v1/test/stop")?,
+                _ = &mut interrupt => client.post(&format!("/api/v1/test/stop?id={id}"))?,
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {
                     match client.get::<Option<TestRun>>("/api/v1/test")? {
                         Some(run) if run.id == id => run,

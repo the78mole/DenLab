@@ -739,8 +739,12 @@ dialog > button {
   background: var(--ground);
 }
 
+.bar input {
+  width: 9.5rem;
+}
+
 .bar select {
-  width: 14rem;
+  width: 13rem;
 }
 
 .bar input.short,
@@ -892,4 +896,51 @@ dialog > button {
 
 .events tr[aria-current="true"] {
   font-weight: 600;
+}
+
+/* On one level with the header, so that it is seen in every view. */
+.result {
+  padding: 0.5rem 1.25rem;
+  border-left: 8px solid var(--quiet);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.result[data-outcome="running"] {
+  border-left-color: #ff8a2b;
+}
+
+.result[data-outcome="passed"] {
+  border-left-color: #1f7a4d;
+}
+
+.result[data-outcome="failed"] {
+  border-left-color: #a32116;
+}
+
+.result header {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.result .checks {
+  overflow: auto;
+  max-height: 30vh;
+}
+
+.result table {
+  border-collapse: collapse;
+}
+
+.result th,
+.result td {
+  padding: 0.25rem 1.5rem 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.result tr[data-verdict="failed"] strong {
+  color: var(--warning);
 }

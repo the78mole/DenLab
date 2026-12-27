@@ -96,6 +96,14 @@ makes one of a recording. A test opens as a test bench with a timeline:
   says why it cannot run. The drivers do not check values yet.
 - **Save** writes the file, also if the test cannot run yet. Comments in the file
   are lost. If somebody else has changed the file, save under another name.
+- **Run** starts the test as it is shown, also if it is not saved, and changes to
+  the test bench with the live values. With real instruments, DenLab asks before
+  every run.
+
+While a test is running, also one from the command line, every view shows it with
+**Stop test**. Its result stays until it is closed:
+
+![Result of a test in a simulation above the test bench](images/test-result.png)
 
 ## Recordings
 
@@ -319,7 +327,7 @@ and watts.
 | `GET /api/v1/recordings/ID/test` | a test made of the recording, and what it does not contain |
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
-| `POST /api/v1/test/stop` | like the command |
+| `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
 | `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |

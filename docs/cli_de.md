@@ -103,6 +103,14 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 - **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.
   Kommentare in der Datei gehen verloren. Hat jemand anderes die Datei geändert,
   hilft Speichern unter anderem Namen.
+- **Run** startet den Test so, wie er zu sehen ist, auch ungespeichert, und
+  wechselt zum Prüfplatz mit den Live-Werten. Bei echten Geräten fragt DenLab vor
+  jedem Lauf nach.
+
+Läuft ein Test, auch einer von der Kommandozeile, zeigt ihn jede Ansicht mit
+**Stop test**. Sein Ergebnis bleibt, bis es geschlossen wird:
+
+![Ergebnis eines Tests in der Simulation über dem Prüfplatz](images/test-result.png)
 
 ## Aufzeichnungen
 
@@ -331,7 +339,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/recordings/ID/test` | ein Test aus der Aufzeichnung, und was er nicht enthält |
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
-| `POST /api/v1/test/stop` | wie der Befehl |
+| `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
 | `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
