@@ -130,6 +130,8 @@ impl Simulated {
 
 impl PowerSupply for Simulated {
     const RESOLUTION: (f64, f64) = (0.001, 0.0001);
+    /// It accepts every value.
+    const CHECKS_VALUES: bool = true;
 
     fn connect(config: &Config) -> Result<(Self, pb::Connected), Failure> {
         let simulated = Self {
@@ -217,6 +219,12 @@ impl PowerSupply for Simulated {
 
     fn release(&mut self) -> Result<(), Failure> {
         self.change(|instrument| instrument.controls_locked = false)
+    }
+
+    /// @relation(TST-016, scope=function)
+    fn simulate(&mut self, load_ohm: Option<f64>) -> Result<(), Failure> {
+        self.load = load_ohm;
+        Ok(())
     }
 }
 

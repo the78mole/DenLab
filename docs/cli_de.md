@@ -37,6 +37,11 @@ denlab stop
 | `denlab record start`, `denlab record stop` | startet und beendet eine [Aufzeichnung](#aufzeichnungen) aller Geräte |
 | `denlab record list` | zeigt alle Aufzeichnungen |
 | `denlab record export [ID] -o DATEI` | schreibt eine Aufzeichnung als CSV oder JSON, ohne `ID` die neueste |
+| `denlab test from-recording [ID] -o DATEI` | macht aus einer Aufzeichnung einen [Test](#test-datei) |
+| `denlab test check DATEI` | prüft eine Test-Datei mit dem Aufbau |
+| `denlab test run DATEI` | [führt einen Test aus](#einen-test-ausführen) und wartet auf sein Ende, mit `--real` auch an echten Geräten |
+| `denlab test stop` | beendet den laufenden Test und schaltet seine Ausgänge ab |
+| `denlab test schema` | zeigt das JSON-Schema der Test-Datei |
 | `denlab check` | prüft die Aufbau-Datei |
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
 | `denlab serve` | führt den Dienst in diesem Terminal aus, mit `--no-web` ohne Weboberfläche |
@@ -72,6 +77,49 @@ Gerät ein Bedienfeld:
 
 - **Record** startet eine [Aufzeichnung](#aufzeichnungen), **Recordings** zeigt
   alle mit Download als CSV und JSON.
+
+### Einen Test bearbeiten
+
+**Tests** zeigt die [Tests](#test-datei) im Ordner `tests` neben der Setup-Datei.
+**New test** beginnt einen leeren, und **Make test** unter **Recordings** macht
+einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleiste:
+
+![Editor für Tests mit dem Prüfplatz und einer Zeitleiste für alle Geräte](images/timeline.png)
+
+- Beim Bearbeiten wird **nichts an einem Gerät eingestellt**.
+- Der Prüfplatz zeigt die Einstellungen zum gewählten Zeitpunkt. Er lässt sich
+  mit dem Schieber, dem Feld **Time**, den Marken oder den Pfeilen ändern, die
+  zum nächsten Ereignis springen.
+- Eine Änderung an einem Gerät wird ein Ereignis zu diesem Zeitpunkt. Die
+  Zeitleiste zeigt die Ereignisse dort und kann sie löschen.
+- **Linear ramp** ändert die Werte gleichmäßig vom letzten Ereignis bis zu
+  diesem. Für eine Rampe von 12 V bei 10 s auf 24 V bei 20 s bei 10 s 12 V
+  einstellen (oder **Hold values** benutzen), dann bei 20 s 24 V, und dort
+  **Linear ramp** wählen.
+- Ein Doppelklick auf ein Gerät zeigt alle seine Ereignisse in diesem Schritt.
+  Dort gibst Du auch die **Erwartungswerte** und das **Modell** des Prüflings an
+  diesem Gerät ein, siehe [Testdatei](#test-datei). DenLab füllt beides nicht aus
+  den Einstellungen aus. Mit einem Modell lassen sich weitere hinzufügen, etwa mit
+  einem Fehler, und angeben, ob der Schritt damit bestehen oder fehlschlagen muss.
+
+  ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
+
+- DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
+  und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
+  ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
+  angeschlossenes Gerät. Der Editor nennt die Geräte, deren Treiber das nicht
+  können.
+- **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.
+  Kommentare in der Datei gehen verloren. Hat jemand anderes die Datei geändert,
+  hilft Speichern unter anderem Namen.
+- **Run** startet den Test so, wie er zu sehen ist, auch ungespeichert, und
+  wechselt zum Prüfplatz mit den Live-Werten. Bei echten Geräten fragt DenLab vor
+  jedem Lauf nach.
+
+Läuft ein Test, auch einer von der Kommandozeile, zeigt ihn jede Ansicht mit
+**Stop test**. Sein Ergebnis bleibt, bis es geschlossen wird:
+
+![Ergebnis eines Tests in der Simulation über dem Prüfplatz](images/test-result.png)
 
 ## Aufzeichnungen
 
@@ -117,10 +165,11 @@ Dateien aber löschen.
 | 0 | ausgeführt, beim Einstellen und Schalten vom Gerät bestätigt |
 | 1 | anderer Fehler |
 | 2 | falscher Aufruf, Wert ohne Einheit oder unbekanntes Gerät |
-| 3 | die Aufbau-Datei fehlt oder ist ungültig |
+| 3 | die Aufbau-Datei oder die Test-Datei fehlt oder ist ungültig |
 | 4 | von DenLab abgelehnt, zum Beispiel wegen eines Limits |
 | 5 | vom Gerät nicht ausgeführt, oder sein Zustand ist unbekannt |
 | 6 | der Dienst startet nicht, antwortet nicht oder läuft mit einem anderen Aufbau |
+| 7 | ein Test ist gelaufen, aber ein Messwert war nicht wie erwartet |
 
 Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
 Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
@@ -145,19 +194,27 @@ instruments:
       load: 10 Ohm
 ```
 
-`dut` und `connections` sind optional. Sie beschreiben, was angeschlossen ist,
-und die Weboberfläche zeichnet es:
+Alle anderen Teile sind optional. Sie beschreiben, was angeschlossen ist, und
+die Weboberfläche zeichnet es:
 
 ```yaml
+station:            # Prüfplatz mit den Geräten
+  name: Prüfplatz 2
+adapter:            # Prüfadapter, etwa ein Nadelbett oder ein Kabelbaum
+  name: Nadelbett Revision B
 dut:
   name: Relaisplatine
 connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüsse
-  supply: [supply.+, dut.VIN]
+  supply: [supply.+, adapter.X1, adapter.P7, dut.VIN]
   ground: [supply.-, dut.GND]
 ```
 
 Ein Netzgerät hat die Anschlüsse `+` und `-`. Die Namen der Anschlüsse am
-Prüfling (DUT) sind frei. Ein Anschluss gehört nur zu einem Netz.
+Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
+Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
+Anschluss gehört nur zu einem Netz.
+
+![Prüfplatz mit einem Nadelbett zwischen zwei Netzgeräten und dem Prüfling](images/test-adapter.png)
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
 `driver: [denlab-fnirsi-dps-150]` (siehe
@@ -174,6 +231,115 @@ welches Gerät er benutzen soll, mit genau einer dieser Angaben:
 Die Leistung wird als eingestellte Spannung mal eingestellter Strom geprüft,
 also als höchste Leistung, die die Werte zulassen. Eine geänderte Datei gilt
 nach `denlab stop`.
+
+## Test-Datei
+
+> [!NOTE]
+> Das Format kann sich noch ändern.
+
+Ein Test beschreibt Signale an den Anschlüssen des Prüflings, keine Befehle für
+ein Gerät. Er ist YAML oder JSON, beschrieben durch
+[`schema/test.schema.json`](../schema/test.schema.json):
+
+```yaml
+name: Relaisplatine, Einschalten
+steps:
+  - name: Eingangsspannung steigt
+    duration: 30 s
+    signals:
+      eingang:
+        type: dc_supply
+        hi: dut.VIN
+        lo: dut.GND
+        events:
+          - {at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}
+          - {at: 10 s, voltage: 12 V}
+          - {at: 20 s, voltage: 24 V, transition: linear}
+          - {at: 25 s, output: false}
+    expected:
+      - {signal: eingang, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
+    model:
+      platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      Platine braucht zu viel: {must: fail, model: {platine: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
+```
+
+- **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
+  in STD (IEEE 1641). DenLab findet das Gerät über die `connections` des Aufbaus.
+  Können mehrere das Signal liefern, wählt `instrument: NAME` eines aus.
+- **Ereignisse:** Jedes nennt, was sich zu seiner Zeit ändert, alles andere
+  bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
+  gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
+  Spannung von 12 V bei 10 s auf 24 V bei 20 s.
+- **Erwartungswerte:** Jede Messung zwischen `from` und `to` muss zwischen `min`
+  und `max` liegen, und es muss mindestens eine geben. Die Spannung ist die am
+  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind.
+- **Modell:** beschreibt, wie sich der Prüfling in einer Simulation verhält, bisher
+  als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
+  Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
+  Erwartungswerte aber nicht. Es leitet sie nie aus dem Modell ab.
+- **Varianten** (`variants`) sind weitere Modelle, etwa von einem defekten
+  Prüfling. Eine Simulation führt den Schritt mit jedem davon noch einmal aus,
+  dauert also länger. `must` sagt, ob der Schritt mit diesem Modell bestehen
+  (`pass`) oder fehlschlagen (`fail`) muss. Finden die Erwartungswerte den Fehler
+  nicht, ist der ganze Test nicht bestanden. Ein Schritt mit Varianten braucht
+  selbst ein Modell und Erwartungswerte. Löst ein Fehler einen Schutz aus, etwa
+  ein Kurzschluss, bricht der Test ab, und der Fehler gilt nicht als gefunden.
+
+  ![Ergebnis: Die Erwartungswerte finden eine offene Verbindung nicht](images/test-variants.png)
+
+- **Schritte** beginnen mit abgeschalteten Ausgängen, und an ihrem Ende werden
+  alle abgeschaltet.
+
+`denlab test check` prüft auch die Grenzwerte des Aufbaus, auch während einer
+Rampe.
+
+`denlab test from-recording` macht aus einer [Aufzeichnung](#aufzeichnungen)
+einen Test mit einem Schritt, der sich danach ändern lässt. Er enthält, was mit
+jedem Gerät getan wurde, dessen Ausgang an war. Messwerte enthält er nicht, denn
+nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommentar
+am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
+JSON kennt keine Kommentare, dort wird es nur angezeigt.
+
+### Einen Test ausführen
+
+`denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
+beendet ihn. Das Ergebnis nennt zu jedem Erwartungswert, was gemessen wurde, und
+ob das ein Trockenlauf, eine Simulation oder ein echtes Gerät war. Der Exit-Code
+ist 0, wenn nichts falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5,
+wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus sein.
+
+Dieselbe Datei läuft in einer Simulation und an echten Geräten, je nach den
+Treibern im Aufbau. Ist einer davon nicht `simulated`, startet der Test nur mit
+`--real`. Prüfe dann, dass der Prüfling so angeschlossen ist, wie es im Aufbau
+steht. Das Modell ignoriert DenLab dort, und die Varianten laufen nicht.
+
+- Während einer Rampe stellt DenLab etwa 10-mal je Sekunde neue Werte ein.
+- Solange ein Test läuft, kann nur er seine Geräte einstellen, einschalten und
+  freigeben. Abschalten kann sie jeder, und das bricht den Test ab.
+- Der Test wird auch abgebrochen, wenn ein Befehl fehlschlägt, ein Schutz auslöst
+  oder die Verbindung zu einem Gerät des Aufbaus verloren geht. DenLab schaltet
+  dann alle Ausgänge des Tests ab.
+- Kam eine Änderung mehr als 0,1 s zu spät, etwa weil der Rechner ausgelastet war,
+  steht das im Ergebnis.
+
+Eine laufende [Aufzeichnung](#aufzeichnungen) enthält auch den Test.
+
+`--junit DATEI` und `--html DATEI` schreiben das Ergebnis zusätzlich als Bericht,
+mit den Grenzwerten, dem niedrigsten und dem höchsten Messwert und bestanden oder
+nicht bestanden:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build-Server lesen JUnit-XML. Ein abgebrochener Test ist dort ein Fehler (error),
+ein Wert aus einem Trockenlauf übersprungen (skipped). Die HTML-Datei ist für
+Menschen und braucht nichts weiter, sie lässt sich also archivieren. Eine Datei mit
+diesem Namen wird ersetzt, und gelöscht, wenn der Test nicht startet. Die Weboberfläche bietet beide Berichte unter dem
+Ergebnis des letzten Tests an.
+
+![HTML-Bericht eines Tests mit zu hohem Strom](images/test-report.png)
 
 ## Was der Dienst von selbst tut
 
@@ -199,7 +365,7 @@ in Volt, Ampere und Watt.
 | --- | --- |
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
-| `GET /api/v1/setup` | Prüfling und Verbindungen |
+| `GET /api/v1/setup` | Prüfplatz, Prüfadapter, Prüfling und Verbindungen |
 | `GET /api/v1/instruments/NAME` | ein Gerät |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
@@ -207,5 +373,13 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
+| `GET /api/v1/recordings/ID/test` | ein Test aus der Aufzeichnung, und was er nicht enthält |
+| `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
+| `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
+| `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | Bericht des letzten Tests, `id` wie in seinem Ergebnis |
+| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
+| `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
+| `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
-| `GET /api/v1/live` | WebSocket: sendet alle Geräte und die laufende Aufzeichnung nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |
+| `GET /api/v1/live` | WebSocket: sendet alle Geräte, die laufende Aufzeichnung und den Test nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |

@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     # CHANGE: the release of your service, so that both have the same version of
     # the driver protocol.
-    "denlab-drivers @ git+https://github.com/the78mole/DenLab@v0.8.0#subdirectory=drivers/python",
+    "denlab-drivers @ git+https://github.com/the78mole/DenLab@v0.17.0#subdirectory=drivers/python",
 ]
 
 [project.optional-dependencies]

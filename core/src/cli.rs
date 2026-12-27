@@ -15,10 +15,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
+use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
+use crate::session;
 use crate::setup::{self, Class, SetupFile};
-use crate::units::{Ampere, Volt, Watt};
+use crate::test_file::{self, Test};
+use crate::units::{Ampere, Second, Volt, Watt};
 
 const DEFAULT_PORT: &str = "7370";
 const DEFAULT_SETUP: &str = "denlab.yaml";
@@ -43,6 +47,8 @@ pub enum Exit {
     Rejected = 4,
     NotCarriedOut = 5,
     Service = 6,
+    /// A test has run, but a measured value was not as expected.
+    Failed = 7,
 }
 
 struct Failure(Exit, String);
@@ -117,6 +123,9 @@ enum Command {
     /// Record the measurements of all instruments and what is done
     #[command(subcommand)]
     Record(Record),
+    /// Work with test files
+    #[command(subcommand)]
+    Test(TestCommand),
     /// Check the setup file
     Check,
     /// Show the JSON Schema of the setup file
@@ -125,7 +134,7 @@ enum Command {
     #[command(hide = true)]
     Driver {
         name: String,
-        #[arg(value_parser = ["run", "switch-off"])]
+        #[arg(value_parser = ["run", "switch-off", "check"])]
         mode: String,
     },
 }
@@ -149,6 +158,37 @@ enum Record {
         #[arg(long, short, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum TestCommand {
+    /// Make a test of a recording, to change it afterwards
+    FromRecording {
+        /// ID as "denlab record list" shows it, otherwise the newest one
+        id: Option<String>,
+        /// New file, otherwise the output of this command
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Check a test file with the setup. Switches nothing.
+    Check { file: PathBuf },
+    /// Run a test. Ctrl+C stops it.
+    Run {
+        file: PathBuf,
+        /// Allow the test to set real instruments and switch them on
+        #[arg(long)]
+        real: bool,
+        /// Write the result as JUnit XML, for example for a build server
+        #[arg(long, value_name = "FILE")]
+        junit: Option<PathBuf>,
+        /// Write the result as a report for people
+        #[arg(long, value_name = "FILE")]
+        html: Option<PathBuf>,
+    },
+    /// Stop the running test and switch off its outputs
+    Stop,
+    /// Show the JSON Schema of the test file
+    Schema,
 }
 
 pub fn main() -> ExitCode {
@@ -176,7 +216,7 @@ pub fn main() -> ExitCode {
                 let error = serde_json::json!({ "error": { "message": message } });
                 println!("{error}");
             } else {
-                eprintln!("Error: {message}");
+                eprintln!("Error: {}", plain(&message));
             }
             ExitCode::from(exit as u8)
         }
@@ -202,6 +242,7 @@ fn run(cli: &Cli) -> Result<()> {
             );
         }
         Command::Record(command) => record(options, &client, command)?,
+        Command::Test(command) => test(options, &client, command)?,
         Command::Stop => stop(options, &client)?,
         Command::AllOff => {
             // Whatever the setup in this folder is: all outputs off.
@@ -241,7 +282,10 @@ fn run(cli: &Cli) -> Result<()> {
                 volt: voltage.map(|v| v.0),
                 ampere: current.map(|a| a.0),
             };
-            show_instrument(options, &client.set(&address(instrument, "/set"), &values)?);
+            show_instrument(
+                options,
+                &client.send(&address(instrument, "/set"), &values)?,
+            );
         }
         Command::On { instrument } => {
             client.ensure(options)?;
@@ -386,22 +430,8 @@ fn record(options: &Options, client: &Client, command: &Record) -> Result<()> {
             });
         }
         Record::Export { id, format, output } => {
-            let id = match id {
-                Some(id) => id.clone(),
-                None => match recording::list(&folder).map_err(unreadable)?.first() {
-                    Some(newest) => newest.id.clone(),
-                    None => return Err(Failure::new(Exit::Other, "there is no recording")),
-                },
-            };
-            let file = recording::open(&folder, &id).map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => {
-                    let message = format!("there is no recording \"{id}\"");
-                    Failure(Exit::Usage, message)
-                }
-                _ => unreadable(error),
-            })?;
-            let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
-            let format = format.unwrap_or(match output.as_ref().is_some_and(is_json) {
+            let file = open_recording(id.as_deref())?;
+            let format = format.unwrap_or(match output.as_deref().is_some_and(is_json) {
                 true => Format::Json,
                 false => Format::Csv,
             });
@@ -409,6 +439,259 @@ fn record(options: &Options, client: &Client, command: &Record) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Opens the recording with this ID, or the newest one.
+fn open_recording(id: Option<&str>) -> Result<File> {
+    let folder = recording::folder(&state_dir()?);
+    let unreadable = |e| Failure(Exit::Other, format!("{}: {e}", folder.display()));
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => match recording::list(&folder).map_err(unreadable)?.first() {
+            Some(newest) => newest.id.clone(),
+            None => return Err(Failure::new(Exit::Other, "there is no recording")),
+        },
+    };
+    recording::open(&folder, &id).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            let message = format!("there is no recording \"{id}\"");
+            Failure(Exit::Usage, message)
+        }
+        _ => unreadable(error),
+    })
+}
+
+/// Only `run` and `stop` use the service. The others cannot switch anything.
+///
+/// @relation(TST-005, scope=function)
+fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()> {
+    match command {
+        TestCommand::Run {
+            file,
+            real,
+            junit,
+            html,
+        } => {
+            let reports = [(report::Format::Junit, junit), (report::Format::Html, html)];
+            let reports = reports
+                .into_iter()
+                .filter_map(|(format, path)| Some((format, path.as_deref()?)));
+            run_test(options, client, file, *real, reports.collect())?;
+        }
+        TestCommand::Stop => {
+            if client.info()?.is_none() {
+                return Err(Failure::new(Exit::Rejected, "no test is running"));
+            }
+            let run: TestRun = client.post("/api/v1/test/stop")?;
+            show(options, &run, || print_test(&run));
+            if run.outputs_off != Some(true) {
+                // The reason is already shown.
+                return Err(Failure::new(Exit::NotCarriedOut, ""));
+            }
+        }
+        TestCommand::Schema => print!("{}", test_file::schema()),
+        TestCommand::Check { file } => {
+            let test = read_test(options, file)?;
+            let steps: Vec<_> = test.steps.iter().map(|step| &step.name).collect();
+            show(
+                options,
+                &serde_json::json!({ "valid": true, "steps": steps }),
+                || println!("{} is valid with this setup", file.display()),
+            );
+        }
+        TestCommand::FromRecording { id, output } => {
+            let (test, notes) = session::to_test(open_recording(id.as_deref())?)
+                .map_err(|e| Failure(Exit::Other, e))?;
+            for note in &notes {
+                eprintln!("Note: {note}");
+            }
+            let text = match options.json || output.as_deref().is_some_and(is_json) {
+                true => serde_json::to_string_pretty(&test).expect("a test is valid JSON") + "\n",
+                false => test.yaml(&notes),
+            };
+            match output {
+                None => print!("{text}"),
+                // Never overwrites a test that was changed by hand.
+                Some(path) => {
+                    let failure = |e| Failure(Exit::Other, format!("{}: {e}", path.display()));
+                    let mut file = File::create_new(path).map_err(failure)?;
+                    if let Err(error) = file.write_all(text.as_bytes()) {
+                        drop(file);
+                        // It is new and only half a test.
+                        let _ = std::fs::remove_file(path);
+                        return Err(failure(error));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_test(options: &Options, file: &Path) -> Result<Test> {
+    let setup = read_setup(&setup_path(options))?.setup;
+    let test = Test::read(file).map_err(|e| Failure(Exit::Setup, e))?;
+    test.check(&setup)
+        .map_err(|e| Failure(Exit::Setup, format!("{}: {e}", file.display())))?;
+    Ok(test)
+}
+
+fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "json")
+}
+
+/// The same for every way to write the path of a file, which may not exist yet.
+fn place(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| {
+        let folder = path.parent().filter(|folder| *folder != Path::new(""));
+        let folder = folder.unwrap_or(Path::new(".")).canonicalize();
+        match (folder, path.file_name()) {
+            (Ok(folder), Some(name)) => folder.join(name),
+            _ => path.into(),
+        }
+    })
+}
+
+/// Names come from files, and a terminal would obey control characters.
+fn plain(text: &str) -> String {
+    let harmless = |char: char| char == '\n' || !char.is_control();
+    text.replace(|char| !harmless(char), "\u{fffd}")
+}
+
+/// Starts a test in the service and waits for its end.
+///
+/// @relation(TST-006, scope=function)
+fn run_test(
+    options: &Options,
+    client: &Client,
+    file: &Path,
+    real: bool,
+    reports: Vec<(report::Format, &Path)>,
+) -> Result<()> {
+    let places: Vec<_> = reports.iter().map(|(_, path)| place(path)).collect();
+    if places.contains(&place(file)) {
+        let message = "a report must not replace the test";
+        return Err(Failure::new(Exit::Usage, message));
+    }
+    if matches!(&places[..], [one, other] if one == other) {
+        return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+    }
+    // If the test does not start, nobody must take an old report for its result.
+    // Something else than a file, such as /dev/stdout, stays.
+    for (_, path) in &reports {
+        if std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
+            std::fs::remove_file(path)
+                .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
+        }
+    }
+    let test = read_test(options, file)?;
+    client.ensure(options)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Failure::new(Exit::Other, e))?;
+    runtime.block_on(async {
+        // Listens before the test starts, so that no Ctrl+C is missed.
+        let interrupt = tokio::signal::ctrl_c();
+        tokio::pin!(interrupt);
+        let _ = futures_util::poll!(&mut interrupt);
+        let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
+        let (id, mut shown) = (run.id, None);
+        while run.progress == Progress::Running {
+            let place = Some((run.step, run.variant.clone()));
+            if place != shown && !options.json {
+                let variant = run.variant.iter();
+                let variant: String = variant.map(|v| format!(", model {v}")).collect();
+                let (step, steps, name) = (run.step, run.steps, &run.step_name);
+                say(format!("Step {step} of {steps}: {name}{variant}"));
+                shown = place;
+            }
+            run = tokio::select! {
+                _ = &mut interrupt => {
+                    match client.post(&format!("/api/v1/test/stop?id={id}")) {
+                        // It may have ended just before. Then its result counts.
+                        Err(Failure(Exit::Rejected, message)) => {
+                            match client.get::<Option<TestRun>>("/api/v1/test")? {
+                                Some(run) if run.id == id => run,
+                                _ => return Err(Failure(Exit::Rejected, message)),
+                            }
+                        }
+                        stopped => stopped?,
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    match client.get::<Option<TestRun>>("/api/v1/test")? {
+                        Some(run) if run.id == id => run,
+                        _ => {
+                            let message = "the end of the test is unknown, another one has started";
+                            return Err(Failure::new(Exit::Service, message));
+                        }
+                    }
+                }
+            };
+        }
+        show(options, &run, || print_test(&run));
+        let mut written = Ok(());
+        for (format, path) in reports {
+            if let Err(error) = std::fs::write(path, format.report(&run)) {
+                let message = format!("the report is missing: {}: {error}", path.display());
+                eprintln!("{message}");
+                // Already shown, because the result of the test comes first.
+                written = Err(Failure::new(Exit::Other, ""));
+            }
+        }
+        // The reason is already shown.
+        match (run.progress, run.verdict) {
+            (Progress::Completed, Verdict::Failed) => Err(Failure::new(Exit::Failed, "")),
+            (Progress::Completed, _) => written,
+            _ => Err(Failure::new(Exit::NotCarriedOut, "")),
+        }
+    })
+}
+
+fn say(text: String) {
+    println!("{}", plain(&text));
+}
+
+fn print_check(check: &Check) {
+    say(format!(
+        "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
+        check.step,
+        check.quantity,
+        check.signal,
+        Second(check.from),
+        Second(check.to),
+        check.verdict,
+        check.measured(),
+        check.expected(),
+        check.mode,
+    ));
+}
+
+/// @relation(TST-015, scope=function)
+fn print_test(run: &TestRun) {
+    run.checks.iter().for_each(print_check);
+    for variant in &run.variants {
+        say(format!(
+            "  Step {} with the model {}: {}, {}",
+            variant.step,
+            variant.name,
+            variant.verdict,
+            variant.result(),
+        ));
+    }
+    match (&run.progress, &run.error) {
+        (Progress::Aborted, error) => {
+            let error = error.as_deref().unwrap_or("no reason given");
+            say(format!("{}: {}: {error}", run.outcome(), run.name));
+        }
+        _ => say(format!("{}: {}", run.outcome(), run.name)),
+    }
+    // Smaller ones are normal on a computer.
+    if run.delay > 0.1 {
+        println!("  WARNING:  a change came {:.1} s too late", run.delay);
+    }
 }
 
 fn export(recording: File, format: Format, output: Option<&Path>) -> Result<()> {
@@ -567,7 +850,7 @@ impl Client {
         self.answer(request.send_empty())
     }
 
-    fn set<T: DeserializeOwned>(&self, path: &str, values: &SetValues) -> Result<T> {
+    fn send<T: DeserializeOwned>(&self, path: &str, values: &impl Serialize) -> Result<T> {
         let request = self.agent.post(format!("{}{path}", self.base));
         self.answer(request.send_json(values))
     }

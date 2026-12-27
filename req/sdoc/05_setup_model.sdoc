@@ -73,7 +73,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7ba6ce75088b4df3bafcadf020583fef
 UID: MOD-003
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Parts as in ATML
 STATEMENT: >>>
@@ -99,7 +99,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 91c4f1f833bd4551a75cfef55743fbdc
 UID: MOD-004
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Small setups stay small
 STATEMENT: >>>
@@ -245,6 +245,36 @@ Kommentar: [Claude] Vorschlag von Claude vom 23.12.2026, noch nicht abgestimmt.
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-009
+
+[REQUIREMENT]
+MID: a5c37f35086840d093e94151085c3c27
+UID: MOD-014
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs in the setup
+STATEMENT: >>>
+The setup must name the outputs of an instrument that it uses. Every output must have limits and terminals of its own. For an instrument with one output, the user must be able to omit the name of the output. For an instrument with several outputs, DenLab must reject a setup without these names. It must also reject an output that the instrument does not have. DenLab must refuse to set or switch on an output that the setup does not name.
+<<<
+RATIONALE: >>>
+DenLab can then check the nets and limits in a setup file without starting the program of a driver. The comparison with the outputs of the instrument needs the driver ([LINK: INS-019]). Existing setups stay valid.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge im Aufbau
+
+Aussage: Der Aufbau muss die Ausgänge eines Geräts nennen, die er verwendet. Jeder Ausgang muss eigene Grenzen und Klemmen haben. Bei einem Gerät mit einem Ausgang muss der Nutzer den Namen des Ausgangs weglassen können. Bei einem Gerät mit mehreren Ausgängen muss DenLab einen Aufbau ohne diese Namen ablehnen. Es muss auch einen Ausgang ablehnen, den das Gerät nicht hat. DenLab muss sich weigern, einen Ausgang einzustellen oder einzuschalten, den der Aufbau nicht nennt.
+
+Begründung: DenLab kann die Netze und Grenzen in einer Aufbaudatei dann prüfen, ohne das Programm eines Treibers zu starten. Der Vergleich mit den Ausgängen des Geräts braucht den Treiber ([LINK: INS-019]). Bestehende Aufbauten bleiben gültig.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+- TYPE: Parent
+  VALUE: UR-012
 
 [REQUIREMENT]
 MID: e6f738e6bc244a80bf4524a3b27b0d22

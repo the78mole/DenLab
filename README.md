@@ -28,7 +28,7 @@ to do is described in the
 | [`proto`](proto) | Messages between the service and the drivers, see [Driver protocol](docs/driver-protocol.md) |
 | [`drivers/python`](drivers/python) | Drivers in Python |
 | [`drivers/templates`](drivers/templates/README.md) | Templates for your own driver in Python or Rust |
-| [`schema`](schema) | JSON Schema of the setup file |
+| [`schema`](schema) | JSON Schemas of the setup file and the test file |
 | [`examples`](examples) | Example of a setup |
 | [`web`](web) | Web UI in TypeScript with React, built with Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Builds the overview page for GitHub Pages |

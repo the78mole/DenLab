@@ -103,7 +103,7 @@ def test_the_web_ui_only_contains_its_dependencies():
     package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))
     imported = set()
     for file in (ROOT / "web" / "src").rglob("*.ts*"):
-        for path in re.findall(r"""(?:from|import)\s*\(?\s*["']([^."'][^"']*)["']""", file.read_text(encoding="utf-8")):
+        for path in re.findall(r"""(?:from|import)\s*\(?\s*["']([@\w][@\w./-]*)["']""", file.read_text(encoding="utf-8")):
             imported.add("/".join(path.split("/")[: 2 if path.startswith("@") else 1]))
     assert {"react", "@xyflow/react"} <= imported <= set(package["dependencies"])
 

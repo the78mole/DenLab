@@ -16,9 +16,9 @@ name = "denlab"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 clap = { version = "4.6", features = ["derive", "env"] }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "std"] }
 getrandom = "0.4"
 humantime = "2.3"
 prost = "0.14"

@@ -22,6 +22,8 @@ class FakeSocket {
   }
 }
 
+const parts = { station: { name: "" }, adapter: { name: "" } };
+
 const STATE: SupplyState = {
   time: "2026-12-26T21:00:00.000Z",
   output_on: false,
@@ -42,6 +44,7 @@ function supply(
   return {
     name: "supply",
     class: "PowerSupply",
+    simulated: true,
     connection: "connected",
     error: null,
     info: {
@@ -79,7 +82,7 @@ const enter = (name: string, value: string) =>
 beforeEach(() => {
   FakeSocket.all = [];
   requests = [];
-  setup = { dut: { name: "" }, connections: {} };
+  setup = { ...parts, dut: { name: "" }, connections: {} };
   recordings = { running: null, recordings: [] };
   recording = null;
   answer = () => Response.json({});
@@ -97,7 +100,7 @@ beforeEach(() => {
         : Response.json(setup);
     }
     const body = options.body ? JSON.parse(String(options.body)) : null;
-    requests.push([`${options.method} ${address.pathname}`, body]);
+    requests.push([`${options.method} ${address.pathname}${address.search}`, body]);
     return answer();
   });
 });
@@ -226,7 +229,8 @@ test("a value that is not a number does not break the panel", () => {
   render(<App />);
   send(supply({ volt: null, watt: null, set_volt: null }));
   expect(screen.getByTestId("volt").textContent).toBe("–––");
-  expect(field("Voltage in V").value).toBe("–");
+  expect(field("Voltage in V").value).toBe("");
+  expect(field("Voltage in V").placeholder).toBe("–");
   expect(button("Off").disabled).toBe(false);
 });
 
@@ -318,6 +322,7 @@ function withLayout() {
 test("the test bench shows and operates the setup", async () => {
   withLayout();
   setup = {
+    ...parts,
     dut: { name: "Board" },
     connections: { vin: ["supply.+", "dut.VIN"], gnd: ["supply.-", "dut.GND"] },
   };
@@ -354,7 +359,7 @@ test("the test bench shows and operates the setup", async () => {
 /** @relation(SAF-015, scope=function) */
 test("a device on the bench shows that its output stays on", async () => {
   withLayout();
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   const info = { ...supply().info!, output_stays_on: true };
   // Also next to another message.
@@ -368,7 +373,7 @@ test("a double click opens all settings of a device", async () => {
   HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) {
     this.open = true;
   };
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   send(supply());
   const device = await screen.findByRole("article", { name: "supply" });
@@ -383,7 +388,7 @@ test("a double click opens all settings of a device", async () => {
 
 test("all views share what is entered", async () => {
   withLayout();
-  setup = { dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
+  setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
   send(supply(), supply({}, { name: "second" }));
   await screen.findByRole("article", { name: "supply" });
@@ -400,6 +405,26 @@ test("all views share what is entered", async () => {
   expect(on("supply").disabled).toBe(true);
   expect(volt("second").value).toBe("5");
   expect(on("second").disabled).toBe(false);
+});
+
+/** @relation(MOD-003, MOD-010, scope=function) */
+test("the test bench shows station and test adapter", async () => {
+  withLayout();
+  setup = {
+    station: { name: "Bench 2" },
+    adapter: { name: "Needle bed" },
+    dut: { name: "Board" },
+    connections: { vin: ["supply.+", "adapter.X1", "adapter.P7", "dut.VIN"] },
+  };
+  render(<App />);
+  send(supply({ output_on: true, volt: 5, ampere: 0.5 }));
+  const adapter = await screen.findByRole("article", { name: "Test adapter" });
+  within(adapter).getByText("Needle bed");
+  within(adapter).getByText("X1 – P7");
+  screen.getByText("Bench 2");
+  // The adapter does not hide which outputs reach the device under test.
+  const dut = screen.getByRole("article", { name: "Device under test" });
+  within(dut).getByText("supply: 5.00 V, 0.500 A");
 });
 
 test("without the connections the panels stay and tell why", async () => {
@@ -455,4 +480,78 @@ test("recordings can be downloaded", async () => {
   expect(cells).toEqual(["running", "interrupted", "1:02:03"]);
   const link = screen.getByRole("link", { name: "Download 1 as CSV" });
   expect(link.getAttribute("href")).toBe("api/v1/recordings/1/csv");
+});
+
+/** @relation(TST-008, TST-014, TST-015, scope=function) */
+test("a running test can be stopped and its result is shown", async () => {
+  render(<App />);
+  const run = {
+    id: 1,
+    name: "Board",
+    progress: "running",
+    step: 1,
+    steps: 2,
+    step_name: "Rises",
+    variant: null as string | null,
+    delay: 0,
+    error: null as string | null,
+    outputs_off: null as boolean | null,
+    verdict: "not_evaluated",
+    checks: [] as object[],
+    variants: [] as object[],
+  };
+  const live = (change: Partial<typeof run>) =>
+    act(() =>
+      FakeSocket.all.at(-1)!.onmessage!({
+        data: JSON.stringify({
+          instruments: [supply()],
+          recording: null,
+          test: { ...run, ...change },
+        }),
+      }),
+    );
+  live({});
+  const result = () => screen.getByRole("region", { name: "Test result" });
+  expect(result().textContent).toContain("Test is running Board, step 1 of 2: Rises");
+  await click("Stop test");
+  expect(requests).toEqual([["POST /api/v1/test/stop?id=1", null]]);
+
+  live({ progress: "aborted", error: "the test was stopped", outputs_off: false });
+  expect(result().textContent).toContain("Aborted Board");
+  within(result()).getByText("the test was stopped");
+  within(result()).getByText(/Outputs may still be on/);
+
+  const check = {
+    step: 1, mode: "simulation", signal: "vin", instrument: "supply", quantity: "voltage",
+    from: 1, to: 2, min: 4.9, max: null, lowest: 4.5, highest: 5, measurements: 9,
+    verdict: "failed",
+  };
+  live({ id: 2, progress: "completed", outputs_off: true, verdict: "failed", checks: [check] });
+  const links = within(result()).getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["api/v1/test/2/html", "api/v1/test/2/junit"]);
+  const cells = within(result()).getAllByRole("cell").map((cell) => cell.textContent);
+  expect(cells).toEqual([
+    "1", "vin, voltage", "1 s to 2 s", "at least 4.9 V", "4.5 V to 5 V", "Failed", "Simulation",
+  ]);
+  // @relation(TST-013, scope=line)
+  live({ id: 2, variant: "open" });
+  expect(result().textContent).toContain("step 1 of 2: Rises, model open");
+  live({
+    id: 2, progress: "completed", outputs_off: true, verdict: "failed",
+    variants: [
+      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check] },
+      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check] },
+      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }] },
+    ],
+  });
+  const items = within(result()).getAllByRole("listitem").map((item) => item.textContent);
+  expect(items).toEqual([
+    "Step 1 with the model open: Passed, it fails, as it must",
+    "Step 1 with the model short: Failed, it passes, but it must fail",
+    "Step 2 with the model open: Failed, a measurement is missing",
+  ]);
+  await click("Close result");
+  expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);
+  live({ id: 3 });
+  result();
 });

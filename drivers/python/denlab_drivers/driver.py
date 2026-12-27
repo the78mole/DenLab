@@ -103,6 +103,16 @@ class PowerSupply:
         #: longer than some milliseconds should then give up with Refused.
         self.hurry: Callable[[], bool] = lambda: False
 
+    def check(self, volt: float | None, ampere: float | None) -> None:
+        """Raises :class:`Refused` if the instrument would not accept these set
+        values. This is recommended, but not every driver can do it.
+
+        It runs without :meth:`connect` and must not use the instrument.
+
+        @relation(INS-013, scope=function)
+        """
+        raise NotImplementedError
+
     def connect(self) -> Info:
         """Opens the connection without changing anything on the instrument."""
         raise NotImplementedError
@@ -217,8 +227,9 @@ class Runner:
         self.queue = Queue()
         driver.hurry = self.queue.off_is_waiting
         self.connected = False
-        #: Clock of the service minus own clock (ARCH-011).
-        self.offset = 0
+        #: Own time of the most exact message, and by how much the clock of the
+        #: service is ahead then, in ns (ARCH-011).
+        self.clock = (0, 0)
         self.context = zmq.Context.instance()
         self.service = self.context.socket(zmq.DEALER)
         self.service.setsockopt(zmq.IDENTITY, os.environ["DENLAB_DRIVER_TOKEN"].encode())
@@ -231,8 +242,20 @@ class Runner:
     def message(self, reply_to: int, at: float | None = None, **body: Any) -> bytes:
         """`at` is the time that the message is about, otherwise now."""
         own = time.monotonic_ns() if at is None else round(at * 1e9)
-        now = max(own + self.offset, 0)
+        now = max(self.service_time(own), 0)
         return self.pb.ToService(reply_to=reply_to, service_time_ns=now, **body).SerializeToString()
+
+    def service_time(self, own: int) -> int:
+        at, ahead = self.clock
+        # An old message loses 0.1 %, which is more than two clocks can differ.
+        return own + ahead - (own - at) // 1000
+
+    def set_clock(self, service: int, own: int) -> None:
+        """A message is always late, sometimes more than the one before. So the
+        one that says the latest time is the most exact one. Otherwise the clock
+        would jump back, and a new state would look older than the one before."""
+        if service > self.service_time(own):
+            self.clock = (own, service - own)
 
     def failed(self, error: Exception) -> dict[str, Any]:
         # Anything unexpected may also have left the connection in disorder.
@@ -305,7 +328,11 @@ class Runner:
     def run(self) -> int:
         zmq, pb = self.zmq, self.pb
         self.service.connect(os.environ["DENLAB_DRIVER_ENDPOINT"])
-        hello = pb.Hello(protocol_version=PROTOCOL_VERSION, instrument_class="PowerSupply")
+        hello = pb.Hello(
+            protocol_version=PROTOCOL_VERSION,
+            instrument_class="PowerSupply",
+            checks_values=type(self.driver).check is not PowerSupply.check,
+        )
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)
@@ -322,7 +349,7 @@ class Runner:
                 continue
             message = pb.ToDriver.FromString(self.service.recv())
             last_message = time.monotonic()
-            self.offset = message.service_time_ns - time.monotonic_ns()
+            self.set_clock(message.service_time_ns, time.monotonic_ns())
             name = message.WhichOneof("body")
             if name == "welcome":
                 limit = message.welcome.heartbeat_timeout_ms / 1000
@@ -375,15 +402,31 @@ def switch_off(driver_class: type[PowerSupply], config: Config) -> str | None:
         return str(error)
 
 
+def check(driver: PowerSupply, values: list[dict[str, float]]) -> list[str | None]:
+    """Says for each of the set values why it is not valid."""
+
+    def reason(volt: float | None = None, ampere: float | None = None) -> str | None:
+        try:
+            driver.check(volt, ampere)
+        except Refused as error:
+            return str(error)
+        return None
+
+    return [reason(**each) for each in values]
+
+
 def main(driver_class: type[PowerSupply]) -> None:
     """Runs a driver as a program, see ``docs/driver-protocol.md``.
 
     @relation(SAF-010, scope=function)
     """
     mode = sys.argv[-1]
-    if mode not in ("run", "switch-off"):
-        sys.exit("Usage: run | switch-off. The service of DenLab starts the drivers.")
+    if mode not in ("run", "switch-off", "check"):
+        sys.exit("Usage: run | switch-off | check. The service of DenLab starts the drivers.")
     config = Config.from_environment(mode == "switch-off")
+    if mode == "check":
+        print(json.dumps(check(driver_class(config), json.load(sys.stdin))))
+        return
     if mode == "switch-off":
         deadline = time.monotonic() + RETRY
         while (reason := switch_off(driver_class, config)) is not None:

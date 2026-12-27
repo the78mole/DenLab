@@ -16,7 +16,8 @@ message ToDriver {
   // Number of the request, repeated in ToService.reply_to. 0: no answer expected.
   uint64 id = 1;
   // Clock of the service: nanoseconds since 1970-01-01 UTC. The driver derives
-  // all its timestamps from it (ARCH-011).
+  // all its timestamps from it (ARCH-011). They must never go back: a message can
+  // arrive later than the one before, so use the one that says the latest time.
   uint64 service_time_ns = 2;
   oneof body {
     Welcome welcome = 10;
@@ -28,6 +29,7 @@ message ToDriver {
     SwitchOn switch_on = 22;
     SwitchOff switch_off = 23;
     Release release = 24;
+    Simulate simulate = 25;
   }
 }
 
@@ -51,6 +53,8 @@ message Hello {
   uint32 protocol_version = 1;
   // Name of the instrument class, such as "PowerSupply".
   string instrument_class = 2;
+  // The program can also be started with `check` to check set values (INS-013).
+  bool checks_values = 3;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -116,6 +120,13 @@ message SwitchOff {}
 
 // Unlocks the controls on the instrument (INS-012).
 message Release {}
+
+// What is connected to the output. Only a simulated instrument gets this, all
+// others answer Failed.
+message Simulate {
+  // Resistance between the terminals. Nothing is connected if it is not stated.
+  optional double load_ohm = 1;
+}
 
 message PowerSupplyState {
   bool output_on = 1;

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -22,9 +22,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
-use crate::service::{Error, ErrorKind, InstrumentView, OffResult, Service};
+use crate::report;
+use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service};
+use crate::session;
 use crate::setup::SetupFile;
+use crate::test_file::Test;
+use crate::test_store::{self, Changed, Stored};
 
 /// Answer to `GET /api/v1/service`. The command line recognises by it that it
 /// speaks to DenLab.
@@ -51,6 +56,8 @@ pub struct Status {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Live {
     pub recording: Option<Running>,
+    /// The test that is running, or the last one.
+    pub test: Option<TestRun>,
     pub instruments: Vec<InstrumentView>,
 }
 
@@ -126,12 +133,17 @@ async fn service_info(State(app): State<App>) -> Json<ServiceInfo> {
     Json(info(&app.service))
 }
 
-/// What is connected to what: part of the setup that the web UI draws.
+/// The parts and what is connected to what: part of the setup that the web UI draws.
 ///
 /// @relation(MOD-010, scope=function)
 async fn setup(State(app): State<App>) -> Json<serde_json::Value> {
     let setup = &app.service.setup.setup;
-    Json(json!({ "dut": setup.dut, "connections": setup.connections }))
+    Json(json!({
+        "station": setup.station,
+        "adapter": setup.adapter,
+        "dut": setup.dut,
+        "connections": setup.connections,
+    }))
 }
 
 async fn status(State(app): State<App>) -> Json<Status> {
@@ -203,6 +215,134 @@ async fn stop_recording(State(app): State<App>) -> Result<Json<Running>, Error> 
     complete(async move { app.service.stop_recording().await })
         .await
         .map(Json)
+}
+
+/// The test that is running, or the last one. `null` if there was none.
+async fn test_state(State(app): State<App>) -> Json<Option<TestRun>> {
+    Json(app.service.player.view())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopTest {
+    /// Number of the test. Without it, the one that is running.
+    id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartTest {
+    /// Real instruments are allowed.
+    #[serde(default)]
+    real: bool,
+}
+
+async fn start_test(
+    State(app): State<App>,
+    Query(options): Query<StartTest>,
+    Json(test): Json<Test>,
+) -> Result<Json<TestRun>, Error> {
+    complete(async move { app.service.start_test(test, options.real).await })
+        .await
+        .map(Json)
+}
+
+/// The result of the last test as a file.
+///
+/// @relation(TST-021, scope=function)
+async fn test_report(
+    State(app): State<App>,
+    Path((id, format)): Path<(u64, report::Format)>,
+) -> Response {
+    let run = app.service.player.view();
+    let ended = |run: &TestRun| run.id == id && run.progress != Progress::Running;
+    let Some(run) = run.filter(ended) else {
+        let message = "there is only a report of the last test, after its end";
+        return (StatusCode::NOT_FOUND, message).into_response();
+    };
+    let (content_type, end) = match format {
+        report::Format::Junit => ("application/xml", "xml"),
+        report::Format::Html => ("text/html; charset=utf-8", "html"),
+    };
+    let time = run.started.replace([':', '.'], "-");
+    let name = format!("attachment; filename=\"denlab-test-{time}.{end}\"");
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CONTENT_DISPOSITION, name.as_str()),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        format.report(&run),
+    )
+        .into_response()
+}
+
+async fn stop_test(
+    State(app): State<App>,
+    Query(options): Query<StopTest>,
+) -> Result<Json<TestRun>, Error> {
+    complete(async move { app.service.stop_test(options.id).await })
+        .await
+        .map(Json)
+}
+
+/// Reads or writes files without holding up other requests.
+async fn with_files<T: Send + 'static>(
+    app: App,
+    work: impl FnOnce(&Service, &FilePath) -> Result<T, Error> + Send + 'static,
+) -> Result<Json<T>, Error> {
+    let work = move || work(&app.service, &test_store::folder(&app.service.setup.path));
+    let result = tokio::task::spawn_blocking(work).await;
+    result.expect("reading files does not panic").map(Json)
+}
+
+async fn tests(State(app): State<App>) -> Result<Json<Vec<String>>, Error> {
+    with_files(app, |_, folder| test_store::list(folder)).await
+}
+
+async fn read_test(
+    State(app): State<App>,
+    Path(name): Path<String>,
+) -> Result<Json<Stored>, Error> {
+    let read = move |service: &Service, folder: &FilePath| {
+        test_store::read(folder, &name, &service.setup.setup)
+    };
+    with_files(app, read).await
+}
+
+async fn write_test(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    Json(new): Json<Changed>,
+) -> Result<Json<Stored>, Error> {
+    let write = move |service: &Service, folder: &FilePath| {
+        test_store::write(folder, &name, new, &service.setup.setup)
+    };
+    with_files(app, write).await
+}
+
+/// @relation(TST-034, TST-035, scope=function)
+async fn check_test(State(app): State<App>, Json(test): Json<Test>) -> Json<TestCheck> {
+    Json(app.service.check_test(&test).await)
+}
+
+/// Makes a test of a recording, without saving it.
+///
+/// @relation(TST-005, scope=function)
+async fn recorded_test(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, Error> {
+    let convert = move |service: &Service, _: &FilePath| {
+        if service.recording().is_some_and(|running| running.id == id) {
+            return Err(rejected("the recording is still running"));
+        }
+        let file = recording::open(&recording::folder(&service.state_dir), &id)
+            .map_err(|e| rejected(format!("the recording cannot be read: {e}")))?;
+        let (test, notes) = session::to_test(file).map_err(rejected)?;
+        Ok(json!({ "test": test, "notes": notes }))
+    };
+    with_files(app, convert).await
 }
 
 /// Why a recording cannot be read.
@@ -298,6 +438,7 @@ async fn send_live(service: Arc<Service>, mut socket: WebSocket) {
             _ = interval.tick() => {
                 let live = Live {
                     recording: service.recording(),
+                    test: service.player.view(),
                     instruments: service.views(),
                 };
                 let text = serde_json::to_string(&live).expect("a view is valid JSON");
@@ -390,7 +531,15 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/recordings", get(recordings))
         .route("/api/v1/recordings/start", post(start_recording))
         .route("/api/v1/recordings/stop", post(stop_recording))
+        .route("/api/v1/recordings/{id}/test", get(recorded_test))
         .route("/api/v1/recordings/{id}/{format}", get(download))
+        .route("/api/v1/test/{id}/{format}", get(test_report))
+        .route("/api/v1/tests", get(tests))
+        .route("/api/v1/tests/{name}", get(read_test).put(write_test))
+        .route("/api/v1/test/check", post(check_test))
+        .route("/api/v1/test", get(test_state))
+        .route("/api/v1/test/start", post(start_test))
+        .route("/api/v1/test/stop", post(stop_test))
         .route("/api/v1/stop", post(stop))
         .route("/api/v1/instruments/{name}", get(status_of))
         .route("/api/v1/instruments/{name}/read", post(read))

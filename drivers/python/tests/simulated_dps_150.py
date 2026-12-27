@@ -22,6 +22,9 @@ class SimulatedDps150(TcpInstrument):
 
     def __init__(self, load: float = 10.0) -> None:
         self.load = load
+        #: Voltage of the USB-C supply. Only voltages 0.2 V below it are possible,
+        #: but the instrument takes over any other value too.
+        self.supply = 20.2
         self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
         self.on = False
         self.tripped = 0
@@ -37,6 +40,8 @@ class SimulatedDps150(TcpInstrument):
         self.forget_every = 7
         self.silent = False
         self.ignore_set = False
+        #: A protection trips right before the output is switched off.
+        self.trips_at_the_end = False
         super().__init__()
 
     @property
@@ -52,10 +57,11 @@ class SimulatedDps150(TcpInstrument):
     def everything(self) -> bytes:
         data = bytearray(139)
         volt, ampere = self.measure()
-        struct.pack_into("<f", data, 0, 20.0)
+        struct.pack_into("<f", data, 0, self.supply)
         struct.pack_into("<3f", data, 12, volt, ampere, volt * ampere)
         for register, offset in FLOATS.items():
             struct.pack_into("<f", data, offset, self.values[register])
+        struct.pack_into("<2f", data, 111, self.supply - 0.2, 5.1)
         data[107] = self.on
         data[108] = self.tripped
         data[109] = volt >= self.values[0xC1] - 0.001
@@ -111,6 +117,8 @@ class SimulatedDps150(TcpInstrument):
             on = data == b"\1"
             if on and self.can_reset:
                 self.reset_time = time.monotonic() + 0.3
+            if self.on and not on and self.trips_at_the_end:
+                self.on, self.tripped = False, 1
             self.can_reset = not on and not self.on
             self.on = on
             return data

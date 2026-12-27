@@ -19,6 +19,16 @@ def connect(instrument) -> MySupply:
     return driver
 
 
+def test_values_are_checked_without_the_instrument():
+    driver = MySupply(Config("supply", {"port": "missing"}))
+    driver.check(30.0, 5.0)
+    driver.check(None, None)
+    with pytest.raises(Refused, match="31 V is more than the 30 V"):
+        driver.check(31.0, None)
+    with pytest.raises(Refused, match="5.5 A is more than the 5 A"):
+        driver.check(None, 5.5)
+
+
 def test_connecting_and_reading_change_nothing(instrument):
     instrument.on = True
     driver = connect(instrument)

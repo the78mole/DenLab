@@ -149,7 +149,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a13ca3f7a0e24597a8cbce16d12542a8
 UID: TST-006
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Later
 TITLE: Tests use the service and its clock
 STATEMENT: >>>
@@ -197,7 +197,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d3bdb2f18f7543ae9e530b228fb38fa5
 UID: TST-008
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Switch off after a failed test
 STATEMENT: >>>
@@ -294,7 +294,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 831f6bf16c5b43548d227f2ea085b8ba
 UID: TST-013
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Models of faults
 STATEMENT: >>>
@@ -457,7 +457,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: b94a45bacfd84e93b819946b9958a02f
 UID: TST-021
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Test reports
 STATEMENT: >>>
@@ -509,7 +509,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f51f8dd1da854272b9508e3bfef8224a
 UID: TST-030
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Common timeline in the editor
 STATEMENT: >>>
@@ -532,7 +532,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 837bff68f9894ad99244f9ccc008807f
 UID: TST-031
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Changes at the selected time
 STATEMENT: >>>
@@ -560,7 +560,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 27f2fb8af786494f939fc2d9d61709e0
 UID: TST-032
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Transitions between events
 STATEMENT: >>>
@@ -588,7 +588,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1a019fb8b6a940058e6d752d11664e32
 UID: TST-033
-STATUS: Proposed
+STATUS: Implemented
 STAGE: Later
 TITLE: No track view
 STATEMENT: >>>
@@ -616,7 +616,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 63d1fd25307b40d2af4570a1b3d2be90
 UID: TST-034
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Editing without real instruments
 STATEMENT: >>>
@@ -644,7 +644,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2667626526874dbb8e5e5fa0d44a9eed
 UID: TST-035
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Report invalid values while editing
 STATEMENT: >>>
@@ -706,7 +706,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 7a57c82834544a4ca0d337bec4f5f5db
 UID: TST-037
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Later
 TITLE: Operate stylised instruments
 STATEMENT: >>>

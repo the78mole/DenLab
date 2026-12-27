@@ -6,6 +6,7 @@ their own next to them.
 @relation(INS-005, scope=file)
 """
 
+import json
 import os
 import sys
 import threading
@@ -59,6 +60,27 @@ def test_operated_with_the_command_line(lab, instrument):
     lab.ok("stop")
     assert not instrument.on
     assert not instrument.locked
+
+
+def test_values_are_checked_without_setting_them(lab, instrument):
+    """@relation(INS-013, TST-035, scope=function)"""
+    file = lab.folder / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    setup["instruments"]["supply"]["limits"] = {"voltage": "50 V"}
+    setup["connections"] = {"vin": ["supply.+", "dut.VIN"], "ground": ["supply.-", "dut.GND"]}
+    file.write_text(json.dumps(setup))
+
+    def check(volt):
+        event = {"at": "0 s", "voltage": f"{volt} V", "current_limit": "1 A", "output": True}
+        signal = {"type": "dc_supply", "hi": "dut.VIN", "lo": "dut.GND", "events": [event]}
+        return lab.check({"name": "Test", "steps": [{"name": "On", "duration": "1 s", "signals": {"vin": signal}}]})
+
+    lab.ok("status")
+    assert check(30) == {"problem": None, "unchecked": []}
+    result = check(31)
+    assert result["unchecked"] == []
+    assert "31 V is more than the 30 V of the instrument" in result["problem"]
+    assert all(line.endswith("?") for line in instrument.received)
 
 
 def fail_for_a_moment(lab, instrument):

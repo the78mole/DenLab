@@ -113,6 +113,12 @@ unit!(Volt, "V", "12 V");
 unit!(Ampere, "A", "500 mA");
 unit!(Watt, "W", "5 W");
 unit!(Ohm, "Ohm", "10 Ohm");
+unit!(
+    #[derive(Default)]
+    Second,
+    "s",
+    "10 s"
+);
 
 #[cfg(test)]
 mod tests {

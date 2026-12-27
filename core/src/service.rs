@@ -13,14 +13,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use prost::Message;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
 use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
 use crate::driver;
+use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
@@ -47,7 +49,12 @@ const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// A driver that stops reading fills its queue. Sending must not wait for it.
 const SEND_TIMEOUT: Duration = Duration::from_millis(50);
+/// Checking values needs no instrument, only the start of the driver.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// A test reads its measurements about as often as they are taken.
+const MEASUREMENTS_WAITING: usize = 1000;
 
 /// Kind of an error. It determines the exit code of the command (OPS-002).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,14 +75,14 @@ pub struct Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn rejected(message: impl Into<String>) -> Error {
+pub(crate) fn rejected(message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Rejected,
         message: message.into(),
     }
 }
 
-fn not_carried_out(message: impl Into<String>) -> Error {
+pub(crate) fn not_carried_out(message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::NotCarriedOut,
         message: message.into(),
@@ -98,6 +105,9 @@ pub enum Connection {
 pub struct InstrumentView {
     pub name: String,
     pub class: Class,
+    /// Whether DenLab simulates it. Tests with other ones need `real=true`.
+    #[serde(default)]
+    pub simulated: bool,
     pub connection: Connection,
     /// Why the instrument is not connected.
     pub error: Option<String>,
@@ -148,7 +158,7 @@ pub struct State {
     /// @relation(INS-012, scope=line)
     pub controls_locked: bool,
     #[serde(skip)]
-    time_ns: u64,
+    pub(crate) time_ns: u64,
 }
 
 impl State {
@@ -266,6 +276,12 @@ struct Instrument {
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
     recorder: Arc<Recorder>,
+    /// The driver can check set values.
+    checks_values: AtomicBool,
+    /// Held while it does, so that there is only one more process.
+    checking: tokio::sync::Mutex<()>,
+    /// For a test that evaluates the measurements.
+    measured: broadcast::Sender<State>,
 }
 
 #[derive(Default)]
@@ -300,6 +316,8 @@ impl Instrument {
         }
         view.warnings = self.config.limits.warnings(&state);
         self.recorder.measurement(&self.name, state.time_ns, &state);
+        // An error only means that nobody needs it.
+        let _ = self.measured.send(state.clone());
         view.state = Some(state);
     }
 
@@ -335,6 +353,8 @@ pub struct Service {
     instruments: BTreeMap<String, Arc<Instrument>>,
     stopping: AtomicBool,
     recorder: Arc<Recorder>,
+    /// The test that is running.
+    pub player: Player,
 }
 
 impl Service {
@@ -361,6 +381,7 @@ impl Service {
                     view: Mutex::new(InstrumentView {
                         name: name.clone(),
                         class: config.class,
+                        simulated: config.driver.is_simulated(),
                         connection: Connection::Connecting,
                         error: None,
                         info: None,
@@ -378,6 +399,9 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
+                    checks_values: AtomicBool::new(false),
+                    checking: tokio::sync::Mutex::default(),
+                    measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
                 (name.clone(), Arc::new(instrument))
             })
@@ -393,6 +417,7 @@ impl Service {
             instruments,
             stopping: AtomicBool::new(false),
             recorder,
+            player: Player::default(),
         });
         tokio::spawn(service.clone().receive(receiver));
         for instrument in service.instruments.values() {
@@ -479,7 +504,58 @@ impl Service {
         expected.wait(limit).await
     }
 
-    /// Program and arguments of a driver, without `run` or `switch-off`.
+    /// Lets the driver check set values without the instrument. Says for each
+    /// why it is not valid. `None` if the driver cannot check them.
+    ///
+    /// The driver gets a process of its own for this. So it does not matter
+    /// whether the instrument is connected or what the driver is doing now.
+    ///
+    /// @relation(INS-013, scope=function)
+    pub async fn check_values(
+        &self,
+        name: &str,
+        values: &[driver::Values],
+    ) -> Option<Vec<Option<String>>> {
+        let instrument = &self.instruments[name];
+        // Right after the start, the driver has not yet said whether it can.
+        let deadline = Instant::now() + CHECK_TIMEOUT;
+        while !instrument.checks_values.load(Ordering::Relaxed) {
+            let connecting = instrument.view().connection == Connection::Connecting;
+            if !connecting || Instant::now() > deadline {
+                return None;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        let run = async {
+            let _one = instrument.checking.lock().await;
+            let mut child = self
+                .command(instrument, "check")?
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut input = child.stdin.take().expect("it is piped");
+            let values = serde_json::to_vec(values)?;
+            let write = async move { input.write_all(&values).await };
+            let (written, output) = tokio::join!(write, child.wait_with_output());
+            written?;
+            let output = output?;
+            if !output.status.success() {
+                return Err(std::io::Error::other(output.status.to_string()));
+            }
+            let reasons: Vec<Option<String>> = serde_json::from_slice(&output.stdout)?;
+            std::io::Result::Ok(reasons)
+        };
+        let problem = match timeout(CHECK_TIMEOUT, run).await {
+            Ok(Ok(reasons)) if reasons.len() == values.len() => return Some(reasons),
+            Ok(Ok(_)) => "the number of answers is wrong".to_string(),
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "it takes too long".to_string(),
+        };
+        log(name, &format!("the driver did not check values: {problem}"));
+        None
+    }
+
+    /// Program and arguments of a driver, without the mode such as `run`.
     ///
     /// @relation(INS-004, SAF-024, scope=function)
     fn command(&self, instrument: &Instrument, mode: &str) -> std::io::Result<Command> {
@@ -573,6 +649,9 @@ impl Service {
             let _ = timeout(STOP_TIMEOUT, self.ended(instrument)).await;
             return Err(ConnectError::Rejected(reason));
         }
+        instrument
+            .checks_values
+            .store(hello.checks_values, Ordering::Relaxed);
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });
@@ -710,6 +789,8 @@ impl Service {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
+        let message = format!("the connection to {} was lost", instrument.name);
+        self.player.abort(&message);
         let mut others = JoinSet::new();
         for other in self.instruments.values() {
             if !Arc::ptr_eq(other, instrument) {
@@ -821,12 +902,20 @@ impl Service {
     ///
     /// @relation(SAF-004, SAF-005, SAF-012, scope=function)
     pub async fn all_outputs_off(self: &Arc<Self>) -> Vec<OffResult> {
-        let mut running = JoinSet::new();
-        for instrument in self.instruments.values() {
-            let (service, instrument) = (self.clone(), instrument.clone());
-            running.spawn(async move { service.switch_off(&instrument).await });
-        }
-        let mut results = running.join_all().await;
+        let reason = "all outputs were switched off";
+        self.player.abort(reason);
+        let mut results = loop {
+            let mut running = JoinSet::new();
+            for instrument in self.instruments.values() {
+                let (service, instrument) = (self.clone(), instrument.clone());
+                running.spawn(async move { service.switch_off(&instrument).await });
+            }
+            let results = running.join_all().await;
+            // A test that started in the meantime may have switched one on.
+            if !self.player.abort(reason) {
+                break results;
+            }
+        };
         results.sort_by(|a, b| a.name.cmp(&b.name));
         results
     }
@@ -837,6 +926,10 @@ impl Service {
     pub async fn stop(self: &Arc<Self>) -> Vec<OffResult> {
         self.stopping.store(true, Ordering::SeqCst);
         let results = self.all_outputs_off().await;
+        // It still uses the drivers.
+        if timeout(STOP_TIMEOUT, self.player.ended()).await.is_err() {
+            log("test", "does not end, the drivers are stopped anyway");
+        }
         // The outputs are off. A disk that hangs must not hold up the rest.
         let recording = timeout(STOP_TIMEOUT, self.recorder.close()).await;
         if let Ok(Some(Running {
@@ -971,8 +1064,12 @@ impl Service {
     fn state_of(&self, instrument: &Instrument, answer: pb::ToService) -> Result<InstrumentView> {
         match answer.body {
             Some(Answer::PowerSupply(state)) => {
-                instrument.store(State::new(&state, answer.service_time_ns));
-                Ok(instrument.view())
+                let state = State::new(&state, answer.service_time_ns);
+                instrument.store(state.clone());
+                let mut view = instrument.view();
+                // What this command has done, also if another answer is newer.
+                view.state = view.state.and(Some(state));
+                Ok(view)
             }
             Some(Answer::Failed(failed)) => Err(not_carried_out(failed.reason)),
             _ => Err(not_carried_out("the driver gave a wrong answer")),
@@ -1010,14 +1107,52 @@ impl Service {
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let work = self.set_values(instrument, volt, ampere);
+        let work = self.set_values(instrument, User::Client, volt, ampere);
         self.recorded(instrument, Action::Set, (volt, ampere), work)
+            .await
+    }
+
+    /// Like `set`, for the test that uses the instrument.
+    pub(crate) async fn set_for_test(
+        &self,
+        name: &str,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+    ) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let work = self.set_values(instrument, User::Test, volt, ampere);
+        self.recorded(instrument, Action::Set, (volt, ampere), work)
+            .await
+    }
+
+    /// While a test uses an instrument, only the test may change it. Everybody
+    /// may switch off.
+    ///
+    /// The caller holds the lock for commands. So a command that has started
+    /// before the test is over when the test reads the instrument.
+    fn may_change(&self, instrument: &Instrument, user: User) -> Result<()> {
+        if user == User::Client && self.player.uses(&instrument.name) {
+            return Err(rejected(format!(
+                "a test is using {}. \"denlab test stop\" ends it.",
+                instrument.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// Reads an instrument when no command for it is running.
+    pub(crate) async fn read_alone(&self, name: &str) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        self.command_to(instrument, &token, Request::Read(pb::Read {}))
             .await
     }
 
     async fn set_values(
         &self,
         instrument: &Instrument,
+        user: User,
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
@@ -1028,6 +1163,7 @@ impl Service {
         let limits = &instrument.config.limits;
         limits.check(volt, ampere).map_err(rejected)?;
         let _command = instrument.commands.lock().await;
+        self.may_change(instrument, user)?;
         let token = self.ready(instrument).await?;
         let state = self.current(instrument, &token).await?;
         let (new_volt, new_ampere) = (
@@ -1041,7 +1177,10 @@ impl Service {
             current: None,
             power: limits.power,
         };
-        if above(new_volt * new_ampere, state.set_volt * state.set_ampere) {
+        // A test sets one value after the other while the output is off. The old
+        // other one does not matter then: switching on checks both again.
+        let matters = user == User::Client || state.output_on;
+        if matters && above(new_volt * new_ampere, state.set_volt * state.set_ampere) {
             power
                 .check(Some(new_volt), Some(new_ampere))
                 .map_err(rejected)?;
@@ -1062,14 +1201,74 @@ impl Service {
     /// @relation(SAF-001, SAF-003, INS-016, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let work = self.switch_on_now(instrument);
+        let switched_off = instrument.switched_off.load(Ordering::SeqCst);
+        let work = self.switch_on_now(instrument, User::Client, switched_off);
         self.recorded(instrument, Action::On, (None, None), work)
             .await
     }
 
-    async fn switch_on_now(&self, instrument: &Instrument) -> Result<InstrumentView> {
-        let switched_off = instrument.switched_off.load(Ordering::SeqCst);
+    /// Like `switch_on`, for the test that uses the instrument. The output
+    /// stays off if it was switched off since `switched_off` was read.
+    pub(crate) async fn switch_on_for_test(
+        &self,
+        name: &str,
+        switched_off: u64,
+    ) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let work = self.switch_on_now(instrument, User::Test, switched_off);
+        self.recorded(instrument, Action::On, (None, None), work)
+            .await
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// How often the output was switched off.
+    pub(crate) fn switched_off(&self, name: &str) -> u64 {
+        self.instruments[name].switched_off.load(Ordering::SeqCst)
+    }
+
+    /// What is known now, without waiting.
+    pub(crate) fn view_of(&self, name: &str) -> InstrumentView {
+        self.instruments[name].view()
+    }
+
+    /// The measurements of an instrument from now on.
+    pub(crate) fn measurements(&self, name: &str) -> broadcast::Receiver<State> {
+        self.instruments[name].measured.subscribe()
+    }
+
+    /// Time on the clock of the measurements.
+    pub(crate) fn now_ns(&self) -> u64 {
+        self.clock.now()
+    }
+
+    /// What is connected to a simulated instrument from now on.
+    ///
+    /// @relation(TST-016, scope=function)
+    pub(crate) async fn simulate(&self, name: &str, load_ohm: Option<f64>) -> Result<()> {
+        let instrument = self.instrument(name)?;
         let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        let simulate = Request::Simulate(pb::Simulate { load_ohm });
+        self.command_to(instrument, &token, simulate).await?;
+        Ok(())
+    }
+
+    /// Switches off one instrument for a test, without aborting the test.
+    pub(crate) async fn switch_off_named(&self, name: &str) -> OffResult {
+        self.switch_off(&self.instruments[name]).await
+    }
+
+    async fn switch_on_now(
+        &self,
+        instrument: &Instrument,
+        user: User,
+        switched_off: u64,
+    ) -> Result<InstrumentView> {
+        let _command = instrument.commands.lock().await;
+        self.may_change(instrument, user)?;
         let token = self.ready(instrument).await?;
         let state = self.current(instrument, &token).await?;
         let limits = &instrument.config.limits;
@@ -1112,7 +1311,15 @@ impl Service {
 
     pub async fn switch_off_one(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
+        let abort = || {
+            if self.player.uses(name) {
+                self.player.abort(&format!("{name} was switched off"));
+            }
+        };
+        abort();
         let result = self.switch_off(instrument).await;
+        // A test may have started in the meantime.
+        abort();
         match result.off {
             true => Ok(instrument.view()),
             false => Err(not_carried_out(result.detail)),
@@ -1126,6 +1333,7 @@ impl Service {
         let instrument = self.instrument(name)?;
         let work = async {
             let _command = instrument.commands.lock().await;
+            self.may_change(instrument, User::Client)?;
             let token = self.ready(instrument).await?;
             self.command_to(instrument, &token, Request::Release(pb::Release {}))
                 .await
@@ -1133,6 +1341,13 @@ impl Service {
         self.recorded(instrument, Action::Release, (None, None), work)
             .await
     }
+}
+
+/// Who sends a command.
+#[derive(Clone, Copy, PartialEq)]
+enum User {
+    Client,
+    Test,
 }
 
 enum ConnectError {

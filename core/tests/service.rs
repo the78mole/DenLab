@@ -5,14 +5,14 @@
 //! @relation(INS-011, scope=file)
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use denlab_core::mock::{self, Instrument};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 
 const ONE: &str = "instruments:
@@ -37,7 +37,11 @@ fn free_port() -> u16 {
         // Other processes run tests at the same time.
         let next = std::process::id().wrapping_mul(8) + NEXT.fetch_add(1, Ordering::Relaxed);
         let port = 20_000 + (next % 12_000) as u16;
-        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+        // Not with a listener of our own: macOS cannot create one that a
+        // process started at the same moment does not inherit. That process
+        // would keep the port open, but never answer.
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
             return port;
         }
     }
@@ -51,7 +55,15 @@ struct Lab {
 
 impl Lab {
     fn new(setup: &str) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        // The simulated instruments are files. Right after compiling, Linux can
+        // stop for a second to write to the disk, and the drivers would answer
+        // too late. So the files are only in memory there.
+        let memory = Path::new("/dev/shm");
+        let directory = match cfg!(target_os = "linux") && memory.is_dir() {
+            true => tempfile::tempdir_in(memory),
+            false => tempfile::tempdir(),
+        };
+        let directory = directory.unwrap();
         std::fs::write(directory.path().join("denlab.yaml"), setup).unwrap();
         Self {
             directory,
@@ -68,6 +80,23 @@ impl Lab {
             .env("DENLAB_PORT", self.port.to_string())
             .env_remove("DENLAB_SETUP");
         command
+    }
+
+    /// Shows what the service says and does. Rarely, one does not answer on the
+    /// computers of GitHub, and nothing else would tell why.
+    fn explain(&self) {
+        let log = self.state().join(format!("service-{}.log", self.port));
+        let log = std::fs::read_to_string(log).unwrap_or_else(|error| error.to_string());
+        eprintln!("Log of the service:\n{log}");
+        if cfg!(target_os = "macos") {
+            let threads = format!(
+                "lsof -nP -iTCP:{0}; for pid in $(pgrep -f -- '--port {0}'); do sample $pid 1; done",
+                self.port
+            );
+            let output = Command::new("sh").args(["-c", &threads]).output();
+            let output = output.map(|output| output.stdout).unwrap_or_default();
+            eprintln!("{}", String::from_utf8_lossy(&output));
+        }
     }
 
     fn state(&self) -> PathBuf {
@@ -148,6 +177,17 @@ impl Lab {
         }
     }
 
+    /// Tries again until `done`, because a driver may have to start again.
+    #[track_caller]
+    fn within_15_s(&self, mut done: impl FnMut() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(15), "too slow");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(started.elapsed() < Duration::from_secs(15), "too slow");
+    }
+
     /// Time until all these outputs are off.
     #[track_caller]
     fn time_until_off(&self, names: &[&str], limit: Duration) -> Duration {
@@ -161,9 +201,22 @@ impl Lab {
 
     /// Reads an address and returns status line, headers and content.
     fn get(&self, path: &str) -> String {
+        self.request("GET", path, "")
+    }
+
+    /// Sends JSON and returns the same as `get`.
+    fn send(&self, method: &str, path: &str, body: &Value) -> String {
+        self.request(method, path, &body.to_string())
+    }
+
+    fn request(&self, method: &str, path: &str, body: &str) -> String {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).unwrap();
-        let host = format!("Host: 127.0.0.1:{}", self.port);
-        let request = format!("GET {path} HTTP/1.1\r\n{host}\r\nConnection: close\r\n\r\n");
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            self.port,
+            body.len()
+        );
         stream.write_all(request.as_bytes()).unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
@@ -222,6 +275,9 @@ impl Live {
 
 impl Drop for Lab {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.explain();
+        }
         let _ = self.run(&["stop"]);
     }
 }
@@ -398,17 +454,14 @@ fn failed_instrument_switches_off_the_others() {
         assert_eq!(view["connection"], "lost", "{view}");
         assert_eq!(view["state"], Value::Null);
         lab.fails(5, &["measure", "second"]);
-        // The others still work, and the failed one does again.
-        lab.ok(&["on", "first"]);
+        // The others still work, and the failed one does again. A driver that
+        // was too slow to switch off has been ended and is started again.
+        lab.within_15_s(|| lab.run(&["on", "first"]).status.success());
         if fault == "crash" {
             lab.time_until_off(&["second"], Duration::from_secs(5));
         }
         std::fs::remove_file(mock::fault(&lab.state(), "second")).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while lab.ok(&["status", "second"])["connection"] != "connected" {
-            assert!(Instant::now() < deadline, "not connected again");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        lab.within_15_s(|| lab.ok(&["status", "second"])["connection"] == "connected");
         assert!(lab.instrument("first").output_on);
     }
 }
@@ -453,6 +506,426 @@ fn stopping_switches_off() {
     assert!(!instrument.output_on);
     assert!(!instrument.controls_locked);
     assert!(service.wait().unwrap().success());
+}
+
+/// @relation(TST-005, scope=function)
+#[test]
+fn recording_becomes_a_test() {
+    let lab = Lab::new(&format!(
+        "{ONE}connections: {{vin: [supply.+, dut.VIN], ground: [supply.-, dut.GND]}}\n"
+    ));
+    let recording = lab.ok(&["record", "start"]);
+    lab.switch_on(&["supply"]);
+    lab.ok(&["off", "supply"]);
+    let id = recording["id"].as_str().unwrap();
+    let web_ui = || lab.get(&format!("/api/v1/recordings/{id}/test"));
+    assert!(web_ui().contains("still running"), "{}", web_ui());
+    lab.ok(&["record", "stop"]);
+    assert!(
+        web_ui().contains(r#""name":"Recorded session""#),
+        "{}",
+        web_ui()
+    );
+    lab.ok(&["stop"]);
+    let file = lab.directory.path().join("test.yaml");
+    let file = file.to_str().unwrap();
+    let convert = ["test", "from-recording", "-o", file];
+    let output = lab.run(&convert);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    // A test that was changed by hand is not overwritten.
+    lab.fails(1, &convert);
+    let checked = lab.ok(&["test", "check", file]);
+    assert_eq!(checked["steps"][0], "Recorded session");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(
+        text.contains("hi: dut.VIN") && text.contains("voltage: 5 V"),
+        "{text}"
+    );
+    std::fs::write(file, text.replace("voltage: 5 V", "voltage: 61 V")).unwrap();
+    let error = lab.fails(3, &["test", "check", file]);
+    assert!(
+        error.contains("61 V") && error.contains("supply"),
+        "{error}"
+    );
+}
+
+const TWO_CONNECTED: &str = "instruments:
+  first: {class: PowerSupply, driver: simulated, limits: {voltage: 12 V}}
+  second: {class: PowerSupply, driver: simulated}
+  other: {class: PowerSupply, driver: simulated}
+connections:
+  a: [first.+, dut.A]
+  b: [second.+, dut.B]
+  ground: [first.-, second.-, dut.GND]
+";
+
+impl Lab {
+    /// Writes a test with both signals that are on for `duration`.
+    fn test_file(&self, duration: &str) -> String {
+        let signal = |hi| {
+            format!(
+                "{{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [\
+                 {{at: 0 s, voltage: 2 V, current_limit: 1 A, output: true}}, \
+                 {{at: 1 s, voltage: 4 V, transition: linear}}]}}"
+            )
+        };
+        let text = format!(
+            "name: Both\nsteps:\n- {{name: On, duration: {duration}, signals: {{a: {}, b: {}}}}}\n\
+             - {{name: Again, duration: 200 ms, signals: {{a: {}}}}}\n",
+            signal("A"),
+            signal("B"),
+            signal("A").replace("1 s", "0.1 s"),
+        );
+        let file = self.directory.path().join("test.yaml");
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap().into()
+    }
+
+    /// Starts a test and waits until both outputs are on.
+    fn start_test(&self, file: &str) -> Child {
+        let mut command = self.command(&["--json", "test", "run", file]);
+        let test = command.stdout(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(self.instrument("first").output_on && self.instrument("second").output_on) {
+            assert!(Instant::now() < deadline, "the test does not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The service knows it a little later.
+        let on = |name| self.ok(&["status", name])["state"]["output_on"] == true;
+        while !(on("first") && on("second")) {
+            assert!(Instant::now() < deadline, "the test has ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        test
+    }
+
+    /// Checks that a test was aborted with all outputs off, and returns why.
+    #[track_caller]
+    fn aborted(&self, test: Child) -> String {
+        let output = test.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert!(!self.instrument("first").output_on);
+        assert!(!self.instrument("second").output_on);
+        let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(run["progress"], "aborted");
+        run["error"].as_str().unwrap().into()
+    }
+}
+
+/// @relation(TST-030, TST-034, scope=function)
+#[test]
+fn web_ui_reads_checks_and_writes_tests() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let json = |answer: String| -> Value {
+        serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    assert_eq!(json(lab.get("/api/v1/tests")), json!([]));
+    let folder = lab.directory.path().join("tests");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::rename(lab.test_file("1 s"), folder.join("both.yaml")).unwrap();
+    assert_eq!(json(lab.get("/api/v1/tests")), json!(["both"]));
+
+    let mut stored = json(lab.get("/api/v1/tests/both"));
+    assert_eq!(stored["problem"], Value::Null);
+    let test = &mut stored["test"];
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "13 V".into();
+    let checked = json(lab.send("POST", "/api/v1/test/check", test));
+    let problem = checked["problem"].as_str().unwrap();
+    assert!(problem.contains("above the limit of 12 V"), "{problem}");
+    // @relation(INS-013, scope=line)
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "11 V".into();
+    let checked = json(lab.send("POST", "/api/v1/test/check", test));
+    assert_eq!(checked, json!({"problem": null, "unchecked": []}));
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "13 V".into();
+    // It can be saved and changed later, but it does not run.
+    let changed = json!({"version": stored["version"], "test": stored["test"]});
+    let answer = json(lab.send("PUT", "/api/v1/tests/both", &changed));
+    assert_eq!(answer["problem"], problem);
+    let text = std::fs::read_to_string(folder.join("both.yaml")).unwrap();
+    assert!(text.contains("voltage: 13 V"), "{text}");
+    // Somebody else has changed it since then.
+    std::fs::write(folder.join("both.yaml"), text + "# mine\n").unwrap();
+    let answer = lab.send("PUT", "/api/v1/tests/both", &changed);
+    assert!(answer.contains("changed by somebody else"), "{answer}");
+    let answer = lab.get("/api/v1/tests/..%2Fdenlab");
+    assert!(answer.contains("name of a test"), "{answer}");
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
+}
+
+/// @relation(TST-006, TST-032, scope=function)
+#[test]
+fn test_runs_with_simulated_instruments() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.test_file("1.5 s");
+    lab.ok(&["record", "start"]);
+    let run = lab.ok(&["test", "run", &file]);
+    lab.ok(&["record", "stop"]);
+    assert_eq!(
+        (&run["progress"], &run["step"]),
+        (&"completed".into(), &2.into())
+    );
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
+
+    let output = lab.run(&["record", "export", "--format", "json"]);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let events = json["events"].as_array().unwrap();
+    let first: Vec<_> = events
+        .iter()
+        .filter(|e| e["instrument"] == "first" && e["result"] == "ok")
+        .collect();
+    let off = first.iter().position(|e| e["action"] == "off").unwrap();
+    // The ramp of the first step rises in many small parts up to its end.
+    let volt: Vec<f64> = first[..off]
+        .iter()
+        .filter_map(|e| e["volt"].as_f64())
+        .collect();
+    assert_eq!((volt[0], volt[volt.len() - 1]), (2.0, 4.0));
+    assert!(volt.len() >= 7, "{volt:?}");
+    assert!(volt.windows(2).all(|v| v[0] < v[1]), "{volt:?}");
+    let on = first.iter().filter(|e| e["action"] == "on").count();
+    assert_eq!(on, 2, "once in each step");
+    let second = |e: &&Value| e["instrument"] == "second" && e["action"] == "on";
+    assert_eq!(events.iter().filter(second).count(), 1);
+
+    // The next one can start, and values above a limit never get there.
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("4 V", "13 V")).unwrap();
+    let error = lab.fails(3, &["test", "run", &file]);
+    assert!(error.contains("above the limit of 12 V"), "{error}");
+}
+
+/// @relation(TST-001, TST-011, TST-012, TST-014, TST-015, TST-016, scope=function)
+#[test]
+fn test_compares_measurements_with_expected_values() {
+    let setup = TWO_CONNECTED.replace(
+        "limits: {voltage: 12 V}",
+        "limits: {voltage: 12 V}, simulation: {load: 5 Ohm}",
+    );
+    let lab = Lab::new(&setup);
+    lab.ok(&["status"]);
+    let file = lab.directory.path().join("test.yaml");
+    let run = |code: i32, model: &str, highest: &str| -> Value {
+        let text = format!(
+            "name: Load\nsteps:\n- name: On\n  duration: 1 s\n  signals:\n    a: {{type: dc_supply, \
+             hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 5 V, current_limit: 2 A, output: true}}]}}\n  \
+             expected:\n  - {{signal: a, from: 400 ms, to: 900 ms, voltage: {{min: 4.9 V}}, \
+             current: {{min: 450 mA, max: {highest}}}}}\n  {model}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        let output = lab.run(&["--json", "test", "run", file.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let load = "model: {relay: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}";
+
+    let passed = run(0, load, "550 mA");
+    assert_eq!(passed["verdict"], "passed", "{passed}");
+    assert_eq!(passed["checks"][0]["quantity"], "voltage");
+    let current = &passed["checks"][1];
+    assert_eq!(current["highest"], 0.5);
+    assert_eq!(current["mode"], "simulation");
+    assert!(current["measurements"].as_u64().unwrap() >= 2, "{current}");
+
+    // @relation(TST-021, scope=line)
+    let id = passed["id"].as_u64().unwrap();
+    let report = lab.get(&format!("/api/v1/test/{id}/junit"));
+    assert!(report.contains("failures=\"0\" errors=\"0\""), "{report}");
+    let report = lab.get(&format!("/api/v1/test/{id}/html"));
+    assert!(
+        report.contains("450 mA") || report.contains("0.45 A"),
+        "{report}"
+    );
+    let report = lab.get(&format!("/api/v1/test/{}/html", id + 1));
+    assert!(report.starts_with("HTTP/1.1 404"), "{report}");
+
+    let failed = run(7, load, "460 mA");
+    assert_eq!(failed["verdict"], "failed", "{failed}");
+    assert_eq!(failed["checks"][0]["verdict"], "passed");
+    assert_eq!(failed["checks"][1]["verdict"], "failed");
+    // An empty model: nothing is connected.
+    assert_eq!(run(7, "model: {}", "1 A")["checks"][1]["highest"], 0.0);
+
+    // A model with a fault, which the expected values find or do not find.
+    // @relation(TST-013, scope=line)
+    let open = |must| format!("{load}\n  variants: {{open: {{must: {must}, model: {{}}}}}}");
+    let found = run(0, &open("fail"), "550 mA");
+    assert_eq!(found["verdict"], "passed", "{found}");
+    assert_eq!(found["checks"].as_array().unwrap().len(), 2);
+    let variant = &found["variants"][0];
+    assert_eq!(variant["verdict"], "passed");
+    assert_eq!(variant["checks"][1]["highest"], 0.0);
+    let wrong = run(7, &open("pass"), "550 mA");
+    assert_eq!(wrong["variants"][0]["verdict"], "failed", "{wrong}");
+    // The fault takes more current, but not more than the highest one.
+    let more = "variants: {more: {must: fail, model: {relay: {type: load, hi: dut.A, \
+                lo: dut.GND, resistance: 9.5 Ohm}}}}";
+    let missed = run(7, &format!("{load}\n  {more}"), "550 mA");
+    assert_eq!(missed["verdict"], "failed", "{missed}");
+    assert_eq!(missed["checks"][1]["verdict"], "passed");
+    assert_eq!(missed["variants"][0]["verdict"], "failed");
+
+    // The reports are also there if the test fails.
+    run(7, load, "460 mA");
+    let (xml, html) = (file.with_extension("xml"), file.with_extension("html"));
+    let [test, xml, html] = [&file, &xml, &html].map(|path| path.to_str().unwrap());
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", html]);
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    let report = std::fs::read_to_string(xml).unwrap();
+    assert!(report.contains("failures=\"1\""), "{report}");
+    let report = std::fs::read_to_string(html).unwrap();
+    assert!(report.contains(">Failed<"), "{report}");
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(std::fs::exists(xml).unwrap(), "it is not even tried");
+    // The test itself is never replaced.
+    let folder = lab.directory.path().file_name().unwrap().to_str().unwrap();
+    let detour = format!("{}/../{folder}/test.yaml", lab.directory.path().display());
+    let output = lab.run(&["test", "run", test, "--junit", &detour]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(file.exists());
+    // A test that does not start leaves no old report.
+    std::fs::write(xml, "old").unwrap();
+    lab.ok(&["on", "first"]);
+    let output = lab.run(&["test", "run", test, "--junit", xml]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(!std::path::Path::new(xml).exists());
+    lab.ok(&["off", "first"]);
+
+    // Without a model, nothing can pass or fail. The setup says 5 Ohm.
+    let dry = run(0, "", "550 mA");
+    assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
+    assert_eq!(dry["checks"][1]["mode"], "dry_run");
+    assert_eq!(dry["checks"][1]["highest"], 1.0);
+    // That also applies after a test with a model.
+    run(0, load, "550 mA");
+    lab.ok(&["on", "first"]);
+    let view = lab.ok(&["measure", "first"]);
+    assert_eq!(view["state"]["ampere"], 1.0);
+}
+
+/// @relation(TST-008, scope=function)
+#[test]
+fn test_with_an_error_switches_off() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.test_file("60 s");
+
+    // The output of one instrument goes off by itself.
+    let test = lab.start_test(&file);
+    let mut instrument = lab.instrument("second");
+    instrument.output_on = false;
+    lab.prepare("second", &instrument);
+    let error = lab.aborted(test);
+    assert!(error.contains("second is off, but must be on"), "{error}");
+
+    // Only the test may change its instruments, but everybody may switch off.
+    let test = lab.start_test(&file);
+    for command in [
+        &["set", "first", "--voltage", "1 V"][..],
+        &["on", "first"],
+        &["release", "first"],
+    ] {
+        let error = lab.fails(4, command);
+        assert!(error.contains("a test is using first"), "{error}");
+    }
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("already running"), "{error}");
+    lab.ok(&["set", "other", "--voltage", "1 V"]);
+    lab.ok(&["off", "first"]);
+    assert_eq!(lab.aborted(test), "first was switched off");
+
+    let test = lab.start_test(&file);
+    lab.ok(&["all-off"]);
+    assert_eq!(lab.aborted(test), "all outputs were switched off");
+
+    let test = lab.start_test(&file);
+    // A late request for the first one.
+    let late = lab.send("POST", "/api/v1/test/stop?id=1", &Value::Null);
+    assert!(late.contains("not running any more"), "{late}");
+    let stopped = lab.ok(&["test", "stop"]);
+    assert_eq!(stopped["progress"], "aborted");
+    assert_eq!(stopped["outputs_off"], true);
+    assert!(!lab.instrument("first").output_on && !lab.instrument("second").output_on);
+    assert_eq!(lab.aborted(test), "the test was stopped");
+    lab.fails(4, &["test", "stop"]);
+
+    // The connection to an instrument is lost that the test does not use.
+    let test = lab.start_test(&file);
+    lab.fault("other", "crash");
+    let error = lab.aborted(test);
+    assert!(error.contains("connection to other was lost"), "{error}");
+}
+
+/// @relation(SAF-001, TST-006, scope=function)
+#[test]
+fn old_values_do_not_prevent_a_test_that_is_within_the_limits() {
+    let lab = Lab::new(&TWO_CONNECTED.replace("voltage: 12 V", "voltage: 12 V, power: 10 W"));
+    let file = lab.directory.path().join("test.yaml");
+    let test = |ampere: &str| {
+        let text = format!(
+            "name: One after the other\nsteps:\n- name: On\n  duration: 300 ms\n  signals:\n    a:\n      \
+             {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{{at: 0 s, voltage: 10 V}}, \
+             {{at: 0.1 s, current_limit: {ampere}, output: true}}]}}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap()
+    };
+    // 10 V at 4 A would be too much, but the output is still off.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.ok(&["test", "run", test("1 A")]);
+    let error = lab.fails(3, &["test", "run", test("2 A")]);
+    assert!(error.contains("limit of 10 W"), "{error}");
+    // Commands of a user are checked as before.
+    lab.ok(&["set", "first", "--voltage", "2 V", "--current", "4 A"]);
+    lab.fails(4, &["set", "first", "--voltage", "10 V"]);
+}
+
+/// @relation(TST-010, TST-015, scope=function)
+#[test]
+fn test_needs_consent_for_real_instruments_and_outputs_that_are_off() {
+    let lab = Lab::new(TWO_CONNECTED);
+    let file = lab.test_file("60 s");
+    lab.switch_on(&["second"]);
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("second is on"), "{error}");
+    // It was on before and has nothing to do with the test.
+    assert!(lab.instrument("second").output_on);
+    lab.ok(&["stop"]);
+
+    let program = env!("CARGO_BIN_EXE_denlab").replace('\\', "/");
+    let driver = format!("driver: [\"{program}\", driver, simulated]}}\n  other");
+    let setup = TWO_CONNECTED.replace("driver: simulated}\n  other", &driver);
+    std::fs::write(lab.directory.path().join("denlab.yaml"), setup).unwrap();
+    let mut instrument = lab.instrument("second");
+    instrument.output_on = false;
+    lab.prepare("second", &instrument);
+    let error = lab.fails(4, &["test", "run", &file]);
+    assert!(error.contains("second is a real instrument"), "{error}");
+    // So the web UI knows when to ask.
+    let status = lab.ok(&["status"]);
+    let simulated = |name| {
+        let mut views = status["instruments"].as_array().unwrap().iter();
+        views.find(|view| view["name"] == name).unwrap()["simulated"].clone()
+    };
+    assert_eq!(
+        (simulated("first"), simulated("second")),
+        (true.into(), false.into())
+    );
+
+    // The driver is the simulated one, but DenLab does not know that. So it
+    // evaluates without a model, and does not send one.
+    let text = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("60 s", "1 s");
+    let expected =
+        "expected: [{signal: b, from: 300 ms, to: 900 ms, voltage: {min: 2 V}}], signals: {a: ";
+    std::fs::write(&file, text.replacen("signals: {a: ", expected, 1)).unwrap();
+    let run = lab.ok(&["test", "run", "--real", &file]);
+    assert_eq!(run["verdict"], "passed", "{run}");
+    assert_eq!(run["checks"][0]["mode"], "real");
 }
 
 /// @relation(OPS-006, scope=function)
@@ -678,11 +1151,12 @@ fn live_values_arrive_without_a_request() {
 /// @relation(MOD-010, scope=function)
 #[test]
 fn web_ui_gets_the_connections() {
-    let nets = "connections: {vin: [supply.+, dut.VIN]}\ndut: {name: Board}\n";
+    let nets = "connections: {vin: [supply.+, adapter.X1, dut.VIN]}\ndut: {name: Board}\n\
+                adapter: {name: Needle bed}\nstation: {name: Bench 2}\n";
     let lab = Lab::new(&format!("{ONE}{nets}"));
     lab.ok(&["status"]);
     let answer = lab.get("/api/v1/setup");
-    let expected = r#"{"connections":{"vin":["supply.+","dut.VIN"]},"dut":{"name":"Board"}}"#;
+    let expected = r#"{"adapter":{"name":"Needle bed"},"connections":{"vin":["supply.+","adapter.X1","dut.VIN"]},"dut":{"name":"Board"},"station":{"name":"Bench 2"}}"#;
     assert!(answer.ends_with(expected), "{answer}");
 }
 
@@ -769,6 +1243,7 @@ fn driver_with_another_protocol_version_is_rejected() {
                 body: Some(pb::to_service::Body::Hello(pb::Hello {
                     protocol_version: 99,
                     instrument_class: "PowerSupply".into(),
+                    ..Default::default()
                 })),
                 ..Default::default()
             };

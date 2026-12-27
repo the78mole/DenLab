@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,6 +52,15 @@ pub struct Config {
     pub connection: Option<Connection>,
 }
 
+/// Set values that are checked together.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Values {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ampere: Option<f64>,
+}
+
 /// Why a driver could not carry out a request.
 #[derive(Debug)]
 pub enum Failure {
@@ -70,6 +79,14 @@ pub trait PowerSupply: Sized + Send + 'static {
     /// Resolution of the set values in volts and amperes. Values read back may
     /// differ by half of it.
     const RESOLUTION: (f64, f64);
+    /// Whether `check` is implemented. That is recommended (INS-013).
+    const CHECKS_VALUES: bool = false;
+
+    /// Says why the instrument would not accept set values. This works without
+    /// the instrument, so it has no access to one.
+    fn check(_config: &Config, _values: Values) -> Result<(), String> {
+        Ok(())
+    }
 
     /// Opens the connection. This must not change anything on the instrument.
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
@@ -83,6 +100,10 @@ pub trait PowerSupply: Sized + Send + 'static {
     ) -> Outcome<()>;
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
+    /// Resistance at the output from now on, only for simulated instruments.
+    fn simulate(&mut self, _load_ohm: Option<f64>) -> Outcome<()> {
+        Err(Failure::Refused("the instrument is not simulated".into()))
+    }
 }
 
 /// Compares set values with the ones read back from the instrument.
@@ -125,6 +146,7 @@ fn carry_out<T: PowerSupply>(device: &mut T, request: Request) -> Outcome<pb::Po
         }
         Request::SwitchOff(_) => device.switch(false)?,
         Request::Release(_) | Request::Stop(_) => device.release()?,
+        Request::Simulate(simulate) => device.simulate(simulate.load_ohm)?,
         _ => return Err(Failure::Refused("unknown request".into())),
     }
     device.read()
@@ -162,7 +184,11 @@ impl Queue {
         if let Job::Request(_, Request::SwitchOff(_)) | Job::Internal(Request::SwitchOff(_), _) =
             job
         {
-            replaced.extend(jobs.drain(..).filter_map(|job| match job {
+            // What a simulation is connected to has nothing to do with the output.
+            let stays = |job: &Job| matches!(job, Job::Request(_, Request::Simulate(_)));
+            let (stay, go): (Vec<Job>, Vec<Job>) = jobs.drain(..).partition(stays);
+            jobs.extend(stay);
+            replaced.extend(go.into_iter().filter_map(|job| match job {
                 Job::Request(id, _) => Some(id),
                 Job::Internal(..) => None,
             }));
@@ -174,19 +200,35 @@ impl Queue {
 }
 
 /// Clock of the service, derived from the time in its messages (ARCH-011).
+///
+/// A message is always late, sometimes more than the one before. So the message
+/// that says the latest time is the most exact one. Otherwise the clock would
+/// jump back, and a new state would look older than the one before.
 struct Clock {
     started: Instant,
-    offset: AtomicI64,
+    /// Own time of the most exact message, and by how much the service is ahead.
+    best: Mutex<(i64, i64)>,
 }
+
+/// By this part of the time, a message loses exactness. It is more than two
+/// clocks can differ, and still the clock never goes back.
+const DRIFT: i64 = 1000;
 
 impl Clock {
     fn set(&self, service_time_ns: u64) {
+        let mut best = self.best.lock().unwrap();
         let own = self.started.elapsed().as_nanos() as i64;
-        self.offset
-            .store(service_time_ns as i64 - own, Ordering::Relaxed);
+        let service = service_time_ns as i64;
+        if service > Self::at(*best, own) {
+            *best = (own, service - own);
+        }
+    }
+    fn at((set, offset): (i64, i64), own: i64) -> i64 {
+        own + offset - (own - set) / DRIFT
     }
     fn now(&self) -> u64 {
-        (self.started.elapsed().as_nanos() as i64 + self.offset.load(Ordering::Relaxed)) as u64
+        let best = self.best.lock().unwrap();
+        Self::at(*best, self.started.elapsed().as_nanos() as i64) as u64
     }
 }
 
@@ -202,7 +244,8 @@ fn failed(failure: Failure) -> Answer {
 }
 
 /// Runs a driver as a program: `run` connects to the service, `switch-off` is
-/// the switch-off function, which needs neither the service nor the driver.
+/// the switch-off function, which needs neither the service nor the driver, and
+/// `check` checks set values without the instrument.
 ///
 /// @relation(SAF-010, scope=function)
 pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
@@ -216,6 +259,9 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if mode == "check" {
+        return check_all::<T>(&config);
+    }
     if mode == "switch-off" {
         let started = Instant::now();
         loop {
@@ -248,6 +294,26 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
     }
 }
 
+/// Reads a list of set values and writes for each why it is not valid, or null.
+///
+/// @relation(INS-013, scope=function)
+fn check_all<T: PowerSupply>(config: &Config) -> ExitCode {
+    let values: Vec<Values> = match serde_json::from_reader(std::io::stdin()) {
+        Ok(values) if T::CHECKS_VALUES => values,
+        Ok(_) => return ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("{}: {error}", config.name);
+            return ExitCode::FAILURE;
+        }
+    };
+    let reasons: Vec<_> = values
+        .into_iter()
+        .map(|values| T::check(config, values).err())
+        .collect();
+    println!("{}", serde_json::json!(reasons));
+    ExitCode::SUCCESS
+}
+
 /// One attempt, with a connection of its own.
 fn switch_off<T: PowerSupply>(config: &Config) -> Outcome<()> {
     let (mut device, _) = T::connect(config)?;
@@ -272,6 +338,7 @@ async fn run<T: PowerSupply>(
         body: Some(Answer::Hello(pb::Hello {
             protocol_version: pb::VERSION,
             instrument_class: class.to_string(),
+            checks_values: T::CHECKS_VALUES,
         })),
     };
     socket.send(hello.encode_to_vec().into()).await?;
@@ -279,7 +346,7 @@ async fn run<T: PowerSupply>(
 
     let clock = Arc::new(Clock {
         started: Instant::now(),
-        offset: AtomicI64::new(0),
+        best: Mutex::default(),
     });
     let queue = Arc::new(Queue::default());
     let connected = Arc::new(AtomicBool::new(false));
@@ -400,4 +467,26 @@ async fn switch_off_alone(queue: &Queue) -> std::io::Result<()> {
         .arg("switch-off")
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// @relation(ARCH-011, scope=function)
+    #[test]
+    fn clock_does_not_go_back_after_a_late_message() {
+        let clock = Clock {
+            started: Instant::now(),
+            best: Mutex::default(),
+        };
+        const SENT: u64 = 1_800_000_000_000_000_000;
+        clock.set(SENT);
+        let before = clock.now();
+        // It was sent 50 ms ago.
+        clock.set(SENT - 50_000_000);
+        assert!(clock.now() >= before);
+        clock.set(SENT + 50_000_000);
+        assert!(clock.now() >= SENT + 50_000_000);
+    }
 }

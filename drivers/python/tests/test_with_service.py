@@ -12,9 +12,11 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
+from denlab_drivers.fnirsi_dps_150 import SET
 from simulated_dps_150 import SimulatedDps150
 from simulated_ea_ps import SimulatedEaPs
 
@@ -64,6 +66,16 @@ class Lab:
     def start(self, *arguments):
         return subprocess.Popen([PROGRAM, *arguments], cwd=self.folder, env=self.environment)
 
+    def wait_for_service(self):
+        address = ("127.0.0.1", int(self.environment["DENLAB_PORT"]))
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return socket.create_connection(address, timeout=1).close()
+            except OSError:
+                assert time.monotonic() < deadline, "the service does not start"
+                time.sleep(0.02)
+
     def run(self, *arguments):
         return subprocess.run(
             [PROGRAM, "--json", *arguments], cwd=self.folder, env=self.environment, capture_output=True, text=True
@@ -73,6 +85,16 @@ class Lab:
         result = self.run(*arguments)
         assert result.returncode == 0, result
         return json.loads(result.stdout)
+
+    def check(self, test):
+        """What the editor asks after every change of a test."""
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.environment['DENLAB_PORT']}/api/v1/test/check",
+            json.dumps(test).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request) as answer:
+            return json.load(answer)
 
     def switch_on(self):
         self.ok("set", "supply", "--voltage", "5 V", "--current", "1 A")
@@ -84,6 +106,9 @@ def instrument(request):
     simulated = request.param()
     yield simulated
     simulated.close()
+
+
+ONLY_DPS_150 = pytest.mark.parametrize("instrument", [SimulatedDps150], indirect=True)
 
 
 @pytest.fixture
@@ -116,6 +141,46 @@ def test_operated_with_the_command_line(lab, instrument):
     assert state["regulation"] == "CV"
     lab.ok("off", "supply")
     assert not instrument.on
+
+
+@ONLY_DPS_150
+@pytest.mark.parametrize("connected", [True, False])
+def test_values_are_checked_without_setting_them(tmp_path, instrument, connected):
+    """@relation(INS-013, TST-035, scope=function)"""
+    port = instrument.port if connected else "socket://127.0.0.1:1"
+    lab = Lab(tmp_path, port, [sys.executable, "-m", instrument.MODULE])
+    file = tmp_path / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    supply["limits"] = {"voltage": "50 V"}
+    without = (
+        "from denlab_drivers.driver import PowerSupply, main; from denlab_drivers.fnirsi_dps_150 import Dps150; "
+        "main(type('Without', (Dps150,), {'check': PowerSupply.check}))"
+    )
+    setup["instruments"]["other"] = {
+        **supply,
+        "driver": [sys.executable, "-c", without],
+        "connection": {"port": "socket://127.0.0.1:1"},
+    }
+    setup["connections"] = {"a": ["supply.+", "dut.A"], "b": ["other.+", "dut.B"]}
+    setup["connections"]["ground"] = ["supply.-", "other.-", "dut.GND"]
+    file.write_text(json.dumps(setup))
+
+    def check(**changed):
+        on = {"at": "0 s", "voltage": "5 V", "current_limit": "1 A", "output": True}
+        events = [on, {"at": "1 s", **changed}]
+        signals = {hi: {"type": "dc_supply", "hi": f"dut.{hi}", "lo": "dut.GND", "events": events} for hi in "AB"}
+        return lab.check({"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": signals}]})
+
+    try:
+        lab.ok("status")
+        assert check(voltage="30 V") == {"problem": None, "unchecked": ["other"]}
+        reason = 'step "On": signal "A": at 1 s: supply: 31 V is more than the 30 V of the instrument'
+        assert check(voltage="31 V") == {"problem": reason, "unchecked": ["other"]}
+        assert "6 A is more than the 5.1 A" in check(current_limit="6 A")["problem"]
+        assert not [entry for entry in instrument.received if entry[0] == SET]
+    finally:
+        lab.run("stop")
 
 
 def test_released_controls(lab, instrument):
@@ -158,10 +223,10 @@ def test_switch_off_function_when_the_driver_was_ended(lab, instrument):
 def test_driver_switches_off_without_the_service(lab, instrument):
     """@relation(SAF-009, scope=function)"""
     service = lab.start("serve")
-    deadline = time.monotonic() + 10
-    while lab.run("status").returncode or service.poll() is not None:
-        assert time.monotonic() < deadline
+    # Every other command would start a service itself, which then has the port.
+    lab.wait_for_service()
     lab.switch_on()
+    assert service.poll() is None
     time.sleep(1.5)
     assert instrument.on
     service.kill()
@@ -185,3 +250,23 @@ def test_generated_messages_are_current(tmp_path):
     assert protoc.main(["protoc", f"-I{schema}", f"--python_out={tmp_path}", "driver.proto"]) == 0
     published = ROOT / "drivers" / "python" / "denlab_drivers" / "driver_pb2.py"
     assert (tmp_path / "driver_pb2.py").read_text() == published.read_text()
+
+
+@ONLY_DPS_150
+@pytest.mark.parametrize("events", ["", ", {at: 0.2 s, output: false}"])
+def test_protection_that_trips_right_before_the_end_of_a_test(lab, instrument, events):
+    """@relation(TST-006, TST-010, SAF-003, scope=function)"""
+    setup = lab.folder / "denlab.yaml"
+    dut = {"dut": {"name": "Board"}}
+    connections = {"connections": {"vin": ["supply.+", "dut.VIN"], "ground": ["supply.-", "dut.GND"]}}
+    setup.write_text(json.dumps({**json.loads(setup.read_text()), **dut, **connections}))
+    first = "{at: 0 s, voltage: 5 V, current_limit: 1 A, output: true}"
+    signal = f"{{type: dc_supply, hi: dut.VIN, lo: dut.GND, events: [{first}{events}]}}"
+    test = f"name: Ends\nsteps: [{{name: On, duration: 0.4 s, signals: {{vin: {signal}}}}}]\n"
+    (lab.folder / "ends.yaml").write_text(test)
+    lab.ok("test", "run", "ends.yaml", "--real")
+    instrument.trips_at_the_end = True
+    result = lab.run("test", "run", "ends.yaml", "--real")
+    assert "OVP has switched off the output of supply" in result.stdout + result.stderr
+    assert result.returncode != 0
+    assert not instrument.on

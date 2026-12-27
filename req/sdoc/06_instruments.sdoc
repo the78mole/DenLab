@@ -317,7 +317,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: cfa9ac62ab1243eda4d4475378711de9
 UID: INS-013
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Check values without setting them
 STATEMENT: >>>
@@ -427,3 +427,229 @@ Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-012
+
+[REQUIREMENT]
+MID: 4ad541874d4e44d6a15e3dd6d083695f
+UID: INS-017
+STATUS: Proposed
+STAGE: Later
+TITLE: Several outputs of a power supply
+STATEMENT: >>>
+The instrument class ``PowerSupply`` must support instruments with one or more outputs. Every output must have a name. The user must be able to set, switch, measure and record every output separately and use it as a signal in a test, as far as the instrument allows it.
+<<<
+RATIONALE: >>>
+Many bench power supplies have two or three outputs. An instrument with one output stays as simple as before.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Mehrere Ausgänge eines Netzteils
+
+Aussage: Die Geräteklasse ``PowerSupply`` muss Geräte mit einem oder mehreren Ausgängen unterstützen. Jeder Ausgang muss einen Namen haben. Der Nutzer muss jeden Ausgang einzeln einstellen, schalten, messen, aufzeichnen und als Signal in einem Test verwenden können, soweit das Gerät es erlaubt.
+
+Begründung: Viele Labornetzteile haben zwei oder drei Ausgänge. Ein Gerät mit einem Ausgang bleibt so einfach wie bisher.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 2dcf114e693a4491a41be01b09765847
+UID: INS-018
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs with a fixed voltage
+STATEMENT: >>>
+The instrument class ``PowerSupply`` must support outputs whose voltage is fixed or can only have certain values. DenLab must reject every other set value for such an output. If the instrument does not measure an output, DenLab must show its measurements as unknown.
+<<<
+RATIONALE: >>>
+Many power supplies have an additional output for logic circuits, for example with 5 V. On some of them, a switch on the instrument selects the voltage.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge mit fester Spannung
+
+Aussage: Die Geräteklasse ``PowerSupply`` muss Ausgänge unterstützen, deren Spannung fest ist oder nur bestimmte Werte haben kann. DenLab muss jeden anderen Sollwert für einen solchen Ausgang ablehnen. Misst das Gerät einen Ausgang nicht, muss DenLab dessen Messwerte als unbekannt zeigen.
+
+Begründung: Viele Netzteile haben einen zusätzlichen Ausgang für Logikschaltungen, zum Beispiel mit 5 V. Bei manchen wählt ein Schalter am Gerät die Spannung.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026, Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 860602d7d8c64872b4eda367f42fc759
+UID: INS-019
+STATUS: Proposed
+STAGE: Later
+TITLE: Ratings reported by the driver
+STATEMENT: >>>
+A driver for a power supply or a source measure unit must report its outputs. For every output it must state the voltages that can be set and what DenLab can set, switch and measure. It must also state the highest current and the highest power of every output and the highest total power of the instrument, as far as they are known. It must state which terminals of different outputs are connected inside the instrument. Without a connected instrument, the driver must report the ratings of the model that the setup names, or state that they are unknown. After connecting, the ratings of the actual instrument must apply, and DenLab must report a setup that does not fit them. The service must reject set values outside the ratings. For the power of an output, the highest absolute value of the voltage times the highest absolute value of the current that the set value and the limits allow must count, separately for delivering and absorbing if the ratings differ. For the total power, the sum over all outputs that are on or are being switched on must count. A power above a rating must only be allowed if the driver states that the instrument limits this power by itself.
+<<<
+RATIONALE: >>>
+The web UI can then offer only possible values, and tests can be edited without the instrument ([LINK: INS-014]). The ratings are also part of the capabilities according to [LINK: MOD-008]. [LINK: INS-013] remains for rules that a range cannot express, such as less current at a high voltage.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Nenndaten vom Treiber
+
+Aussage: Ein Treiber für ein Netzteil oder eine Source-Measure-Unit muss dessen Ausgänge melden. Für jeden Ausgang muss er angeben, welche Spannungen einstellbar sind und was DenLab einstellen, schalten und messen kann. Er muss außerdem den höchsten Strom und die höchste Leistung jedes Ausgangs sowie die höchste Gesamtleistung des Geräts angeben, soweit sie bekannt sind. Er muss angeben, welche Klemmen verschiedener Ausgänge im Gerät verbunden sind. Ohne angeschlossenes Gerät muss der Treiber die Nenndaten des Modells melden, das der Aufbau nennt, oder angeben, dass sie unbekannt sind. Nach dem Verbinden müssen die Nenndaten des tatsächlichen Geräts gelten, und DenLab muss einen Aufbau melden, der nicht dazu passt. Der Dienst muss Sollwerte außerhalb der Nenndaten ablehnen. Für die Leistung eines Ausgangs muss der höchste Betrag der Spannung mal dem höchsten Betrag des Stroms zählen, den Sollwert und Grenzen zulassen, getrennt für das Abgeben und das Aufnehmen, wenn sich die Nennwerte unterscheiden. Für die Gesamtleistung muss die Summe über alle Ausgänge zählen, die eingeschaltet sind oder gerade eingeschaltet werden. Eine Leistung über einem Nennwert darf nur erlaubt sein, wenn der Treiber angibt, dass das Gerät diese Leistung selbst begrenzt.
+
+Begründung: Die Weboberfläche kann dann nur mögliche Werte anbieten, und Tests lassen sich ohne das Gerät bearbeiten ([LINK: INS-014]). Die Nenndaten gehören auch zu den Fähigkeiten nach [LINK: MOD-008]. [LINK: INS-013] bleibt für Regeln, die ein Bereich nicht ausdrücken kann, zum Beispiel weniger Strom bei hoher Spannung.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 26b1e0d2b93f420ba062615053be9eda
+UID: INS-020
+STATUS: Proposed
+STAGE: Later
+TITLE: Sign of voltage and current
+STATEMENT: >>>
+A voltage must be positive when the terminal ``+`` of the output has the higher potential, and a current when it flows out of ``+``. The service must reject a negative set value unless [LINK: INS-023] allows it for a set current or [LINK: SAF-025] for a set voltage. The limits must apply to both signs of a measurement according to [LINK: SAF-025]. For an output that only supplies a negative voltage against a common terminal, the driver must name the common terminal ``+`` and the other one ``-``, and convert the values.
+<<<
+RATIONALE: >>>
+A negative value would pass every check for values above a limit.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Vorzeichen von Spannung und Strom
+
+Aussage: Eine Spannung muss positiv sein, wenn die Klemme ``+`` des Ausgangs das höhere Potential hat, und ein Strom, wenn er aus ``+`` herausfließt. Der Dienst muss einen negativen Sollwert ablehnen, wenn ihn nicht [LINK: INS-023] für einen Sollstrom oder [LINK: SAF-025] für eine Sollspannung erlaubt. Die Grenzen müssen nach [LINK: SAF-025] für beide Vorzeichen eines Messwerts gelten. Bei einem Ausgang, der gegenüber einer gemeinsamen Klemme nur eine negative Spannung liefert, muss der Treiber die gemeinsame Klemme ``+`` und die andere ``-`` nennen und die Werte umrechnen.
+
+Begründung: Ein negativer Wert würde jede Prüfung auf Werte über einer Grenze bestehen.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 270e6af2831548299d61daffd87c8ab3
+UID: INS-021
+STATUS: Proposed
+STAGE: Later
+TITLE: Coupled outputs
+STATEMENT: >>>
+A driver must state whether it can detect that outputs of its instrument are coupled in series, in parallel or by tracking. If it cannot, DenLab must show this before an output is switched on. If it can, it must check this directly before it sets an output or switches it on, and refuse both for coupled outputs. If outputs become coupled while one of them is on, DenLab must show a clear warning. Switching off must always work.
+<<<
+RATIONALE: >>>
+With coupled outputs, a set value for one output also changes another one. The limits of the other output would not be checked.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Gekoppelte Ausgänge
+
+Aussage: Ein Treiber muss angeben, ob er erkennen kann, dass Ausgänge seines Geräts in Reihe, parallel oder durch Tracking gekoppelt sind. Kann er es nicht, muss DenLab das anzeigen, bevor ein Ausgang eingeschaltet wird. Kann er es, muss er es unmittelbar vor dem Einstellen oder Einschalten eines Ausgangs prüfen und beides bei gekoppelten Ausgängen ablehnen. Werden Ausgänge gekoppelt, während einer davon eingeschaltet ist, muss DenLab deutlich warnen. Das Ausschalten muss immer funktionieren.
+
+Begründung: Bei gekoppelten Ausgängen ändert ein Sollwert für einen Ausgang auch einen anderen. Dessen Grenzen würden nicht geprüft.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: 2defbbcb4dff4fa1bc79deb93f6c6c77
+UID: INS-022
+STATUS: Proposed
+STAGE: Later
+TITLE: Source measure units
+STATEMENT: >>>
+DenLab must have an instrument class ``SourceMeasureUnit`` for instruments whose outputs can supply a negative voltage, absorb power or both. It must be a subclass of ``PowerSupply``: every requirement for a ``PowerSupply`` must apply to it as well, and it must be usable wherever a ``PowerSupply`` is expected, also in a test. The driver must state for every output the lowest and the highest voltage, the highest current out of ``+`` and into ``+``, and the highest power for delivering and for absorbing. A rating that it does not state must count as unknown. If the instrument has separate limits for the two directions of the current, the user must be able to set them separately. DenLab must show whether the output delivers or absorbs power. It delivers power when voltage and current have the same sign, and absorbs power when the signs differ.
+<<<
+RATIONALE: >>>
+A source measure unit (SMU) usually works in four quadrants. With it, a test can simulate a battery that is charged and discharged, or a wrong polarity. Bipolar power supplies and instruments with two quadrants belong to this class too. The subclass is the instrument with more abilities, so that a driver for a simple power supply does not have to know about negative voltages and set currents. The ratings for delivering and absorbing can differ: a variant of the NI PXIe-4139 delivers 20 W and absorbs 12 W.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Source-Measure-Units
+
+Aussage: DenLab muss eine Geräteklasse ``SourceMeasureUnit`` für Geräte haben, deren Ausgänge eine negative Spannung liefern, Leistung aufnehmen oder beides können. Sie muss eine Unterklasse von ``PowerSupply`` sein: Jede Anforderung an ein ``PowerSupply`` muss auch für sie gelten, und sie muss überall verwendbar sein, wo ein ``PowerSupply`` erwartet wird, auch in einem Test. Der Treiber muss für jeden Ausgang die niedrigste und die höchste Spannung, den höchsten Strom aus ``+`` heraus und in ``+`` hinein sowie die höchste Leistung beim Abgeben und beim Aufnehmen angeben. Nennt er einen Nennwert nicht, muss dieser als unbekannt zählen. Hat das Gerät getrennte Grenzen für die beiden Richtungen des Stroms, muss der Nutzer sie getrennt einstellen können. DenLab muss zeigen, ob der Ausgang Leistung abgibt oder aufnimmt. Er gibt Leistung ab, wenn Spannung und Strom dasselbe Vorzeichen haben, und nimmt Leistung auf, wenn sich die Vorzeichen unterscheiden.
+
+Begründung: Eine Source-Measure-Unit (SMU) arbeitet meist in vier Quadranten. Mit ihr kann ein Test einen Akku nachbilden, der geladen und entladen wird, oder eine Verpolung. Auch bipolare Netzteile und Geräte mit zwei Quadranten gehören zu dieser Klasse. Die Unterklasse ist das Gerät mit mehr Fähigkeiten, damit ein Treiber für ein einfaches Netzteil nichts von negativen Spannungen und Sollströmen wissen muss. Die Nennwerte beim Abgeben und Aufnehmen können verschieden sein: Eine Variante des NI PXIe-4139 gibt 20 W ab und nimmt 12 W auf.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: f01e9efd797a4d23a50bf2711349d9ba
+UID: INS-023
+STATUS: Proposed
+STAGE: Later
+TITLE: Set a voltage or a current
+STATEMENT: >>>
+The user must be able to choose for every output of a source measure unit whether it holds a set voltage with a limit for the current or a set current with a limit for the voltage. The set current must have a sign according to [LINK: INS-020]. DenLab must only change this mode while the output is switched off. It must show the mode and whether the output has reached its limit (compliance). A test must be able to use both modes.
+<<<
+RATIONALE: >>>
+A set current is needed to charge and discharge a battery, to measure small resistances and to test diodes. Pulses, sequences that run in the instrument, and recording at its full sampling rate are not included yet.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude and not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Spannung oder Strom einstellen
+
+Aussage: Der Nutzer muss für jeden Ausgang einer Source-Measure-Unit wählen können, ob er eine Sollspannung mit einer Grenze für den Strom oder einen Sollstrom mit einer Grenze für die Spannung hält. Der Sollstrom muss ein Vorzeichen nach [LINK: INS-020] haben. DenLab darf diese Betriebsart nur bei ausgeschaltetem Ausgang ändern. Es muss die Betriebsart zeigen und ob der Ausgang seine Grenze erreicht hat (Compliance). Ein Test muss beide Betriebsarten verwenden können.
+
+Begründung: Ein Sollstrom wird gebraucht, um einen Akku zu laden und zu entladen, kleine Widerstände zu messen und Dioden zu prüfen. Pulse, im Gerät ablaufende Sequenzen und das Aufzeichnen mit seiner vollen Abtastrate sind noch nicht enthalten.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 mit dem NI PXIe-4139 als Beispiel. Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 5d866581e75048e48221db25f6fabff4
+UID: INS-024
+STATUS: Proposed
+STAGE: Later
+TITLE: Settings for measuring
+STATEMENT: >>>
+The user must be able to choose local or remote sensing (four wires), the measuring range and the integration time of a source measure unit, as far as the instrument allows it. The setup must state whether an output uses remote sensing, and must have terminals for the sense lines then. DenLab must only change between local and remote sensing while the output is switched off. Before DenLab switches on an output, the driver must set the sensing that the setup states and read it back. The driver must state whether the instrument detects an open sense line or limits the voltage difference to the sense lines. If it does neither, DenLab must show that the voltage at the output can be higher than the measured one.
+<<<
+RATIONALE: >>>
+A source measure unit is chosen for its accurate measurements. They depend on these settings. With remote sensing and an open sense line, the voltage at the device under test can be too high.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Einstellungen zum Messen
+
+Aussage: Der Nutzer muss lokales oder entferntes Messen der Spannung (vier Leitungen), den Messbereich und die Integrationszeit einer Source-Measure-Unit wählen können, soweit das Gerät es erlaubt. Der Aufbau muss angeben, ob ein Ausgang die Spannung entfernt misst, und muss dann Klemmen für die Messleitungen haben. DenLab darf zwischen lokalem und entferntem Messen nur bei ausgeschaltetem Ausgang wechseln. Bevor DenLab einen Ausgang einschaltet, muss der Treiber die Messart einstellen, die der Aufbau angibt, und sie zurücklesen. Der Treiber muss angeben, ob das Gerät eine offene Messleitung erkennt oder die Spannungsdifferenz zu den Messleitungen begrenzt. Tut es beides nicht, muss DenLab zeigen, dass die Spannung am Ausgang höher sein kann als die gemessene.
+
+Begründung: Eine Source-Measure-Unit wählt man wegen ihrer genauen Messungen. Diese hängen von den Einstellungen ab. Beim entfernten Messen mit offener Messleitung kann die Spannung am Prüfling zu hoch sein.
+
+Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002

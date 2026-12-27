@@ -1,39 +1,71 @@
 import {
+  BaseEdge,
   ConnectionMode,
   Controls,
   Handle,
   Position,
   ReactFlow,
+  useReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
-import { DEVICE, DUT_WIDTH, layout, type Layout } from "./layout";
+import {
+  ADAPTER_WIDTH,
+  DEVICE,
+  DUT_WIDTH,
+  layout,
+  type Pad,
+} from "./layout";
 import { Field, Panel } from "./Panel";
 import { show } from "./quantity";
 import type { Instrument, Setup } from "./service";
 import { useSupply } from "./supply";
 
 type DeviceNode = Node<
-  { instrument: Instrument; open: (name: string) => void },
+  {
+    instrument: Instrument;
+    open: (name: string) => void;
+    choose?: (name: string) => void;
+  },
   "device"
 >;
 type DutNode = Node<
-  { name: string; pads: Layout["dut"]["pads"]; supplies: Instrument[] },
+  { name: string; pads: Pad[]; supplies: Instrument[]; planned?: boolean },
   "dut"
 >;
+type AdapterNode = Node<{ name: string; pads: Pad[] }, "adapter">;
+type AroundEdge = Edge<{ left: number; y: number }, "around">;
 
 /**
  * The setup as a test bench: device under test in the middle, sources on its
- * left. Shows live values, the basic functions are on the devices.
+ * left, test adapter in between. Shows live values, the basic functions are on the devices.
  *
  * @relation(MOD-010, ARCH-007, scope=function)
  */
-export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
-  const { instruments, setup } = props;
+export function Bench(props: {
+  instruments: Instrument[];
+  setup: Setup;
+  /** The values are settings of a test and not measured. */
+  planned?: boolean;
+  /** Called when an instrument is used. */
+  choose?: (name: string) => void;
+  /** Instead of the panel. */
+  details?: (instrument: Instrument) => ReactNode;
+}) {
+  const { instruments, setup, planned, choose } = props;
+  const container = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<string | null>(null);
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
@@ -44,11 +76,13 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
   const part = (name: string) => instruments.find((i) => i.name === name)!;
 
   const joined = new Set(
-    plan.cables.filter((c) => c.to.part === "dut").map((c) => c.from.part),
+    Object.values(setup.connections)
+      .filter((net) => net.some((terminal) => terminal.startsWith("dut.")))
+      .flatMap((net) => net.map((terminal) => terminal.split(".")[0])),
   );
   // By default, parts that cannot be moved do not react to the pointer.
   const fixed = { className: "nopan", style: { pointerEvents: "all" } } as const;
-  const nodes: (DeviceNode | DutNode)[] = [
+  const nodes: (DeviceNode | AdapterNode | DutNode)[] = [
     ...plan.devices.map(({ name, x, y }): DeviceNode => ({
       id: name,
       type: "device",
@@ -56,8 +90,24 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
       position: { x, y },
       width: DEVICE.width,
       height: DEVICE.height,
-      data: { instrument: part(name), open: setOpen },
+      data: { instrument: part(name), open: setOpen, choose },
     })),
+    ...(plan.adapter
+      ? [
+          {
+            id: "adapter",
+            type: "adapter" as const,
+            ...fixed,
+            position: { x: plan.adapter.x, y: plan.adapter.y },
+            width: ADAPTER_WIDTH,
+            height: plan.adapter.height,
+            data: {
+              name: setup.adapter.name || "Test adapter",
+              pads: plan.adapter.pads,
+            },
+          },
+        ]
+      : []),
     {
       id: "dut",
       type: "dut",
@@ -69,16 +119,23 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
         name: setup.dut.name || "Device under test",
         pads: plan.dut.pads,
         supplies: instruments.filter(({ name }) => joined.has(name)),
+        planned,
       },
     },
   ];
-  const edges: Edge[] = plan.cables.map(({ id, net, from, to }) => ({
+  const edges: Edge[] = plan.cables.map(({ id, net, from, to, plus, below }) => ({
     id,
+    ...(below !== undefined &&
+      plan.adapter && {
+        type: "around",
+        data: { left: plan.adapter.x, y: below },
+      }),
     source: from.part,
-    sourceHandle: from.terminal,
+    // The adapter has two contacts for every pad, one on each side.
+    sourceHandle: from.part === "adapter" ? `out ${net}` : from.terminal,
     target: to.part,
-    targetHandle: to.terminal,
-    className: from.terminal === "+" ? "plus" : "minus",
+    targetHandle: to.part === "adapter" ? `in ${net}` : to.terminal,
+    className: plus ? "plus" : "minus",
     ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
   }));
   const details = instruments.find(({ name }) => name === open);
@@ -92,11 +149,13 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
         </p>
       )}
       <ReactFlow
+        ref={container}
         // Fits everything into the window again when a part is added.
-        key={`${names} ${plan.dut.height}`}
+        key={`${names} ${plan.adapter?.height} ${plan.dut.height}`}
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         connectionMode={ConnectionMode.Loose}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -108,36 +167,67 @@ export function Bench(props: { instruments: Instrument[]; setup: Setup }) {
         minZoom={0.2}
         maxZoom={1.5}
         fitView
-        fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
+        fitViewOptions={FIT}
       >
+        <FitAgain container={container} />
         <Controls showInteractive={false} />
       </ReactFlow>
       {details && (
         <Details
           key={details.name}
-          instrument={details}
+          name={details.name}
           close={() => setOpen(null)}
-        />
+        >
+          {props.details?.(details) ?? <Panel instrument={details} />}
+        </Details>
       )}
     </>
   );
 }
 
-function Details(props: { instrument: Instrument; close: () => void }) {
+const FIT = { padding: 0.06, maxZoom: 1 };
+
+/** Shows the whole bench again when it gets more or less space, for example
+ * because the result of a test appears above it. */
+function FitAgain(props: { container: RefObject<HTMLDivElement | null> }) {
+  const { container } = props;
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    const observer = new ResizeObserver(() => void fitView(FIT));
+    observer.observe(container.current!);
+    return () => observer.disconnect();
+  }, [container, fitView]);
+  return null;
+}
+
+function Details(props: {
+  name: string;
+  close: () => void;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Not modal: "All Outputs Off" must stay within reach.
-  useEffect(() => dialog.current?.show(), []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    dialog.current?.show();
+    // The dialog is removed instead of closed, so the browser does not do that.
+    // Without a focus, it was in the dialog. Otherwise other details were opened.
+    return () => {
+      const lost = document.activeElement === document.body;
+      if (lost && opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
   return (
     <dialog
       ref={dialog}
-      aria-label={`Details of ${props.instrument.name}`}
+      aria-label={`Details of ${props.name}`}
       onClose={props.close}
       onKeyDown={(event) => event.key === "Escape" && props.close()}
     >
       <button type="button" onClick={props.close}>
         Close
       </button>
-      <Panel instrument={props.instrument} />
+      {props.children}
     </dialog>
   );
 }
@@ -149,7 +239,7 @@ const JACKS = [
 
 /** Stylised power supply with its basic functions. */
 function Device({ data }: NodeProps<DeviceNode>) {
-  const { instrument, open } = data;
+  const { instrument, open, choose } = data;
   const { name, info, state, connection } = instrument;
   const supply = useSupply(instrument);
   const messages = [
@@ -169,6 +259,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
     <article
       className="device"
       aria-label={name}
+      onFocus={() => choose?.(name)}
+      onPointerDown={() => choose?.(name)}
       onDoubleClick={(event) => {
         const target = event.target as HTMLElement;
         if (!target.closest("button, input")) open(name);
@@ -281,7 +373,7 @@ function Dut({ data }: NodeProps<DutNode>) {
             {!state
               ? "unknown"
               : state.output_on
-                ? `${show(state.volt, 2)} V, ${show(state.ampere, 3)} A`
+                ? `${show(state.volt, 2)} V, ${data.planned ? "up to " : ""}${show(state.ampere, 3)} A`
                 : "off"}
           </li>
         ))}
@@ -307,4 +399,54 @@ function Dut({ data }: NodeProps<DutNode>) {
   );
 }
 
-const NODE_TYPES = { device: Device, dut: Dut };
+/** Stylised test adapter. It passes every net on to the device under test. */
+function Adapter({ data }: NodeProps<AdapterNode>) {
+  return (
+    <article className="adapter" aria-label="Test adapter">
+      <h2>{data.name}</h2>
+      {data.pads.map(({ id, terminal, top }) => (
+        <div key={id}>
+          <span className="pad" style={{ top }}>
+            {terminal}
+          </span>
+          <Handle
+            id={`in ${id}`}
+            type="source"
+            position={Position.Left}
+            className="gold"
+            style={{ top }}
+          />
+          <Handle
+            id={`out ${id}`}
+            type="source"
+            position={Position.Right}
+            className="gold"
+            style={{ top }}
+          />
+        </div>
+      ))}
+    </article>
+  );
+}
+
+/** Cable that does not use the test adapter and runs below it. */
+function Around(props: EdgeProps<AroundEdge>) {
+  const { sourceX, sourceY, targetX, targetY, data } = props;
+  const { left, y } = data!;
+  const right = left + ADAPTER_WIDTH;
+  const bend = 100;
+  return (
+    <BaseEdge
+      id={props.id}
+      path={
+        `M ${sourceX},${sourceY} ` +
+        `C ${sourceX + bend},${sourceY} ${left - bend},${y} ${left},${y} ` +
+        `L ${right},${y} ` +
+        `C ${right + bend},${y} ${targetX - bend},${targetY} ${targetX},${targetY}`
+      }
+    />
+  );
+}
+
+const NODE_TYPES = { device: Device, adapter: Adapter, dut: Dut };
+const EDGE_TYPES = { around: Around };

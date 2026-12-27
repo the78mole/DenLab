@@ -19,7 +19,7 @@ In einer anderen Sprache hältst Du Dich an das
 
 1. Kopiere den Ordner und benenne den Treiber um.
 2. Suche nach `CHANGE`: Release von DenLab, Kennung, Befehle, höchste
-   Schwellen, Auflösung.
+   Sollwerte und Schwellen, Auflösung.
 3. Lass das simulierte Gerät sich wie Deines verhalten und starte die Tests:
 
    ```sh
@@ -67,6 +67,8 @@ Geräte unterscheiden sich darin, und in Anleitungen steht es oft nicht:
 
 - Verbinden und Lesen ändern nichts.
 - `switch` kehrt erst zurück, wenn das Gerät den Zustand bestätigt hat.
+- `check` prüft Sollwerte ohne das Gerät, während ein Test bearbeitet wird. Es
+  darf fehlen.
 - `set_protection` liest die Schwellen zurück. Spannung und Strom vergleicht
   DenLab selbst.
 - Fehlt eine Antwort oder ergibt sie keinen Sinn, meldet der Treiber `Lost`. Der

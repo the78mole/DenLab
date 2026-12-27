@@ -35,6 +35,11 @@ denlab stop
 | `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
 | `denlab record list` | shows all recordings |
 | `denlab record export [ID] -o FILE` | writes a recording as CSV or JSON, the newest one without `ID` |
+| `denlab test from-recording [ID] -o FILE` | makes a [test](#test-file) of a recording |
+| `denlab test check FILE` | checks a test file with the setup |
+| `denlab test run FILE` | [runs a test](#running-a-test) and waits for its end, with `--real` also on real instruments |
+| `denlab test stop` | stops the running test and switches off its outputs |
+| `denlab test schema` | shows the JSON Schema of the test file |
 | `denlab check` | checks the setup file |
 | `denlab schema` | shows the JSON Schema of the setup file |
 | `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
@@ -68,6 +73,46 @@ double click opens all settings. **Panels** shows a panel for every instrument:
 
 - **Record** starts a [recording](#recordings), **Recordings** lists all of them
   with downloads as CSV and JSON.
+
+### Editing a test
+
+**Tests** lists the [tests](#test-file) in the folder `tests` next to the setup
+file. **New test** starts an empty one, and **Make test** under **Recordings**
+makes one of a recording. A test opens as a test bench with a timeline:
+
+![Editor for tests with the test bench and one timeline for all instruments](images/timeline.png)
+
+- **Nothing is set on an instrument** while a test is edited.
+- The bench shows the settings at the selected time. Move it with the slider, the
+  field **Time**, the marks or the arrows, which go to the next event.
+- A change on an instrument becomes an event at this time. The timeline shows
+  the events there, and deletes them.
+- **Linear ramp** changes the values evenly from the last event to this one. For
+  a ramp from 12 V at 10 s to 24 V at 20 s, set 12 V at 10 s (or use **Hold
+  values**), then 24 V at 20 s, and choose **Linear ramp** there.
+- A double click on an instrument shows all its events in this step. There you
+  also enter the **expected values** and the **model** of the device under test
+  at this instrument, see [test file](#test-file). DenLab fills in neither of
+  them from the settings. With a model, you can also add others, such as one with
+  a fault, and state whether the step must pass or fail with it.
+
+  ![Expected values and the model of the device under test in the editor](images/expected-values.png)
+
+- DenLab checks the test against the setup and its limits after every change and
+  says why it cannot run. The drivers also check whether
+  their instruments accept the values, without setting them and also if the
+  instrument is not connected. The editor names the instruments whose drivers
+  cannot do that.
+- **Save** writes the file, also if the test cannot run yet. Comments in the file
+  are lost. If somebody else has changed the file, save under another name.
+- **Run** starts the test as it is shown, also if it is not saved, and changes to
+  the test bench with the live values. With real instruments, DenLab asks before
+  every run.
+
+While a test is running, also one from the command line, every view shows it with
+**Stop test**. Its result stays until it is closed:
+
+![Result of a test in a simulation above the test bench](images/test-result.png)
 
 ## Recordings
 
@@ -113,10 +158,11 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 0 | carried out, for a set value or a switch: confirmed by the instrument |
 | 1 | other error |
 | 2 | wrong call, value without a unit or unknown instrument |
-| 3 | the setup file is missing or not valid |
+| 3 | the setup file or the test file is missing or not valid |
 | 4 | rejected by DenLab, for example because of a limit |
 | 5 | not carried out by the instrument, or its state is unknown |
 | 6 | the service does not start, does not answer or runs with another setup |
+| 7 | a test has run, but a measured value was not as expected |
 
 After `denlab off`, `all-off` and `stop`, code 0 also means that the
 switch-off function of a driver was used because the driver did not respond.
@@ -140,19 +186,27 @@ instruments:
       load: 10 Ohm
 ```
 
-`dut` and `connections` are optional. They describe what is connected, and the
-web UI draws it:
+All other parts are optional. They describe what is connected, and the web UI
+draws it:
 
 ```yaml
+station:            # the place with the instruments
+  name: Bench 2
+adapter:            # test adapter, such as a needle bed or a cable harness
+  name: Needle bed revision B
 dut:
   name: Relay board
 connections:        # nets by name, each joins two or more terminals
-  supply: [supply.+, dut.VIN]
+  supply: [supply.+, adapter.X1, adapter.P7, dut.VIN]
   ground: [supply.-, dut.GND]
 ```
 
 A power supply has the terminals `+` and `-`. The names of the terminals of the
-device under test are free. A terminal belongs to one net only.
+test adapter and of the device under test are free. The test adapter only passes
+signals on: its terminals in a net are joined. A terminal belongs to one net
+only.
+
+![Test bench with a needle bed between two power supplies and the device under test](images/test-adapter.png)
 
 A driver for a real instrument is a command, for example
 `driver: [denlab-fnirsi-dps-150]` (see
@@ -168,6 +222,111 @@ instrument to use, with exactly one of these:
 
 The power is checked as set voltage times set current, the highest power that
 the values allow. A changed file applies after `denlab stop`.
+
+## Test file
+
+> [!NOTE]
+> The format may still change.
+
+A test describes signals at the terminals of the device under test, not commands
+for an instrument. It is YAML or JSON, described by
+[`schema/test.schema.json`](../schema/test.schema.json):
+
+```yaml
+name: Relay board, power-up
+steps:
+  - name: Input voltage rises
+    duration: 30 s
+    signals:
+      input:
+        type: dc_supply
+        hi: dut.VIN
+        lo: dut.GND
+        events:
+          - {at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}
+          - {at: 10 s, voltage: 12 V}
+          - {at: 20 s, voltage: 24 V, transition: linear}
+          - {at: 25 s, output: false}
+    expected:
+      - {signal: input, from: 21 s, to: 24 s, voltage: {min: 23.8 V, max: 24.2 V}, current: {max: 600 mA}}
+    model:
+      board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 48 Ohm}
+    variants:
+      board too thirsty: {must: fail, model: {board: {type: load, hi: dut.VIN, lo: dut.GND, resistance: 30 Ohm}}}
+```
+
+- **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
+  STD (IEEE 1641). DenLab finds the instrument through the `connections` of the
+  setup. If several can provide the signal, `instrument: NAME` chooses one.
+- **Events:** each states what changes at its time, everything else stays as it
+  is. With `transition: linear`, voltage and current limit change evenly from
+  the last event that states them. In the example, the voltage rises from 12 V at
+  10 s to 24 V at 20 s.
+- **Expected values:** every measurement between `from` and `to` must be within
+  `min` and `max`, and there must be at least one. The voltage is that at the
+  instrument. Leave time for the values to settle after a change.
+- **Model:** says how the device under test behaves in a simulation, so far as a
+  resistor (`load`). `model: {}` means that nothing is connected. Without a model,
+  a simulation is a dry run: DenLab measures, but does not evaluate the expected
+  values. It never derives them from the model.
+- **Variants** are other models, for example of a device under test with a fault.
+  A simulation runs the step again with each of them, so it takes longer. `must`
+  says whether the step has to `pass` or to `fail` with this model. If the
+  expected values do not find the fault, the whole test has failed. A step with
+  variants needs a model and expected values of its own. A fault that trips a
+  protection, such as a short circuit, aborts the test and does not count as found.
+
+  ![Result: the expected values do not find an open connection](images/test-variants.png)
+
+- **Steps** begin with all outputs off, and all are switched off at their end.
+
+`denlab test check` also checks the limits of the setup, during a ramp too.
+
+`denlab test from-recording` makes a test with one step of a
+[recording](#recordings), which can then be changed. It contains what was done
+with every instrument whose output was on. It does not contain measurements,
+because only you can say which values are expected. What is missing is a comment
+at the beginning of the file, such as a rejected set value or a protection that
+has tripped. JSON has no comments, there it is only shown.
+
+### Running a test
+
+`denlab test run` starts a test in the service and waits for its end. Ctrl+C
+stops it. The result says for every expected value what was measured, and whether
+that was a dry run, a simulation or a real instrument. The exit code is 0 if
+nothing was wrong, 7 if a measured value was not as expected, and 5 if the test
+was aborted. The outputs of the test must be off at the beginning.
+
+The same file runs in a simulation and on real instruments, depending on the
+drivers in the setup. If one of them is not `simulated`, the test only starts
+with `--real`. Check then that the device under test is connected as the setup
+says. DenLab ignores the model there and does not run the variants.
+
+- During a ramp, DenLab sets new values about 10 times per second.
+- While a test is running, only the test can set its instruments, switch them on
+  or release them. Everybody can switch them off, and that aborts the test.
+- The test is also aborted if a command fails, a protection trips or the
+  connection to an instrument of the setup is lost. DenLab then switches off all
+  outputs of the test.
+- If a change came more than 0.1 s too late, for example because the computer was
+  busy, the result says so.
+
+A [recording](#recordings) that is running also contains the test.
+
+`--junit FILE` and `--html FILE` also write the result as a report, with the
+limits, the lowest and highest measured value and pass or fail:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build servers read JUnit XML. There, a test that was aborted is an error, and a
+value from a dry run is skipped. The HTML file is for people and needs nothing
+else, so it can be archived. A file with this name is replaced,
+and deleted if the test does not start. The web UI offers
+both reports below the result of the last test.
+
+![HTML report of a test with a current that is too high](images/test-report.png)
 
 ## What the service does by itself
 
@@ -192,7 +351,7 @@ and watts.
 | --- | --- |
 | `GET /api/v1/service` | version and setup |
 | `GET /api/v1/status` | all instruments |
-| `GET /api/v1/setup` | device under test and connections |
+| `GET /api/v1/setup` | test station, test adapter, device under test and connections |
 | `GET /api/v1/instruments/NAME` | one instrument |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
@@ -200,5 +359,13 @@ and watts.
 | `GET /api/v1/recordings` | all recordings and the one that is running |
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |
+| `GET /api/v1/recordings/ID/test` | a test made of the recording, and what it does not contain |
+| `GET /api/v1/test` | the running test or the last one, `null` if there was none |
+| `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
+| `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | report of the last test, `id` as in its result |
+| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers; the drivers are only asked if nothing else is wrong |
+| `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
+| `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
-| `GET /api/v1/live` | WebSocket: sends all instruments and the running recording after a change, at most every 0.1 s and at least every 0.5 s |
+| `GET /api/v1/live` | WebSocket: sends all instruments, the running recording and the test after a change, at most every 0.1 s and at least every 0.5 s |

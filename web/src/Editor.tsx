@@ -1,0 +1,1117 @@
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+
+import { Bench } from "./Bench";
+import { brief, parse, type Unit } from "./quantity";
+import {
+  get,
+  post,
+  put,
+  useAnswer,
+  type Instrument,
+  type Setup,
+} from "./service";
+import {
+  CommandContext,
+  DraftsContext,
+  limitsText,
+  type Drafts,
+} from "./supply";
+import {
+  asSettings,
+  canRamp,
+  change,
+  eventAt,
+  fileName,
+  loadOf,
+  marksOf,
+  newStep,
+  newTest,
+  number,
+  roundTime,
+  settingsAt,
+  signalOf,
+  ticks,
+  withLimit,
+  withLoad,
+  withNewStep,
+  withNewVariant,
+  withSignal,
+  withTransition,
+  withUnit,
+  withVariant,
+  withoutEvent,
+  withoutStep,
+  type Event,
+  type Expected,
+  type Signal,
+  type Variant,
+  type Step,
+  type Test,
+} from "./test";
+
+interface Stored {
+  name: string;
+  version: string;
+  test: Test;
+}
+
+interface Open {
+  test: Test;
+  /** The test before each change. */
+  history: Test[];
+  /** What the file contains, or a new test without changes. */
+  saved: Test | null;
+  /** Name and version of the file, if there is one. */
+  file: { name: string; version: string } | null;
+  /** File to save to. */
+  target: string;
+  /** What a recording did not say. */
+  notes: string[];
+  step: number;
+  /** Selected time in seconds. */
+  time: number;
+}
+
+/** With another test. The selected step and time stay inside of it. */
+function withTest(open: Open, test: Test, history: Test[]): Open {
+  const step = Math.min(open.step, test.steps.length - 1);
+  const time = Math.min(open.time, number(test.steps[step]!.duration));
+  return { ...open, test, history, step, time };
+}
+
+/**
+ * The test that is being edited. It belongs to the page and not to the view,
+ * so that it is still there after a look at another view.
+ */
+export function useEditor() {
+  const [open, setOpen] = useState<Open | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dirty = open !== null && open.test !== open.saved;
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [dirty]);
+
+  const show = (test: Test, rest: Partial<Open> = {}) =>
+    setOpen({
+      // The editor always shows a step.
+      test: test.steps.length > 0 ? test : { ...test, steps: [newStep()] },
+      history: [],
+      saved: null,
+      file: null,
+      target: fileName(test.name),
+      notes: [],
+      step: 0,
+      time: 0,
+      ...rest,
+    });
+  async function run(action: () => Promise<void>) {
+    // The answer belongs to the test that is open now.
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+    setBusy(false);
+  }
+  const update = (values: Partial<Open>) =>
+    setOpen((now) => now && { ...now, ...values });
+
+  return {
+    open,
+    error,
+    busy,
+    dirty,
+    update,
+    create: () => {
+      const test = newTest();
+      show(test, { saved: test });
+    },
+    read: (name: string) =>
+      run(async () => {
+        const { test, version } = await get<Stored>(
+          `tests/${encodeURIComponent(name)}`,
+        );
+        show(test, { saved: test, file: { name, version }, target: name });
+      }),
+    /** @relation(TST-005, scope=function) */
+    convert: (recording: string) =>
+      run(async () => {
+        if (dirty) {
+          throw new Error(
+            `Recording ${recording} was not made a test, because the open test has changes. Save or discard them first.`,
+          );
+        }
+        const { test, notes } = await get<{ test: Test; notes: string[] }>(
+          `recordings/${recording}/test`,
+        );
+        show(test, { notes });
+      }),
+    edit: (update: (test: Test) => Test) =>
+      setOpen(
+        (now) =>
+          now &&
+          withTest(now, update(now.test), [...now.history, now.test]),
+      ),
+    undo: () =>
+      setOpen((now) => {
+        const test = now?.history.at(-1);
+        if (!now || !test) return now;
+        return withTest(now, test, now.history.slice(0, -1));
+      }),
+    save: () =>
+      run(async () => {
+        if (!open) return;
+        const { test, target, file } = open;
+        const { version } = await put<Stored>(
+          `tests/${encodeURIComponent(target)}`,
+          { version: file?.name === target ? file.version : null, test },
+        );
+        // It may have been changed again in the meantime.
+        update({ saved: test, file: { name: target, version } });
+      }),
+    /** Starts the test as it is shown, also if it is not saved. */
+    start: async (path: string) => {
+      let started = false;
+      await run(async () => {
+        await post(path, open!.test);
+        started = true;
+      });
+      return started;
+    },
+    close: () => {
+      setOpen(null);
+      setError(null);
+    },
+  };
+}
+type EditorState = ReturnType<typeof useEditor>;
+
+/** The tests next to the setup file, or the one that is being edited. */
+export function Tests(props: {
+  editor: EditorState;
+  instruments: Instrument[];
+  setup: Setup | null;
+  /** Whether a test is running. */
+  running: boolean;
+  /** Called when a test was started here. */
+  started: () => void;
+}) {
+  const { editor, instruments, setup } = props;
+  if (!setup) {
+    return <p className="note">Tests need the connections of the setup.</p>;
+  }
+  return editor.open ? (
+    <Editor
+      editor={editor}
+      open={editor.open}
+      instruments={instruments}
+      setup={setup}
+      running={props.running}
+      started={props.started}
+    />
+  ) : (
+    <Files editor={editor} />
+  );
+}
+
+function Files({ editor }: { editor: EditorState }) {
+  const { answer, error } = useAnswer<string[]>("tests", true);
+  return (
+    <div className="files">
+      <p>
+        <button type="button" disabled={editor.busy} onClick={editor.create}>
+          New test
+        </button>
+      </p>
+      {(editor.error ?? error) && (
+        <p className="warning" role="alert">
+          {editor.error ?? error}
+        </p>
+      )}
+      {answer?.length === 0 && (
+        <p className="note">
+          No tests yet. They are in the folder <code>tests</code> next to the
+          setup file. <b>Make test</b> under <b>Recordings</b> makes one of a
+          recording.
+        </p>
+      )}
+      <ul>
+        {answer?.map((name) => (
+          <li key={name}>
+            <button
+              type="button"
+              className="link"
+              disabled={editor.busy}
+              onClick={() => editor.read(name)}
+            >
+              {name}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const seconds = (time: number) => `${brief(time)} s`;
+
+/**
+ * Editor for the steps of a test: the test bench with the settings at the
+ * time that is selected on the timeline. A change becomes an event at this
+ * time. Nothing here sets anything on an instrument.
+ *
+ * @relation(TST-030, TST-031, TST-034, TST-036, scope=function)
+ */
+function Editor(props: {
+  editor: EditorState;
+  open: Open;
+  instruments: Instrument[];
+  setup: Setup;
+  running: boolean;
+  started: () => void;
+}) {
+  const { editor, open, setup } = props;
+  const { test, time } = open;
+  const step = test.steps[open.step]!;
+  const names = props.instruments.map(({ name }) => name);
+  const drafts = useState<Drafts>({});
+  const [chosen, setChosen] = useState<string | null>(null);
+  const signal = (name: string) => signalOf(step, name, names, setup)?.[1];
+
+  const editStep = (update: (step: Step) => Step) =>
+    editor.edit((test) => ({
+      ...test,
+      steps: test.steps.map((old, i) => (i === open.step ? update(old) : old)),
+    }));
+  const editSignal = (name: string, update: (signal: Signal) => Signal) =>
+    editStep((step) => withSignal(step, name, names, setup, update));
+  const setAt = (name: string, settings: Omit<Event, "at">) =>
+    editSignal(name, (signal) => change(signal, time, settings));
+
+  const used = (name: string) =>
+    test.steps.some((step) => signalOf(step, name, names, setup));
+
+  /** Takes the place of the service for the instruments on the bench. */
+  async function command(
+    name: string,
+    action: "set" | "on" | "off" | "release",
+    values: { volt?: number; ampere?: number } = {},
+  ) {
+    const { volt, ampere } = values;
+    if (action === "set") {
+      setAt(name, asSettings(volt, ampere));
+    } else if (action !== "release") {
+      setAt(name, { output: action === "on" });
+    }
+  }
+
+  const instruments = props.instruments.map((instrument): Instrument => {
+    const { volt, ampere, on, rampUntil } = settingsAt(
+      signal(instrument.name),
+      time,
+    );
+    return {
+      ...instrument,
+      connection: "connected",
+      error: null,
+      warnings: [],
+      info: instrument.info && { ...instrument.info, output_stays_on: false },
+      state: {
+        time: "",
+        output_on: on,
+        set_volt: volt,
+        set_ampere: ampere,
+        volt,
+        ampere,
+        watt: null,
+        regulation: rampUntil === null ? null : `Ramp until ${seconds(rampUntil)}`,
+        tripped: null,
+        controls_locked: false,
+      },
+    };
+  });
+
+  return (
+    <DraftsContext value={drafts}>
+      <CommandContext value={command}>
+        <Bar
+          editor={editor}
+          open={open}
+          step={step}
+          editStep={editStep}
+          running={props.running}
+          started={props.started}
+          real={props.instruments
+            .filter(({ name, simulated }) => !simulated && used(name))
+            .map(({ name }) => name)}
+        />
+        <Bench
+          planned
+          instruments={instruments}
+          setup={setup}
+          choose={setChosen}
+          details={({ name, limits }) => (
+            <Events
+              name={name}
+              limits={limits}
+              step={step}
+              signal={signalOf(step, name, names, setup)}
+              time={time}
+              select={(time) => editor.update({ time })}
+              edit={(update) => editSignal(name, update)}
+              editStep={editStep}
+            />
+          )}
+        />
+        <Timeline
+          time={time}
+          duration={number(step.duration)}
+          signals={names.flatMap((name) => {
+            const found = signal(name);
+            return found ? [{ name, signal: found }] : [];
+          })}
+          chosen={chosen}
+          select={(time) => editor.update({ time })}
+          edit={editSignal}
+        />
+      </CommandContext>
+    </DraftsContext>
+  );
+}
+
+/** Names, duration and file of the test, and whether it can run. */
+function Bar(props: {
+  editor: EditorState;
+  open: Open;
+  step: Step;
+  editStep: (update: (step: Step) => Step) => void;
+  running: boolean;
+  started: () => void;
+  /** Real instruments that the test uses. */
+  real: string[];
+}) {
+  const { editor, open, step, editStep, real } = props;
+  const { test } = open;
+  const { problem, unchecked, checked } = useCheck(test);
+  /** The test for which the question about real instruments is shown. */
+  const [asked, setAsked] = useState<Test | null>(null);
+  async function run() {
+    setAsked(null);
+    const path = `test/start?real=${real.length > 0}`;
+    if (await editor.start(path)) props.started();
+  }
+  const select = (step: number) => editor.update({ step, time: 0 });
+  return (
+    <section className="bar" aria-label="Test">
+      <div>
+        <Entry
+          label="Test"
+          hint="A test needs a name"
+          value={test.name}
+          read={(text) => text.trim() || null}
+          commit={(name) => editor.edit((test) => ({ ...test, name }))}
+        />
+        <label>
+          Step
+          <select
+            value={open.step}
+            onChange={(event) => select(Number(event.target.value))}
+          >
+            {test.steps.map(({ name }, i) => (
+              <option key={i} value={i}>
+                {i + 1} of {test.steps.length}: {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            editor.edit((test) => withNewStep(test, open.step + 1));
+            select(open.step + 1);
+          }}
+        >
+          Add step
+        </button>
+        <button
+          type="button"
+          disabled={test.steps.length === 1}
+          onClick={() => {
+            editor.edit((test) => withoutStep(test, open.step));
+            select(Math.max(0, open.step - 1));
+          }}
+        >
+          Delete step
+        </button>
+        <Entry
+          key={`name ${open.step}`}
+          label="Name of the step"
+          hint="A step needs a name"
+          value={step.name}
+          read={(text) => text.trim() || null}
+          commit={(name) => editStep((step) => ({ ...step, name }))}
+        />
+        <Entry
+          key={`duration ${open.step}`}
+          label="Duration"
+          value={step.duration}
+          short
+          hint="A time of more than 0 s, such as 1.5 s"
+          read={(text) => {
+            const value = parse(text, "s");
+            return value ? withUnit(value, "s") : null;
+          }}
+          commit={(duration) => editStep((step) => ({ ...step, duration }))}
+        />
+        <button
+          type="button"
+          disabled={open.history.length === 0}
+          onClick={editor.undo}
+        >
+          Undo
+        </button>
+        <label>
+          File
+          <input
+            value={open.target}
+            spellCheck={false}
+            onChange={(event) => editor.update({ target: event.target.value })}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={
+            editor.busy || (!editor.dirty && open.file?.name === open.target)
+          }
+          onClick={editor.save}
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          className="on"
+          disabled={editor.busy || props.running || problem !== null}
+          onClick={() => (real.length > 0 ? setAsked(test) : void run())}
+        >
+          Run
+        </button>
+        <button type="button" disabled={editor.busy} onClick={editor.close}>
+          {editor.dirty ? "Discard changes" : "Close"}
+        </button>
+      </div>
+      {asked === test && real.length > 0 && (
+        <div className="warning" role="alert">
+          <p>
+            This test switches real outputs: {real.join(", ")}. Check that the
+            device under test is connected as the setup says.
+          </p>
+          <button type="button" className="on" onClick={() => void run()}>
+            Run on real instruments
+          </button>{" "}
+          <button type="button" onClick={() => setAsked(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {editor.error && (
+        <p className="warning" role="alert">
+          {editor.error}
+        </p>
+      )}
+      {open.notes.length > 0 && (
+        <div className="warning">
+          <p>The recording is not complete in this test:</p>
+          <ul>
+            {open.notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="link"
+            onClick={() => editor.update({ notes: [] })}
+          >
+            Hide
+          </button>
+        </div>
+      )}
+      {Object.keys(step.signals).length === 0 && (
+        <p className="note">
+          This step does nothing yet. Set a value on an instrument to add the
+          first event.
+        </p>
+      )}
+      <p role="status" className={problem ? "warning" : "note"}>
+        {problem ??
+          `Editing: nothing is set on the instruments. ${
+            checked !== test
+              ? "" // The check is still running.
+              : unchecked.length
+                ? `The limits of the setup are checked, but not whether these instruments accept the values: ${unchecked.join(", ")}.`
+                : "The values are checked."
+          }`}
+      </p>
+    </section>
+  );
+}
+
+interface Check {
+  /** Why the test cannot run. */
+  problem: string | null;
+  /** Instruments whose drivers have not checked the values. */
+  unchecked: string[];
+}
+
+interface Checked extends Check {
+  /** The test that this is about. It is an older one while the check runs. */
+  checked: Test | null;
+}
+
+/**
+ * Lets the service check the test after every change.
+ *
+ * @relation(TST-034, TST-035, scope=function)
+ */
+function useCheck(test: Test): Checked {
+  const [check, setCheck] = useState<Checked>({
+    problem: null,
+    unchecked: [],
+    checked: null,
+  });
+  useEffect(() => {
+    let ended = false;
+    const timer = setTimeout(async () => {
+      let check: Check;
+      try {
+        check = await post<Check>("test/check", test);
+      } catch (reason) {
+        const problem = `The test is not checked. ${(reason as Error).message}`;
+        check = { problem, unchecked: [] };
+      }
+      if (!ended) setCheck({ ...check, checked: test });
+    }, 200);
+    return () => {
+      ended = true;
+      clearTimeout(timer);
+    };
+  }, [test]);
+  return check;
+}
+
+/** For an entry that may be left empty. */
+const optional = (unit: Unit) => (text: string) => {
+  if (text.trim() === "") return "";
+  const value = parse(text, unit);
+  return value === null ? null : withUnit(value, unit);
+};
+
+/** Text that applies with Enter or when the field is left. */
+function Entry(props: {
+  label: string;
+  value: string;
+  short?: boolean;
+  /** What can be entered. Shown for a wrong value. */
+  hint: string;
+  read: (text: string) => string | null;
+  commit: (value: string) => void;
+}) {
+  const hint = useId();
+  const [text, setText] = useState<string | null>(null);
+  const value = text === null ? props.value : props.read(text);
+  const apply = () => {
+    if (value === null) return;
+    if (value !== props.value) props.commit(value);
+    setText(null);
+  };
+  return (
+    <div className="entry">
+      <label>
+        {props.label}
+        <input
+          className={props.short ? "short" : undefined}
+          value={text ?? props.value}
+          aria-invalid={value === null}
+          aria-describedby={value === null ? hint : undefined}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={apply}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") apply();
+            if (event.key === "Escape") setText(null);
+          }}
+        />
+      </label>
+      {value === null && (
+        <small id={hint} role="alert">
+          {props.hint}
+        </small>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One timeline for all instruments, with marks where something changes.
+ *
+ * @relation(TST-030, TST-033, scope=function)
+ */
+function Timeline(props: {
+  time: number;
+  duration: number;
+  signals: { name: string; signal: Signal }[];
+  chosen: string | null;
+  select: (time: number) => void;
+  edit: (name: string, update: (signal: Signal) => Signal) => void;
+}) {
+  const { time, duration, signals, chosen, select, edit } = props;
+  const marks = useMemo(() => marksOf(signals, chosen), [signals, chosen]);
+  const before = marks.findLast(([at]) => at < time)?.[0];
+  const after = marks.find(([at]) => at > time)?.[0];
+  const events = signals.flatMap(({ name, signal }) => {
+    const event = eventAt(signal, time);
+    return event ? [{ name, signal, event }] : [];
+  });
+  const kept =
+    chosen !== null && !events.some(({ name }) => name === chosen)
+      ? signals.find(({ name }) => name === chosen)
+      : undefined;
+  const place = (at: number) => ({ left: `${(at / duration) * 100}%` });
+
+  return (
+    <section className="timeline" aria-label="Timeline">
+      <div className="at">
+        <button
+          type="button"
+          aria-label="Previous event"
+          disabled={before === undefined}
+          onClick={() => select(before!)}
+        >
+          ◂
+        </button>
+        <button
+          type="button"
+          aria-label="Next event"
+          disabled={after === undefined}
+          onClick={() => select(after!)}
+        >
+          ▸
+        </button>
+        <Entry
+          label="Time"
+          value={seconds(time)}
+          short
+          hint={`A time from 0 s to ${seconds(duration)}`}
+          read={(text) => {
+            const value = parse(text, "s");
+            return value === null || value > duration ? null : seconds(value);
+          }}
+          commit={(text) => select(number(text))}
+        />
+        <ul>
+          {events.map(({ name, signal, event }) => (
+            <li key={name}>
+              <strong>{name}</strong> {describe(event)}
+              <EventActions
+                name={name}
+                signal={signal}
+                event={event}
+                edit={(update) => edit(name, update)}
+              />
+            </li>
+          ))}
+          {events.length === 0 && (
+            <li>No event at this time. A change on an instrument adds one.</li>
+          )}
+        </ul>
+        {kept && (
+          <button
+            type="button"
+            title="A ramp can begin or end here"
+            onClick={() => {
+              const { volt, ampere } = settingsAt(kept.signal, time);
+              edit(kept.name, (signal) =>
+                change(signal, time, asSettings(volt, ampere)),
+              );
+            }}
+          >
+            Hold values of {kept.name} here
+          </button>
+        )}
+      </div>
+      <div className="track">
+        <div className="marks">
+          {marks.map(([at, own]) => (
+            <button
+              key={at}
+              type="button"
+              // The buttons before and after are there for the keyboard.
+              tabIndex={-1}
+              data-chosen={own}
+              aria-label={`Go to ${seconds(at)}`}
+              title={seconds(at)}
+              style={place(at)}
+              onClick={() => select(at)}
+            />
+          ))}
+        </div>
+        <input
+          type="range"
+          aria-label="Selected time"
+          aria-valuetext={seconds(time)}
+          min={0}
+          max={duration}
+          step="any"
+          value={time}
+          onChange={(event) => select(roundTime(Number(event.target.value), duration))}
+        />
+        <div className="ticks" aria-hidden="true">
+          {ticks(duration).map((at) => (
+            <span key={at} style={place(at)}>
+              {seconds(at)}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const describe = ({ voltage, current_limit, output, transition }: Event) =>
+  [
+    voltage,
+    current_limit && `up to ${current_limit}`,
+    // One event has one transition. A step of only one of them needs another time.
+    transition === "linear" &&
+      voltage &&
+      current_limit &&
+      "both change as a ramp",
+    output !== undefined && (output ? "output on" : "output off"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+/** @relation(TST-032, scope=function) */
+function EventActions(props: {
+  name: string;
+  signal: Signal;
+  event: Event;
+  edit: (update: (signal: Signal) => Signal) => void;
+}) {
+  const { name, signal, event, edit } = props;
+  const linear = event.transition === "linear";
+  const of = `of ${name} at ${event.at}`;
+  return (
+    <>
+      <select
+        aria-label={`Transition ${of}`}
+        value={linear ? "linear" : "step"}
+        // An event that is wrong can always be made right.
+        disabled={!linear && !canRamp(signal, event)}
+        onChange={({ target }) =>
+          edit((signal) =>
+            withTransition(signal, event.at, target.value === "linear"),
+          )
+        }
+      >
+        <option value="step">Step</option>
+        <option value="linear">Linear ramp</option>
+      </select>
+      <button
+        type="button"
+        aria-label={`Delete event ${of}`}
+        onClick={() => edit((signal) => withoutEvent(signal, event.at))}
+      >
+        Delete
+      </button>
+    </>
+  );
+}
+
+/** Everything that the step says about one instrument. */
+function Events(props: {
+  name: string;
+  limits: Instrument["limits"];
+  step: Step;
+  signal: [string, Signal] | undefined;
+  time: number;
+  select: (time: number) => void;
+  edit: (update: (signal: Signal) => Signal) => void;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { name, limits, step, signal, time, select, edit, editStep } = props;
+  let list: ReactNode = <p className="note">No events in this step.</p>;
+  if (signal) {
+    list = (
+      <table className="events">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Settings</th>
+            <th>Transition</th>
+          </tr>
+        </thead>
+        <tbody>
+          {signal[1].events.map((event) => (
+            <tr key={event.at} aria-current={number(event.at) === time}>
+              <td>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => select(number(event.at))}
+                >
+                  {event.at}
+                </button>
+              </td>
+              <td>{describe(event)}</td>
+              <td>
+                <EventActions
+                  name={name}
+                  signal={signal[1]}
+                  event={event}
+                  edit={edit}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+  return (
+    <>
+      <h2>{name}</h2>
+      {signal && (
+        <p className="note">
+          Signal “{signal[0]}” from {signal[1].hi} to {signal[1].lo}
+        </p>
+      )}
+      <p className="note">
+        Limits: {limitsText(limits)}
+      </p>
+      {list}
+      {signal && (
+        <>
+          <ExpectedValues
+            step={step}
+            signal={signal[0]}
+            time={time}
+            editStep={editStep}
+          />
+          <Simulated step={step} signal={signal[1]} editStep={editStep} />
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * What must be measured at a signal. Only the user can say that, so nothing is
+ * filled in from the settings or the model.
+ *
+ * @relation(TST-001, TST-012, scope=function)
+ */
+function ExpectedValues(props: {
+  step: Step;
+  signal: string;
+  time: number;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, signal, time, editStep } = props;
+  const expected = step.expected ?? [];
+  const replace = (index: number, ...by: Expected[]) =>
+    editStep((step) => ({
+      ...step,
+      expected: (step.expected ?? []).toSpliced(index, 1, ...by),
+    }));
+  const add = () => {
+    const end = number(step.duration);
+    const from = withUnit(time < end ? time : 0, "s");
+    editStep((step) => ({
+      ...step,
+      expected: [...(step.expected ?? []), { signal, from, to: step.duration }],
+    }));
+  };
+  return (
+    <>
+      <h3>Expected values</h3>
+      {expected.map((one, i) => {
+        if (one.signal !== signal) return null;
+        const limit = (
+          label: string,
+          quantity: "voltage" | "current",
+          limit: "min" | "max",
+        ) => (
+          <Entry
+            label={label}
+            short
+            value={one[quantity]?.[limit] ?? ""}
+            hint={`A value in ${quantity === "voltage" ? "V" : "A"}, or empty`}
+            read={optional(quantity === "voltage" ? "V" : "A")}
+            commit={(value) =>
+              replace(i, withLimit(one, quantity, limit, value || null))
+            }
+          />
+        );
+        const end = (label: string, end: "from" | "to") => (
+          <Entry
+            label={label}
+            short
+            value={one[end]}
+            hint="A time in the step, such as 1.5 s"
+            read={(text) => optional("s")(text) || null}
+            commit={(value) => replace(i, { ...one, [end]: value })}
+          />
+        );
+        return (
+          // With another number of them, this can be another one.
+          <fieldset key={`${expected.length} ${i}`}>
+            <legend>Expected value {i + 1}</legend>
+            {end("From", "from")}
+            {limit("Lowest voltage", "voltage", "min")}
+            {limit("Lowest current", "current", "min")}
+            {end("To", "to")}
+            {limit("Highest voltage", "voltage", "max")}
+            {limit("Highest current", "current", "max")}
+            <button type="button" onClick={() => replace(i)}>
+              Delete
+            </button>
+          </fieldset>
+        );
+      })}
+      <p className="note">
+        Every measurement in this time must be within the limits. Leave time for
+        the values to settle after a change.
+      </p>
+      <button type="button" onClick={add}>
+        Add expected value
+      </button>
+    </>
+  );
+}
+
+/**
+ * The device under test at a signal in a simulation, also with faults.
+ *
+ * @relation(TST-011, TST-013, scope=function)
+ */
+function Simulated(props: {
+  step: Step;
+  signal: Signal;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, signal, editStep } = props;
+  const variants = Object.entries(step.variants ?? {});
+  return (
+    <>
+      <h3>Device under test in a simulation</h3>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={step.model !== undefined}
+          onChange={({ target }) =>
+            editStep(({ model: _, ...step }) =>
+              target.checked ? { ...step, model: {} } : step,
+            )
+          }
+        />
+        This step has a model, for all signals
+      </label>
+      {step.model ? (
+        <Entry
+          label="Resistance here, empty if nothing is connected"
+          short
+          value={loadOf(step.model, signal) ?? ""}
+          hint="A value in Ohm, or empty"
+          read={optional("Ohm")}
+          commit={(value) =>
+            editStep((step) => ({
+              ...step,
+              model: withLoad(step.model ?? {}, signal, value || null),
+            }))
+          }
+        />
+      ) : (
+        <p className="note">
+          Without a model, a simulation measures but does not evaluate the
+          expected values.
+        </p>
+      )}
+      {/* Also without a model, which is an error that must be visible. */}
+      {(step.model || variants.length > 0) && (
+        <>
+          <h3>Other models, such as a fault</h3>
+          {variants.map(([name, { must, model }], i) => (
+            <fieldset key={`${variants.length} ${i}`}>
+              <legend>Model {i + 1}</legend>
+              <Entry
+                label="Name"
+                short
+                value={name}
+                hint="A name that no other model has"
+                read={(text) => {
+                  const other = text.trim();
+                  const taken = variants.some(([name], j) => j !== i && name === other);
+                  return other === "" || taken ? null : other;
+                }}
+                commit={(value) =>
+                  editStep((step) => withVariant(step, name, { name: value }))
+                }
+              />
+              <label>
+                The step must
+                <select
+                  value={must}
+                  onChange={({ target }) =>
+                    editStep((step) =>
+                      withVariant(step, name, {
+                        must: target.value as Variant["must"],
+                      }),
+                    )
+                  }
+                >
+                  <option value="fail">fail</option>
+                  <option value="pass">pass</option>
+                </select>
+              </label>
+              <Entry
+                label="Resistance here"
+                short
+                value={loadOf(model, signal) ?? ""}
+                hint="A value in Ohm, or empty"
+                read={optional("Ohm")}
+                commit={(value) =>
+                  editStep((step) =>
+                    withVariant(step, name, {
+                      model: withLoad(model, signal, value || null),
+                    }),
+                  )
+                }
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  editStep((step) => withVariant(step, name, null))
+                }
+              >
+                Delete
+              </button>
+            </fieldset>
+          ))}
+          <p className="note">
+            A simulation also runs the step with each of them. So it shows
+            whether the expected values find the fault.
+          </p>
+          <button type="button" onClick={() => editStep(withNewVariant)}>
+            Add model
+          </button>
+        </>
+      )}
+    </>
+  );
+}

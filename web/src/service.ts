@@ -5,6 +5,8 @@
  */
 import { useEffect, useState } from "react";
 
+import type { TestRun } from "./run";
+
 /** State of a power supply, `State` in `core/src/service.rs`. */
 export interface SupplyState {
   time: string;
@@ -24,6 +26,8 @@ export interface SupplyState {
 export interface Instrument {
   name: string;
   class: string;
+  /** Tests need a consent for all others. */
+  simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
   error: string | null;
   info: {
@@ -55,10 +59,14 @@ export interface Recording {
 export interface Live {
   instruments: Instrument[];
   recording: Recording | null;
+  /** The test that is running, or the last one. */
+  test: TestRun | null;
 }
 
-/** Terminals are written as `supply.+` or `dut.VIN`. */
+/** Terminals are written as `supply.+`, `adapter.X1` or `dut.VIN`. */
 export interface Setup {
+  station: { name: string };
+  adapter: { name: string };
   dut: { name: string };
   connections: Record<string, string[]>;
 }
@@ -175,10 +183,20 @@ export function useAnswer<T>(path: string, connected: boolean) {
   return { answer, error };
 }
 
-/** Sends a command. Fails with the reason in words. */
-export function post<T>(path: string, body?: object): Promise<T> {
+/** Fails with the reason in words, like all requests. */
+export const get = <T>(path: string) => request<T>(path);
+
+/** Sends a command. */
+export const post = <T>(path: string, body?: object) =>
+  send<T>("POST", path, body);
+
+/** Writes a file. */
+export const put = <T>(path: string, body: object) =>
+  send<T>("PUT", path, body);
+
+function send<T>(method: string, path: string, body?: object): Promise<T> {
   return request<T>(path, {
-    method: "POST",
+    method,
     headers: body && { "Content-Type": "application/json" },
     body: body && JSON.stringify(body),
   });

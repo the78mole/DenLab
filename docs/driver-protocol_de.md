@@ -34,6 +34,14 @@ Der Dienst hängt ein weiteres Argument an:
   der Treiber selbst mitten in der Arbeit beendet wurde. Sie ist das letzte
   Mittel: Versuche es etwa 2 Sekunden lang erneut, wenn es nicht klappt. Der
   Dienst beendet sie nach 5 Sekunden.
+- `check`: nur, wenn der Treiber in `Hello` das Feld `checks_values` setzt, was
+  empfohlen ist. Er sagt, ob Sollwerte gültig sind, zum Beispiel während jemand
+  einen Test bearbeitet. Lies von der Standardeingabe eine Liste wie
+  `[{"volt": 12.0, "ampere": 1.0}]`; nicht gesetzte Werte fehlen darin. Schreibe
+  als JSON eine Liste auf die Standardausgabe, mit einer Begründung auf Englisch
+  für jeden ungültigen Eintrag und `null` für die anderen. Öffne nicht die
+  Verbindung zum Gerät: Es kann fehlen oder in Benutzung sein. Der Dienst wartet
+  5 Sekunden.
 
 | Variable | Inhalt |
 | --- | --- |
