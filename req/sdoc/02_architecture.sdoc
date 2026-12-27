@@ -272,26 +272,26 @@ RELATIONS:
 [REQUIREMENT]
 MID: 53f6e4c8b4274c02a38804ad5d09a293
 UID: ARCH-011
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
-TITLE: One clock for tests and drivers
+TITLE: One clock for the drivers
 STATEMENT: >>>
-The core must provide the time for tests and drivers. Every message with a measurement or an event must carry a timestamp of this clock.
+The core must provide the time for the drivers. Every message with a measurement or an event must carry a timestamp of this clock.
 <<<
 RATIONALE: >>>
 In a simulation the clock runs in simulated time. This is hard to add to an existing protocol later.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026. The part on tests was moved to [LINK: TST-006] on 27.12.2026, as decided by the78mole.
 <<<
 COMMENT: >>>
-[DE] Eine Uhr für Tests und Treiber
+[DE] Eine Uhr für die Treiber
 
-Aussage: Der Kern muss die Zeit für Tests und Treiber vorgeben. Jede Nachricht mit einem Messwert oder einem Ereignis muss einen Zeitstempel dieser Uhr tragen.
+Aussage: Der Kern muss die Zeit für die Treiber vorgeben. Jede Nachricht mit einem Messwert oder einem Ereignis muss einen Zeitstempel dieser Uhr tragen.
 
 Begründung: In einer Simulation läuft die Uhr in simulierter Zeit. In ein bestehendes Protokoll lässt sich das später nur schwer einbauen.
 
-Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt. Der Teil über Tests steht seit dem 27.12.2026 in [LINK: TST-006], wie von the78mole entschieden.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -395,7 +395,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 4017e91b53cc4768b506a9006bd527b9
 UID: ARCH-016
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Linux first
 STATEMENT: >>>
