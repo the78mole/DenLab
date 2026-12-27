@@ -1,73 +1,21 @@
 import { useEffect, useState } from "react";
 
 import { brief } from "./quantity";
+import {
+  outcome,
+  range,
+  variantResult,
+  VERDICTS,
+  type Check,
+  type TestRun,
+} from "./run";
 import { post } from "./service";
 
-/** The test that is running, or the last one, `TestRun` in `core/src/player.rs`. */
-export interface TestRun {
-  /** Counts the tests since the service was started. */
-  id: number;
-  name: string;
-  progress: "running" | "completed" | "aborted";
-  step: number;
-  steps: number;
-  step_name: string;
-  /** The other model with which the step is running. */
-  variant: string | null;
-  /** Longest time in seconds by which a change was too late. */
-  delay: number;
-  error: string | null;
-  /** `null` while it is running. */
-  outputs_off: boolean | null;
-  verdict: Verdict;
-  checks: Check[];
-  variants: Variant[];
-}
-
-/** What a step has shown with one of its other models. */
-interface Variant {
-  step: number;
-  name: string;
-  must: "pass" | "fail";
-  /** Passed if the step does what it must with this model. */
-  verdict: Verdict;
-  checks: Check[];
-}
-type Verdict = "passed" | "failed" | "not_evaluated";
-
-interface Check {
-  step: number;
-  mode: "dry_run" | "simulation" | "real";
-  signal: string;
-  quantity: "voltage" | "current";
-  from: number;
-  to: number;
-  min: number | null;
-  max: number | null;
-  lowest: number | null;
-  highest: number | null;
-  verdict: Verdict;
-}
-
-const VERDICTS: Record<Verdict, string> = {
-  passed: "Passed",
-  failed: "Failed",
-  not_evaluated: "Not evaluated",
-};
 const MODES: Record<Check["mode"], string> = {
   dry_run: "Dry run without a model",
   simulation: "Simulation",
   real: "Real instrument",
 };
-
-/** What the test has shown, in the same words as the command line. */
-function outcome({ progress, verdict, checks }: TestRun): string {
-  if (progress === "aborted") return "Aborted";
-  if (verdict !== "not_evaluated") return VERDICTS[verdict];
-  return checks.length === 0
-    ? "Completed, nothing was expected"
-    : "Completed, not everything was evaluated";
-}
 
 /**
  * Shows in every view that a test is running, and its result until it is
@@ -200,24 +148,4 @@ export function TestStatus({ run }: { run: TestRun }) {
       )}
     </section>
   );
-}
-
-/** In the same words as the command line. */
-function variantResult(must: Variant["must"], verdict: Verdict): string {
-  const [does, other] = must === "fail" ? ["fails", "passes"] : ["passes", "fails"];
-  return verdict === "passed"
-    ? `it ${does}, as it must`
-    : `it ${other}, but it must ${must}`;
-}
-
-function range(
-  { quantity }: Check,
-  min: number | null,
-  max: number | null,
-): string {
-  const show = (value: number) =>
-    `${brief(value)} ${quantity === "voltage" ? "V" : "A"}`;
-  if (min === null) return max === null ? "" : `at most ${show(max)}`;
-  if (max === null) return `at least ${show(min)}`;
-  return min === max ? show(min) : `${show(min)} to ${show(max)}`;
 }

@@ -431,8 +431,7 @@ fn record(options: &Options, client: &Client, command: &Record) -> Result<()> {
         }
         Record::Export { id, format, output } => {
             let file = open_recording(id.as_deref())?;
-            let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
-            let format = format.unwrap_or(match output.as_ref().is_some_and(is_json) {
+            let format = format.unwrap_or(match output.as_deref().is_some_and(is_json) {
                 true => Format::Json,
                 false => Format::Csv,
             });
@@ -506,8 +505,7 @@ fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()>
             for note in &notes {
                 eprintln!("Note: {note}");
             }
-            let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
-            let text = match options.json || output.as_ref().is_some_and(is_json) {
+            let text = match options.json || output.as_deref().is_some_and(is_json) {
                 true => serde_json::to_string_pretty(&test).expect("a test is valid JSON") + "\n",
                 false => test.yaml(&notes),
             };
@@ -536,6 +534,11 @@ fn read_test(options: &Options, file: &Path) -> Result<Test> {
     test.check(&setup)
         .map_err(|e| Failure(Exit::Setup, format!("{}: {e}", file.display())))?;
     Ok(test)
+}
+
+fn is_json(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "json")
 }
 
 /// The same for every way to write the path of a file, which may not exist yet.
@@ -647,14 +650,6 @@ fn run_test(
     })
 }
 
-fn verdict(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Passed => "passed",
-        Verdict::Failed => "FAILED",
-        Verdict::NotEvaluated => "not evaluated",
-    }
-}
-
 fn say(text: String) {
     println!("{}", plain(&text));
 }
@@ -667,7 +662,7 @@ fn print_check(check: &Check) {
         check.signal,
         Second(check.from),
         Second(check.to),
-        verdict(check.verdict),
+        check.verdict,
         check.measured(),
         check.expected(),
         check.mode,
@@ -682,26 +677,16 @@ fn print_test(run: &TestRun) {
             "  Step {} with the model {}: {}, {}",
             variant.step,
             variant.name,
-            verdict(variant.verdict),
+            variant.verdict,
             variant.result(),
         ));
     }
     match (&run.progress, &run.error) {
-        (Progress::Completed, _) => say(format!(
-            "{}: {}",
-            match run.verdict {
-                Verdict::Passed => "PASSED",
-                Verdict::Failed => "FAILED",
-                Verdict::NotEvaluated if run.checks.is_empty() => "Completed",
-                Verdict::NotEvaluated => "Completed, not everything was evaluated",
-            },
-            run.name
-        )),
-        (Progress::Running, _) => say(format!("Still running: {}", run.name)),
         (Progress::Aborted, error) => {
             let error = error.as_deref().unwrap_or("no reason given");
-            say(format!("Aborted: {}: {error}", run.name));
+            say(format!("{}: {}: {error}", run.outcome(), run.name));
         }
+        _ => say(format!("{}: {}", run.outcome(), run.name)),
     }
     // Smaller ones are normal on a computer.
     if run.delay > 0.1 {

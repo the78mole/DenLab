@@ -143,6 +143,12 @@ pub enum Driver {
     Command(#[schemars(length(min = 1))] Vec<String>),
 }
 
+impl Driver {
+    pub fn is_simulated(&self) -> bool {
+        matches!(self, Self::BuiltIn(BuiltIn::Simulated))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum BuiltIn {

@@ -16,7 +16,6 @@ use tokio::time::{sleep_until, timeout};
 
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
-use crate::setup::{BuiltIn, Driver};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
 use crate::units::{Ampere, Volt};
 
@@ -378,7 +377,109 @@ fn aborted(abort: &Abort) -> Result<(), String> {
     abort.borrow().clone().map_or(Ok(()), Err)
 }
 
+/// Whether a test can run.
+#[derive(Debug, Serialize)]
+pub struct TestCheck {
+    /// Why not.
+    pub problem: Option<String>,
+    /// Instruments whose drivers have not checked the values.
+    pub unchecked: Vec<String>,
+}
+
+/// What was measured for a signal while its step was running.
+struct Measured<'a> {
+    instrument: &'a str,
+    receiver: Receiver<State>,
+    states: Vec<State>,
+}
+
+/// Compares the measurements of a step that started at `started_ns` with what it
+/// expects. `mode` says where those of an instrument come from.
+///
+/// @relation(TST-011, TST-012, TST-015, scope=function)
+fn checks(
+    step: &Step,
+    number: usize,
+    started_ns: u64,
+    measured: &BTreeMap<&str, Measured>,
+    mode: impl Fn(&str) -> Mode,
+) -> Vec<Check> {
+    let mut checks = Vec::new();
+    for expected in &step.expected {
+        let Measured {
+            instrument, states, ..
+        } = &measured[expected.signal.as_str()];
+        let states = states
+            .iter()
+            .filter(|state| is_in(expected, state, started_ns));
+        let check = |quantity, min, max| Check {
+            step: number,
+            step_name: step.name.clone(),
+            mode: mode(instrument),
+            signal: expected.signal.clone(),
+            instrument: instrument.to_string(),
+            quantity,
+            from: expected.from.0,
+            to: expected.to.0,
+            min,
+            max,
+            lowest: None,
+            highest: None,
+            measurements: 0,
+            verdict: Verdict::NotEvaluated,
+        };
+        if let Some(Range { min, max }) = &expected.voltage {
+            let check = check(Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0));
+            checks.push(check.evaluated(states.clone().map(|state| state.volt)));
+        }
+        if let Some(Range { min, max }) = &expected.current {
+            let check = check(Quantity::Current, min.map(|a| a.0), max.map(|a| a.0));
+            checks.push(check.evaluated(states.map(|state| state.ampere)));
+        }
+    }
+    checks
+}
+
+/// Whether something is expected of a measurement.
+fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
+    let time = state.time_ns as f64 - started_ns as f64;
+    (expected.from.0 * 1e9..=expected.to.0 * 1e9).contains(&time)
+}
+
 impl Service {
+    /// Checks a test without setting anything on an instrument.
+    ///
+    /// @relation(TST-034, TST-035, scope=function)
+    pub async fn check_test(&self, test: &Test) -> TestCheck {
+        let setup = &self.setup.setup;
+        if let Err(problem) = test.check(setup) {
+            return TestCheck {
+                problem: Some(problem),
+                unchecked: Vec::new(),
+            };
+        }
+        let checks = test
+            .values(setup)
+            .into_iter()
+            .map(|(name, places)| async move {
+                let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
+                (name, places, self.check_values(name, &values).await)
+            });
+        let (mut problem, mut unchecked) = (None, Vec::new());
+        for (name, places, reasons) in join_all(checks).await {
+            let Some(reasons) = reasons else {
+                unchecked.push(name.to_string());
+                continue;
+            };
+            let mut invalid = places.iter().zip(reasons);
+            problem = problem.or_else(|| {
+                invalid
+                    .find_map(|((place, _), reason)| Some(format!("{place}: {name}: {}", reason?)))
+            });
+        }
+        TestCheck { problem, unchecked }
+    }
+
     /// Starts a test and returns while it is running.
     ///
     /// @relation(TST-003, TST-006, SAF-001, scope=function)
@@ -516,8 +617,7 @@ impl Service {
     }
 
     fn simulated(&self, name: &str) -> bool {
-        let driver = &self.setup.setup.instruments[name].driver;
-        matches!(driver, Driver::BuiltIn(BuiltIn::Simulated))
+        self.setup.setup.instruments[name].driver.is_simulated()
     }
 
     /// Simulates again what the setup says, not the model of the last step.
@@ -634,7 +734,11 @@ impl Service {
             }
             measurements.insert(
                 signal_name.as_str(),
-                (name, self.measurements(name), Vec::new()),
+                Measured {
+                    instrument: name,
+                    receiver: self.measurements(name),
+                    states: Vec::new(),
+                },
             );
             let nothing = Settings {
                 volt: None,
@@ -654,16 +758,12 @@ impl Service {
         let duration = step.duration.0;
         let started = Instant::now();
         let started_ns = self.now_ns();
-        let is_in = |expected: &Expected, state: &State| {
-            let time = state.time_ns as f64 - started_ns as f64;
-            (expected.from.0 * 1e9..=expected.to.0 * 1e9).contains(&time)
-        };
         // A long step has many measurements.
         let needed = |signal: &str, state: &State| {
             let expected = step.expected.iter();
             expected
                 .filter(|expected| expected.signal == signal)
-                .any(|expected| is_in(expected, state))
+                .any(|expected| is_in(expected, state, started_ns))
         };
         let mut look = 0.0;
         loop {
@@ -694,9 +794,9 @@ impl Service {
                 .iter_mut()
                 .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
             try_join_all(changes).await?;
-            for (signal, (_, receiver, states)) in &mut measurements {
-                receive(receiver, states)?;
-                states.retain(|state| needed(signal, state));
+            for (signal, measured) in &mut measurements {
+                receive(measured)?;
+                measured.states.retain(|state| needed(signal, state));
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
@@ -709,44 +809,14 @@ impl Service {
         }
         let instruments: Vec<String> = signals.keys().map(|name| name.to_string()).collect();
         self.outputs_off(&instruments).await?;
-        for (_, receiver, states) in measurements.values_mut() {
-            receive(receiver, states)?;
-        }
-        let mut checks = Vec::new();
-        for expected in &step.expected {
-            let (instrument, _, states) = &measurements[expected.signal.as_str()];
-            let (from, to) = (expected.from.0, expected.to.0);
-            let states = states.iter().filter(|state| is_in(expected, state));
-            let check = |quantity, min, max| Check {
-                step: run.borrow().step,
-                step_name: step.name.clone(),
-                mode: match model {
-                    _ if !self.simulated(instrument) => Mode::Real,
-                    Some(_) => Mode::Simulation,
-                    None => Mode::DryRun,
-                },
-                signal: expected.signal.clone(),
-                instrument: instrument.to_string(),
-                quantity,
-                from,
-                to,
-                min,
-                max,
-                lowest: None,
-                highest: None,
-                measurements: 0,
-                verdict: Verdict::NotEvaluated,
-            };
-            if let Some(Range { min, max }) = &expected.voltage {
-                let check = check(Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0));
-                checks.push(check.evaluated(states.clone().map(|state| state.volt)));
-            }
-            if let Some(Range { min, max }) = &expected.current {
-                let check = check(Quantity::Current, min.map(|a| a.0), max.map(|a| a.0));
-                checks.push(check.evaluated(states.map(|state| state.ampere)));
-            }
-        }
-        Ok(checks)
+        measurements.values_mut().try_for_each(receive)?;
+        let mode = |instrument: &str| match model {
+            _ if !self.simulated(instrument) => Mode::Real,
+            Some(_) => Mode::Simulation,
+            None => Mode::DryRun,
+        };
+        let number = run.borrow().step;
+        Ok(checks(step, number, started_ns, &measurements, mode))
     }
 
     /// Brings an instrument to what applies at this time.
@@ -807,10 +877,10 @@ impl Service {
 }
 
 /// Takes what has been measured since the last time.
-fn receive(receiver: &mut Receiver<State>, states: &mut Vec<State>) -> Result<(), String> {
+fn receive(measured: &mut Measured) -> Result<(), String> {
     loop {
-        match receiver.try_recv() {
-            Ok(state) => states.push(state),
+        match measured.receiver.try_recv() {
+            Ok(state) => measured.states.push(state),
             // A bad one could be among those that are missing.
             Err(TryRecvError::Lagged(_)) => return Err("measurements were lost".into()),
             Err(_) => return Ok(()),
@@ -840,6 +910,55 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(TST-011, TST-012, TST-015, scope=function)
+    #[test]
+    fn only_measurements_in_the_stated_time_count() {
+        let step = serde_json::from_value(serde_json::json!({
+            "name": "One", "duration": "3 s",
+            "signals": {"a": {"type": "dc_supply", "hi": "dut.A", "lo": "dut.B", "events": []}},
+            "expected": [{"signal": "a", "from": "1 s", "to": "2 s",
+                "voltage": {"min": "4 V", "max": "6 V"}, "current": {"max": "1 A"}}],
+        }))
+        .unwrap();
+        let state = |ms: u64, volt, ampere| State {
+            time: String::new(),
+            output_on: true,
+            set_volt: 0.0,
+            set_ampere: 0.0,
+            volt,
+            ampere,
+            watt: 0.0,
+            regulation: None,
+            tripped: None,
+            controls_locked: false,
+            time_ns: ms * 1_000_000,
+        };
+        let evaluated = |states: Vec<State>| {
+            let (_, receiver) = tokio::sync::broadcast::channel(1);
+            let measured = Measured {
+                instrument: "supply",
+                receiver,
+                states,
+            };
+            // The step has started 10 s after the clock.
+            let measured = BTreeMap::from([("a", measured)]);
+            checks(&step, 2, 10_000_000_000, &measured, |_| Mode::Simulation)
+        };
+        let outside = || [state(10_999, 9.0, 9.0), state(12_001, 9.0, 9.0)];
+        let mut states = vec![state(11_000, 4.0, 0.5), state(12_000, 6.0, 1.5)];
+        states.extend(outside());
+        let [volt, ampere] = &evaluated(states)[..] else {
+            panic!("one check for each quantity");
+        };
+        assert_eq!((volt.step, volt.measurements), (2, 2));
+        assert_eq!((volt.lowest, volt.highest), (Some(4.0), Some(6.0)));
+        assert_eq!(volt.verdict, Verdict::Passed);
+        assert_eq!(ampere.verdict, Verdict::Failed);
+        // Without a measurement in that time, nothing has passed.
+        let checks = evaluated(outside().into());
+        assert!(checks.iter().all(|check| check.verdict == Verdict::Failed));
     }
 
     /// @relation(TST-013, scope=function)

@@ -11,9 +11,16 @@ import {
   signalOf,
   ticks,
   loadOf,
+  marksOf,
+  newTest,
+  roundTime,
   withLoad,
+  withNewStep,
   withNewVariant,
   withSignal,
+  withTransition,
+  withoutEvent,
+  withoutStep,
   type Signal,
 } from "../src/test";
 
@@ -80,6 +87,36 @@ test("a change in a ramp is a point of the ramp", () => {
   expect(settingsAt(off, 17.5).volt).toBe(21);
   const both = change(off, 15, { voltage: "20 V" });
   expect(settingsAt(both, 12.5).volt).toBe(16);
+});
+
+/** @relation(TST-032, scope=function) */
+test("the transition of an event is changed, and an event is deleted", () => {
+  const step = withTransition(RAMP, "20 s", false);
+  expect(settingsAt(step, 15).volt).toBe(12);
+  expect(withTransition(step, "20 s", true)).toEqual(RAMP);
+  const without = withoutEvent(RAMP, "20 s");
+  expect(without.events).toHaveLength(RAMP.events.length - 1);
+  expect(settingsAt(without, 24).volt).toBe(12);
+});
+
+test("steps are added and deleted", () => {
+  const one = newTest();
+  const first = { ...one.steps[0]!, name: "First" };
+  const two = withNewStep({ ...one, steps: [first] }, 1);
+  expect(two.steps.map(({ name }) => name)).toEqual(["First", "New step"]);
+  expect(withoutStep(two, 0).steps.map(({ name }) => name)).toEqual(["New step"]);
+  expect(withoutStep(two, 1).steps).toEqual([first]);
+});
+
+test("marks and round times of the timeline", () => {
+  const other: Signal = { ...RAMP, events: [{ at: "5 s", output: true }] };
+  const marks = marksOf([{ name: "a", signal: RAMP }, { name: "b", signal: other }], "b");
+  expect(marks).toEqual([[0, false], [5, true], [10, false], [20, false], [25, false]]);
+  expect(roundTime(15.04, 30)).toBe(15);
+  expect(roundTime(0.12345, 1)).toBe(0.12);
+  // The end can be reached, although it is not a round time.
+  expect(roundTime(29.96, 29.97)).toBe(29.97);
+  expect(roundTime(40, 29.97)).toBe(29.97);
 });
 
 test("a ramp needs an earlier value", () => {

@@ -10,25 +10,37 @@ import {
   type Instrument,
   type Setup,
 } from "./service";
-import { CommandContext, DraftsContext, type Drafts } from "./supply";
 import {
+  CommandContext,
+  DraftsContext,
+  limitsText,
+  type Drafts,
+} from "./supply";
+import {
+  asSettings,
   canRamp,
   change,
   eventAt,
   fileName,
   loadOf,
+  marksOf,
   newStep,
   newTest,
   number,
+  roundTime,
   settingsAt,
   signalOf,
   ticks,
   withLimit,
   withLoad,
+  withNewStep,
   withNewVariant,
   withSignal,
+  withTransition,
   withUnit,
   withVariant,
+  withoutEvent,
+  withoutStep,
   type Event,
   type Expected,
   type Signal,
@@ -58,6 +70,13 @@ interface Open {
   step: number;
   /** Selected time in seconds. */
   time: number;
+}
+
+/** With another test. The selected step and time stay inside of it. */
+function withTest(open: Open, test: Test, history: Test[]): Open {
+  const step = Math.min(open.step, test.steps.length - 1);
+  const time = Math.min(open.time, number(test.steps[step]!.duration));
+  return { ...open, test, history, step, time };
 }
 
 /**
@@ -134,22 +153,17 @@ export function useEditor() {
         );
         show(test, { notes });
       }),
-    edit: (change: (test: Test) => Test) =>
+    edit: (update: (test: Test) => Test) =>
       setOpen(
         (now) =>
-          now && {
-            ...now,
-            test: change(now.test),
-            history: [...now.history, now.test],
-          },
+          now &&
+          withTest(now, update(now.test), [...now.history, now.test]),
       ),
     undo: () =>
       setOpen((now) => {
         const test = now?.history.at(-1);
         if (!now || !test) return now;
-        const step = Math.min(now.step, test.steps.length - 1);
-        const time = Math.min(now.time, number(test.steps[step]!.duration));
-        return { ...now, test, history: now.history.slice(0, -1), step, time };
+        return withTest(now, test, now.history.slice(0, -1));
       }),
     save: () =>
       run(async () => {
@@ -292,10 +306,7 @@ function Editor(props: {
   ) {
     const { volt, ampere } = values;
     if (action === "set") {
-      setAt(name, {
-        ...(volt !== undefined && { voltage: withUnit(volt, "V") }),
-        ...(ampere !== undefined && { current_limit: withUnit(ampere, "A") }),
-      });
+      setAt(name, asSettings(volt, ampere));
     } else if (action !== "release") {
       setAt(name, { output: action === "on" });
     }
@@ -423,10 +434,7 @@ function Bar(props: {
         <button
           type="button"
           onClick={() => {
-            editor.edit((test) => ({
-              ...test,
-              steps: test.steps.toSpliced(open.step + 1, 0, newStep()),
-            }));
+            editor.edit((test) => withNewStep(test, open.step + 1));
             select(open.step + 1);
           }}
         >
@@ -436,10 +444,7 @@ function Bar(props: {
           type="button"
           disabled={test.steps.length === 1}
           onClick={() => {
-            editor.edit((test) => ({
-              ...test,
-              steps: test.steps.toSpliced(open.step, 1),
-            }));
+            editor.edit((test) => withoutStep(test, open.step));
             select(Math.max(0, open.step - 1));
           }}
         >
@@ -463,10 +468,7 @@ function Bar(props: {
             const value = parse(text, "s");
             return value ? withUnit(value, "s") : null;
           }}
-          commit={(duration) => {
-            editStep((step) => ({ ...step, duration }));
-            editor.update({ time: Math.min(open.time, number(duration)) });
-          }}
+          commit={(duration) => editStep((step) => ({ ...step, duration }))}
         />
         <button
           type="button"
@@ -668,17 +670,7 @@ function Timeline(props: {
   edit: (name: string, update: (signal: Signal) => Signal) => void;
 }) {
   const { time, duration, signals, chosen, select, edit } = props;
-  /** Whether one of the events at a time belongs to the chosen instrument. */
-  const marks = useMemo(() => {
-    const marks = new Map<number, boolean>();
-    for (const { name, signal } of signals) {
-      for (const { at } of signal.events) {
-        const time = number(at);
-        marks.set(time, marks.get(time) || name === chosen);
-      }
-    }
-    return [...marks].sort(([a], [b]) => a - b);
-  }, [signals, chosen]);
+  const marks = useMemo(() => marksOf(signals, chosen), [signals, chosen]);
   const before = marks.findLast(([at]) => at < time)?.[0];
   const after = marks.find(([at]) => at > time)?.[0];
   const events = signals.flatMap(({ name, signal }) => {
@@ -689,14 +681,6 @@ function Timeline(props: {
     chosen !== null && !events.some(({ name }) => name === chosen)
       ? signals.find(({ name }) => name === chosen)
       : undefined;
-  // Round times are easier to read, but the last one must be reachable.
-  const grid = 10 ** Math.floor(Math.log10(duration / 100));
-  const move = (value: number) =>
-    select(
-      value >= duration
-        ? duration
-        : Math.min(duration, Number((Math.round(value / grid) * grid).toFixed(6))),
-    );
   const place = (at: number) => ({ left: `${(at / duration) * 100}%` });
 
   return (
@@ -752,12 +736,7 @@ function Timeline(props: {
             onClick={() => {
               const { volt, ampere } = settingsAt(kept.signal, time);
               edit(kept.name, (signal) =>
-                change(signal, time, {
-                  ...(volt !== null && { voltage: withUnit(volt, "V") }),
-                  ...(ampere !== null && {
-                    current_limit: withUnit(ampere, "A"),
-                  }),
-                }),
+                change(signal, time, asSettings(volt, ampere)),
               );
             }}
           >
@@ -789,7 +768,7 @@ function Timeline(props: {
           max={duration}
           step="any"
           value={time}
-          onChange={(event) => move(Number(event.target.value))}
+          onChange={(event) => select(roundTime(Number(event.target.value), duration))}
         />
         <div className="ticks" aria-hidden="true">
           {ticks(duration).map((at) => (
@@ -835,16 +814,9 @@ function EventActions(props: {
         // An event that is wrong can always be made right.
         disabled={!linear && !canRamp(signal, event)}
         onChange={({ target }) =>
-          edit((signal) => ({
-            ...signal,
-            events: signal.events.map((old) => {
-              if (old.at !== event.at) return old;
-              const { transition: _, ...rest } = old;
-              return target.value === "linear"
-                ? { ...rest, transition: "linear" }
-                : rest;
-            }),
-          }))
+          edit((signal) =>
+            withTransition(signal, event.at, target.value === "linear"),
+          )
         }
       >
         <option value="step">Step</option>
@@ -853,12 +825,7 @@ function EventActions(props: {
       <button
         type="button"
         aria-label={`Delete event ${of}`}
-        onClick={() =>
-          edit((signal) => ({
-            ...signal,
-            events: signal.events.filter(({ at }) => at !== event.at),
-          }))
-        }
+        onClick={() => edit((signal) => withoutEvent(signal, event.at))}
       >
         Delete
       </button>
@@ -925,9 +892,7 @@ function Events(props: {
         </p>
       )}
       <p className="note">
-        Limits: {brief(limits.volt)} V
-        {limits.ampere !== null && `, ${brief(limits.ampere)} A`}
-        {limits.watt !== null && `, ${brief(limits.watt)} W`}
+        Limits: {limitsText(limits)}
       </p>
       {list}
       {signal && (
