@@ -530,6 +530,12 @@ impl Lab {
             assert!(Instant::now() < deadline, "the test does not start");
             std::thread::sleep(Duration::from_millis(10));
         }
+        // The service knows it a little later.
+        let on = |name| self.ok(&["status", name])["state"]["output_on"] == true;
+        while !(on("first") && on("second")) {
+            assert!(Instant::now() < deadline, "the test has ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         test
     }
 
