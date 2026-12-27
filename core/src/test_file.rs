@@ -58,6 +58,7 @@ pub struct Step {
 /// @relation(TST-001, scope=class)
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [{"required": ["voltage"]}, {"required": ["current"]}]))]
 pub struct Expected {
     /// Name of a signal of this step.
     pub signal: String,
@@ -70,30 +71,35 @@ pub struct Expected {
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "Range<Volt>")]
     pub voltage: Option<Range<Volt>>,
     #[serde(
         default,
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "Range<Ampere>")]
     pub current: Option<Range<Ampere>>,
 }
 
 /// Lowest and highest value that is good. At least one of them.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, bound(deserialize = "T: Deserialize<'de>"))]
+#[schemars(extend("minProperties" = 1))]
 pub struct Range<T> {
     #[serde(
         default,
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "T")]
     pub min: Option<T>,
     #[serde(
         default,
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
+    #[schemars(with = "T")]
     pub max: Option<T>,
 }
 

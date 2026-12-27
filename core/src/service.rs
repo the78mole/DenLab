@@ -835,15 +835,20 @@ impl Service {
     ///
     /// @relation(SAF-004, SAF-005, SAF-012, scope=function)
     pub async fn all_outputs_off(self: &Arc<Self>) -> Vec<OffResult> {
-        self.player.abort("all outputs were switched off");
-        let mut running = JoinSet::new();
-        for instrument in self.instruments.values() {
-            let (service, instrument) = (self.clone(), instrument.clone());
-            running.spawn(async move { service.switch_off(&instrument).await });
-        }
-        let mut results = running.join_all().await;
-        // A test may have started in the meantime.
-        self.player.abort("all outputs were switched off");
+        let reason = "all outputs were switched off";
+        self.player.abort(reason);
+        let mut results = loop {
+            let mut running = JoinSet::new();
+            for instrument in self.instruments.values() {
+                let (service, instrument) = (self.clone(), instrument.clone());
+                running.spawn(async move { service.switch_off(&instrument).await });
+            }
+            let results = running.join_all().await;
+            // A test that started in the meantime may have switched one on.
+            if !self.player.abort(reason) {
+                break results;
+            }
+        };
         results.sort_by(|a, b| a.name.cmp(&b.name));
         results
     }
