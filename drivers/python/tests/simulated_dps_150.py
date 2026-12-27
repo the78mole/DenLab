@@ -39,6 +39,8 @@ class SimulatedDps150:
         self.forget_every = 7
         self.silent = False
         self.ignore_set = False
+        #: A protection trips right before the output is switched off.
+        self.trips_at_the_end = False
         instrument = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -129,6 +131,8 @@ class SimulatedDps150:
             on = data == b"\1"
             if on and self.can_reset:
                 self.reset_time = time.monotonic() + 0.3
+            if self.on and not on and self.trips_at_the_end:
+                self.on, self.tripped = False, 1
             self.can_reset = not on and not self.on
             self.on = on
             return data

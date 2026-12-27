@@ -211,8 +211,10 @@ function Details(props: {
     const opener = document.activeElement;
     dialog.current?.show();
     // The dialog is removed instead of closed, so the browser does not do that.
+    // Without a focus, it was in the dialog. Otherwise other details were opened.
     return () => {
-      if (opener instanceof HTMLElement) opener.focus();
+      const lost = document.activeElement === document.body;
+      if (lost && opener instanceof HTMLElement) opener.focus();
     };
   }, []);
   return (
