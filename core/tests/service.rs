@@ -437,6 +437,97 @@ fn stopping_switches_off() {
     assert!(service.wait().unwrap().success());
 }
 
+/// @relation(OPS-006, scope=function)
+#[test]
+fn recording_contains_measurements_and_actions() {
+    let lab = Lab::new(THREE);
+    let error = lab.fails(4, &["record", "stop"]);
+    assert!(error.contains("no recording is running"), "{error}");
+    lab.ok(&["status"]);
+    let id = lab.ok(&["record", "start"])["id"].clone();
+    let id = id.as_str().unwrap();
+    lab.fails(4, &["record", "start"]);
+    assert_eq!(lab.ok(&["status"])["recording"]["id"], id);
+    lab.switch_on(&["first"]);
+    lab.fails(4, &["set", "second", "--voltage", "61 V"]);
+    std::thread::sleep(Duration::from_secs(1));
+    lab.ok(&["off", "first"]);
+    // One that is still running can be read too.
+    assert_eq!(lab.ok(&["record", "list"])[0]["stopped"], Value::Null);
+    assert!(lab.run(&["record", "export"]).status.success());
+    lab.ok(&["record", "stop"]);
+    lab.ok(&["set", "third", "--voltage", "1 V"]);
+    assert_eq!(lab.ok(&["status"])["recording"], Value::Null);
+
+    // The same through the service and, without it, on the command line.
+    let answer = lab.get(&format!("/api/v1/recordings/{id}/json"));
+    assert!(
+        answer.contains(&format!("filename=\"denlab-{id}.json\"")),
+        "{answer}"
+    );
+    assert!(lab
+        .get("/api/v1/recordings/1/json")
+        .contains("404 Not Found"));
+    lab.ok(&["stop"]);
+    let file = lab.directory.path().join("out.json");
+    let export = ["record", "export", "--output", file.to_str().unwrap()];
+    assert!(lab.run(&export).status.success());
+    lab.fails(1, &export);
+    let json: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(json["id"], id);
+    assert_eq!(json["units"]["volt"], "V");
+    assert_eq!(json["setup"]["text"], THREE);
+    assert!(json["stopped"].is_string());
+    let events: Vec<_> = json["events"].as_array().unwrap().iter().collect();
+    let actions: Vec<_> = events
+        .iter()
+        .map(|e| format!("{} {}", e["instrument"], e["action"]).replace('"', ""))
+        .collect();
+    assert_eq!(
+        actions,
+        ["first set", "first on", "second set", "first off"]
+    );
+    assert_eq!(
+        (&events[0]["volt"], &events[0]["ampere"]),
+        (&5.0.into(), &0.1.into())
+    );
+    assert!(events[2]["error"]
+        .as_str()
+        .unwrap()
+        .contains("above the limit"));
+    let measurements = json["measurements"].as_array().unwrap();
+    for name in ["first", "second", "third"] {
+        let number = measurements.iter().filter(|m| m["instrument"] == name);
+        assert!(number.count() >= 5, "{name}");
+    }
+    let on = |m: &&Value| m["instrument"] == "first" && m["output_on"] == true;
+    assert!(measurements.iter().filter(on).any(|m| m["set_volt"] == 5.0));
+
+    let output = lab.run(&["record", "export", id]);
+    let csv = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(csv.lines().count(), measurements.len() + 1);
+    let hash = json["setup"]["sha256"].as_str().unwrap();
+    assert!(
+        csv.lines().skip(1).all(|line| line.ends_with(hash)),
+        "{csv}"
+    );
+    lab.fails(2, &["record", "export", "../denlab"]);
+}
+
+/// @relation(OPS-006, scope=function)
+#[test]
+fn stopping_the_service_completes_the_recording() {
+    let lab = Lab::new(ONE);
+    lab.ok(&["record", "start"]);
+    lab.switch_on(&["supply"]);
+    lab.ok(&["stop"]);
+    assert!(lab.ok(&["record", "list"])[0]["stopped"].is_string());
+    let output = lab.run(&["record", "export", "--format", "json"]);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let last = json["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["action"], "off");
+}
+
 /// @relation(SAF-013, scope=function)
 #[cfg(unix)]
 #[test]

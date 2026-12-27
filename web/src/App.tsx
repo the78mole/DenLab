@@ -2,14 +2,22 @@ import { useEffect, useState } from "react";
 
 import { Bench } from "./Bench";
 import { Panel } from "./Panel";
+import { Recorder, Recordings } from "./Recordings";
 import {
   post,
-  useInstruments,
+  useLive,
   useServiceInfo,
   useSetup,
   type OffResult,
 } from "./service";
 import { DraftsContext, type Drafts } from "./supply";
+
+const VIEWS = {
+  bench: "Test bench",
+  panels: "Panels",
+  recordings: "Recordings",
+};
+type View = keyof typeof VIEWS;
 
 /**
  * Web UI: the setup as a test bench, or a panel for every instrument.
@@ -17,16 +25,17 @@ import { DraftsContext, type Drafts } from "./supply";
  * @relation(ARCH-003, OPS-004, scope=function)
  */
 export function App() {
-  const instruments = useInstruments();
+  const live = useLive();
+  const instruments = live?.instruments ?? null;
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
-  const [chosen, setChosen] = useState<"bench" | "panels" | null>(null);
+  const [chosen, setChosen] = useState<View | null>(null);
   // The panels are easier to use on a small screen.
   const connected = !!setup && Object.keys(setup.connections).length > 0;
-  const wanted =
+  const wanted: View =
     chosen ?? (connected && window.innerWidth >= 900 ? "bench" : "panels");
-  const view = setup ? wanted : "panels";
+  const view = wanted === "bench" && !setup ? "panels" : wanted;
   return (
     <DraftsContext value={drafts}>
       <header className="top">
@@ -39,7 +48,7 @@ export function App() {
           </p>
         )}
         <div className="views" role="group" aria-label="View">
-          {(["bench", "panels"] as const).map((name) => (
+          {(Object.keys(VIEWS) as View[]).map((name) => (
             <button
               key={name}
               type="button"
@@ -47,10 +56,11 @@ export function App() {
               disabled={name === "bench" && !setup}
               onClick={() => setChosen(name)}
             >
-              {name === "bench" ? "Test bench" : "Panels"}
+              {VIEWS[name]}
             </button>
           ))}
         </div>
+        {live && <Recorder running={live.recording} />}
         <AllOff someOn={!!instruments?.some((i) => i.state?.output_on)} />
       </header>
       {error && !setup && (
@@ -65,6 +75,9 @@ export function App() {
           </p>
         ) : view === "bench" && setup ? (
           <Bench instruments={instruments} setup={setup} />
+        ) : view === "recordings" ? (
+          // A new list when a recording starts or ends.
+          <Recordings key={live?.recording?.id} />
         ) : (
           instruments.map((instrument) => (
             <Panel key={instrument.name} instrument={instrument} />

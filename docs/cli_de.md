@@ -34,6 +34,9 @@ denlab stop
 | `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
 | `denlab all-off` | schaltet alle Ausgänge des Aufbaus ab |
 | `denlab release NAME` | gibt die Bedienung am Gerät frei |
+| `denlab record start`, `denlab record stop` | startet und beendet eine [Aufzeichnung](#aufzeichnungen) aller Geräte |
+| `denlab record list` | zeigt alle Aufzeichnungen |
+| `denlab record export [ID] -o DATEI` | schreibt eine Aufzeichnung als CSV oder JSON, ohne `ID` die neueste |
 | `denlab check` | prüft die Aufbau-Datei |
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
 | `denlab serve` | führt den Dienst in diesem Terminal aus, mit `--no-web` ohne Weboberfläche |
@@ -44,7 +47,7 @@ denlab stop
 | `--json` | | Ergebnis als JSON |
 | `--setup DATEI` | `DENLAB_SETUP` | Aufbau-Datei, sonst `denlab.yaml` im aktuellen Ordner |
 | `--port PORT` | `DENLAB_PORT` | Port des Dienstes auf diesem Rechner, sonst 7370 |
-| | `DENLAB_STATE_DIR` | Ordner für das Protokoll des Dienstes und Dateien der Treiber |
+| | `DENLAB_STATE_DIR` | Ordner für Aufzeichnungen, das Protokoll des Dienstes und Dateien der Treiber |
 
 ## Weboberfläche
 
@@ -66,6 +69,45 @@ Gerät ein Bedienfeld:
   noch läuft.
 - Ohne Verbindung zum Dienst verschwinden die Bedienfelder, weil der Zustand der
   Ausgänge unbekannt ist. Sie kommen von selbst wieder.
+
+- **Record** startet eine [Aufzeichnung](#aufzeichnungen), **Recordings** zeigt
+  alle mit Download als CSV und JSON.
+
+## Aufzeichnungen
+
+```sh
+denlab record start
+denlab on supply
+denlab off supply
+denlab record stop
+denlab record export -o test.csv
+```
+
+Eine Aufzeichnung enthält jede Messung aller Geräte, je Gerät etwa 10 pro
+Sekunde, und was mit ihnen gemacht wurde, egal ob auf der Kommandozeile oder in
+der Weboberfläche. Es gibt immer nur eine gleichzeitig. Beim Beenden schaltet
+der Dienst erst alle Ausgänge ab und beendet dann die Aufzeichnung.
+
+- **CSV** ist eine Tabelle der Messwerte: Zeit in UTC, Sekunden seit dem Start,
+  Gerät, ob der Ausgang an ist, Messwerte und Sollwerte mit der Einheit im
+  Spaltennamen, CV oder CC und eine ausgelöste Schutzfunktion.
+- **JSON** enthält zusätzlich die Ereignisse, zum Beispiel `set`, `on`, `off`
+  oder `disconnected`, mit Zeit, Sollwerten und dem Grund, wenn etwas abgelehnt
+  oder nicht ausgeführt wurde. Die Einheiten stehen in `units`, auch die
+  Aufbau-Datei und die Geräte sind enthalten.
+- `sha256` der Aufbau-Datei ist die Version des Aufbaus. In CSV steht sie in
+  jeder Zeile.
+
+![Aufzeichnungen in der Weboberfläche mit Download als CSV und JSON](images/recordings.png)
+
+`export` überschreibt keine Datei. Ohne `-o` schreibt es ins Terminal, und ohne
+`--format` schreibt es CSV, oder JSON, wenn der Dateiname auf `.json` endet.
+
+Der Dienst schreibt jede Messung sofort. Deshalb lässt sich eine Aufzeichnung
+auch lesen, während sie läuft oder nachdem der Dienst gewaltsam beendet wurde.
+Die Dateien liegen im Ordner, den `denlab record list` zeigt. Eine Stunde
+braucht etwa 10 MB je Gerät. DenLab löscht keine Aufzeichnungen, Du kannst die
+Dateien aber löschen.
 
 ## Exit-Codes
 
@@ -161,5 +203,8 @@ in Volt, Ampere und Watt.
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
+| `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
+| `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
+| `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |
-| `GET /api/v1/live` | WebSocket: sendet alle Geräte nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |
+| `GET /api/v1/live` | WebSocket: sendet alle Geräte und die laufende Aufzeichnung nach einer Änderung, höchstens alle 0,1 s und mindestens alle 0,5 s |

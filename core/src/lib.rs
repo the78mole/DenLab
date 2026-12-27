@@ -9,6 +9,7 @@ pub mod api;
 pub mod cli;
 pub mod driver;
 pub mod mock;
+pub mod recording;
 pub mod service;
 pub mod setup;
 pub mod units;
