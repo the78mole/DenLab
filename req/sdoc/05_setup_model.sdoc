@@ -77,18 +77,18 @@ STATUS: Agreed
 STAGE: Base
 TITLE: Parts as in ATML
 STATEMENT: >>>
-The model must separate the parts that ATML separates: instruments, test station, test adapter, device under test, test configuration and test description.
+The model must separate the parts that ATML separates: instruments, test station, test adapter and device under test.
 <<<
 ORIGIN: Brainstorming BS-01
 COMMENT: >>>
-[Claude] Decided by the78mole on 23.12.2026.
+[Claude] Decided by the78mole on 23.12.2026. The part on tests was moved to [LINK: TST-007] on 27.12.2026, as decided by the78mole.
 <<<
 COMMENT: >>>
 [DE] Teile wie in ATML
 
-Aussage: Das Modell muss die Teile trennen, die auch ATML trennt: Geräte, Prüfplatz, Adapter, Prüfling (DUT), Testkonfiguration und Testbeschreibung.
+Aussage: Das Modell muss die Teile trennen, die auch ATML trennt: Geräte, Prüfplatz, Adapter und Prüfling (DUT).
 
-Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden.
+Kommentar: [Claude] Von the78mole am 23.12.2026 entschieden. Der Teil über Tests steht seit dem 27.12.2026 in [LINK: TST-007], wie von the78mole entschieden.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -103,17 +103,17 @@ STATUS: Agreed
 STAGE: Base
 TITLE: Small setups stay small
 STATEMENT: >>>
-A test station with one instrument must be a valid definition. The other parts must only be required when a test uses them. The user must be able to write all parts in one file.
+A test station with one instrument must be a valid definition. The other parts must be optional. The user must be able to write all parts in one file.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026. The part on tests was moved to [LINK: TST-007] on 27.12.2026, as decided by the78mole.
 <<<
 COMMENT: >>>
 [DE] Kleine Aufbauten bleiben klein
 
-Aussage: Ein Prüfplatz mit einem Gerät muss eine gültige Definition sein. Die übrigen Teile dürfen erst Pflicht sein, wenn ein Test sie verwendet. Der Nutzer muss alle Teile in eine Datei schreiben können.
+Aussage: Ein Prüfplatz mit einem Gerät muss eine gültige Definition sein. Die übrigen Teile müssen optional sein. Der Nutzer muss alle Teile in eine Datei schreiben können.
 
-Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt. Der Teil über Tests steht seit dem 27.12.2026 in [LINK: TST-007], wie von the78mole entschieden.
 <<<
 RELATIONS:
 - TYPE: Parent

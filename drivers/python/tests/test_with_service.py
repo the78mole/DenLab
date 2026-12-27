@@ -5,6 +5,7 @@ Needs the program `denlab` from `cargo build`, or its path in DENLAB.
 @relation(INS-004, INS-010, INS-015, scope=file)
 """
 
+import itertools
 import json
 import os
 import socket
@@ -21,15 +22,30 @@ ROOT = Path(__file__).parents[3]
 PROGRAM = Path(os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab"))
 
 
+NEXT = itertools.count(os.getpid() * 8)
+
+
+def free_port():
+    """A port for the service. The operating system must not choose it: it could
+    give the same port to a driver before the service starts. It chooses from
+    32768 on Linux and from 49152 on Windows and macOS."""
+    for _ in range(1000):
+        port = 20_000 + next(NEXT) % 12_000
+        with socket.socket() as free:
+            try:
+                free.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError("no free port")
+
+
 class Lab:
     def __init__(self, folder, port, driver):
         self.folder = folder
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            service_port = free.getsockname()[1]
         self.environment = {
             **os.environ,
-            "DENLAB_PORT": str(service_port),
+            "DENLAB_PORT": str(free_port()),
             "DENLAB_STATE_DIR": str(folder / "state"),
         }
         self.environment.pop("DENLAB_SETUP", None)

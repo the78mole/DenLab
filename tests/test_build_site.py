@@ -69,7 +69,7 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "docs" / "x.py").write_text(f"# {MARKER}(T-002, scope=file)\n", encoding="utf-8")
     export = tmp_path / "export"
     (export / "_static").mkdir(parents=True)
-    for name in ("index.html", "choice_statistics.html", "_static/base.css"):
+    for name in ("index.html", "choice_statistics.html", "traceability_matrix.html", "_static/base.css"):
         (export / name).write_text(name, encoding="utf-8")
     return tmp_path
 
@@ -105,8 +105,12 @@ def test_export_lives_under_requirements(repo: Path) -> None:
     out = build(repo)
     assert (out / "requirements" / "choice_statistics.html").read_text(encoding="utf-8") == "choice_statistics.html"
     assert (out / "requirements" / "_static" / "base.css").is_file()
-    # The start page is the overview, not the export.
-    assert "Implementation status" in (out / "index.html").read_text(encoding="utf-8")
+    # The start page is the overview, not the export. Its tiles lead there.
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "Implementation status" in index
+    for page in ("choice_statistics.html", "traceability_matrix.html"):
+        assert f'href="requirements/{page}"' in index
+        assert (out / "requirements" / page).is_file()
 
 
 def test_report_shows_failures_and_missing_runs(repo: Path) -> None:

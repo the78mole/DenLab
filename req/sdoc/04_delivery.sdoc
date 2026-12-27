@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: 0b2408f0f13840a2a37b500bef38af3e
 UID: DEL-001
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Core in the release
 STATEMENT: >>>
@@ -71,7 +71,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d64007bac8244c7eb56b18c88687188b
 UID: DEL-003
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Python package
 STATEMENT: >>>
@@ -93,9 +93,37 @@ RELATIONS:
   VALUE: UR-015
 
 [REQUIREMENT]
+MID: 4e079b9c76ce4c83995262617f0babf6
+UID: DEL-004
+STATUS: Implemented
+STAGE: Base
+TITLE: License texts in the release
+STATEMENT: >>>
+Every archive with the core must contain the license of DenLab and the license texts of all components from other projects that the core contains.
+<<<
+RATIONALE: >>>
+Most open source licenses, such as MIT and Apache-2.0, require their text when a program is passed on.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, agreed by the78mole on 27.12.2026.
+<<<
+COMMENT: >>>
+[DE] Lizenztexte im Release
+
+Aussage: Jedes Archiv mit dem Kern muss die Lizenz von DenLab und die Lizenztexte aller Bestandteile aus anderen Projekten enthalten, die im Kern stecken.
+
+Begründung: Die meisten Open-Source-Lizenzen, etwa MIT und Apache-2.0, verlangen ihren Text, wenn ein Programm weitergegeben wird.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-014
+
+[REQUIREMENT]
 MID: 25dcbfe000e1474b9bf917aea10c12a9
 UID: DEL-010
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Overview page with key figures
 STATEMENT: >>>
@@ -118,7 +146,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 200e52a782d3468a8c90b87328f6b05b
 UID: DEL-011
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Key figures on the requirements
 STATEMENT: >>>
@@ -141,7 +169,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 0e3ed1bc4e1746de94c190b29f38463a
 UID: DEL-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Test report
 STATEMENT: >>>
@@ -164,7 +192,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 998e3baa001545e39d531ff305d41393
 UID: DEL-013
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Missing inputs
 STATEMENT: >>>

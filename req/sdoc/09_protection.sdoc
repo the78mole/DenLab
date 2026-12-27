@@ -127,21 +127,21 @@ RELATIONS:
 MID: df1d3ccd681d4340bf6abb1a17e8e2c9
 UID: SAF-005
 STATUS: Agreed
-STAGE: Base
+STAGE: Later
 TITLE: All Outputs Off always works
 STATEMENT: >>>
 "All Outputs Off" must work even if a write lock is active or a test is running. It must abort a running test.
 <<<
 ORIGIN: Brainstorming BS-09, BS-13
 COMMENT: >>>
-[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026.
+[Claude] Proposal by Claude, agreed by the78mole on 26.12.2026. Moved to the stage Later on 27.12.2026, because neither tests nor write locks ([LINK: SAF-022]) are part of v0.1.
 <<<
 COMMENT: >>>
 [DE] All Outputs Off wirkt immer
 
 Aussage: „All Outputs Off“ muss auch bei aktiver Schreibsperre und während eines Tests wirken. Einen laufenden Test muss es abbrechen.
 
-Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 26.12.2026 bestätigt. Am 27.12.2026 auf die Stufe Later verschoben, weil weder Tests noch Schreibsperren ([LINK: SAF-022]) zu v0.1 gehören.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -174,22 +174,22 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5ff9ea0416364ed4a21cbb9263a242ed
 UID: SAF-007
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Switch off after an error
 STATEMENT: >>>
-If a test ends with an error or a driver fails, the service must switch off the outputs involved.
+If a driver fails, the service must switch off the outputs involved.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026.
+[Claude] Taken from the brainstorming by the78mole, agreed on 26.12.2026. The part on tests was moved to [LINK: TST-008] on 27.12.2026, as decided by the78mole.
 <<<
 COMMENT: >>>
 [DE] Abschalten nach einem Fehler
 
-Aussage: Endet ein Test mit einem Fehler oder fällt ein Treiber aus, muss der Dienst die betroffenen Ausgänge abschalten.
+Aussage: Fällt ein Treiber aus, muss der Dienst die betroffenen Ausgänge abschalten.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.2026 bestätigt. Der Teil über Tests steht seit dem 27.12.2026 in [LINK: TST-008], wie von the78mole entschieden.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -298,14 +298,14 @@ RELATIONS:
 [REQUIREMENT]
 MID: 3b6c7ce2829d4582acc7926e05c14a96
 UID: SAF-012
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Reaction time of All Outputs Off
 STATEMENT: >>>
 After "All Outputs Off", the outputs of every driver on the computer of the service must be switched off within 200 ms. If a driver does not respond, its outputs must be switched off within 500 ms.
 <<<
 RATIONALE: >>>
-"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. Both still have to be measured with the EA-PS 2084-10B.
+"All Outputs Off" is a convenience function. Where people are at risk, separate hardware must switch off. The times are start values and do not come from a standard. With a real FNIRSI DPS-150 without load, the instrument confirmed within 43 ms on 27.12.2026, and within 270 ms with a hanging driver. How fast the voltage at the output falls was not measured.
 <<<
 ORIGIN: Brainstorming BS-09
 COMMENT: >>>
@@ -316,7 +316,7 @@ COMMENT: >>>
 
 Aussage: Nach „All Outputs Off“ müssen die Ausgänge jedes Treibers auf dem Rechner des Dienstes innerhalb von 200 ms abgeschaltet sein. Antwortet ein Treiber nicht, müssen seine Ausgänge innerhalb von 500 ms abgeschaltet sein.
 
-Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Beide sind noch am EA-PS 2084-10B zu messen.
+Begründung: „All Outputs Off“ ist eine Komfortfunktion. Wo Menschen gefährdet sind, muss eigene Hardware abschalten. Die Zeiten sind Startwerte und stammen nicht aus einer Norm. Ein echtes FNIRSI DPS-150 ohne Last bestätigte am 27.12.2026 innerhalb von 43 ms, mit hängendem Treiber innerhalb von 270 ms. Wie schnell die Spannung am Ausgang fällt, wurde nicht gemessen.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 23.12.2026 bestätigt.
 <<<

@@ -147,6 +147,77 @@ RELATIONS:
   VALUE: UR-003
 
 [REQUIREMENT]
+MID: a13ca3f7a0e24597a8cbce16d12542a8
+UID: TST-006
+STATUS: Agreed
+STAGE: Later
+TITLE: Tests use the service and its clock
+STATEMENT: >>>
+Tests must reach an instrument only through the service, see the same state of the instrument as the command line and the web UI, and use the clock of the core.
+<<<
+COMMENT: >>>
+[Claude] Part of [LINK: INS-002] and [LINK: ARCH-011] until 27.12.2026, moved to the stage Later as decided by the78mole.
+<<<
+COMMENT: >>>
+[DE] Tests nutzen den Dienst und seine Uhr
+
+Aussage: Tests dürfen ein Gerät nur über den Dienst erreichen, müssen denselben Zustand des Geräts sehen wie Kommandozeile und Weboberfläche und die Uhr des Kerns verwenden.
+
+Kommentar: [Claude] Bis zum 27.12.2026 Teil von [LINK: INS-002] und [LINK: ARCH-011], wie von the78mole entschieden auf die Stufe Later verschoben.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 2508cdedf65444caaa3a041b3e7bb5da
+UID: TST-007
+STATUS: Agreed
+STAGE: Later
+TITLE: Test configuration and test description
+STATEMENT: >>>
+The model must keep the test configuration and the test description as parts of their own. A test must only require the parts of the model that it uses.
+<<<
+COMMENT: >>>
+[Claude] Part of [LINK: MOD-003] and [LINK: MOD-004] until 27.12.2026, moved to the stage Later as decided by the78mole.
+<<<
+COMMENT: >>>
+[DE] Testkonfiguration und Testbeschreibung
+
+Aussage: Das Modell muss Testkonfiguration und Testbeschreibung als eigene Teile führen. Ein Test darf nur die Teile des Modells voraussetzen, die er verwendet.
+
+Kommentar: [Claude] Bis zum 27.12.2026 Teil von [LINK: MOD-003] und [LINK: MOD-004], wie von the78mole entschieden auf die Stufe Later verschoben.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+- TYPE: Parent
+  VALUE: UR-010
+
+[REQUIREMENT]
+MID: d3bdb2f18f7543ae9e530b228fb38fa5
+UID: TST-008
+STATUS: Agreed
+STAGE: Later
+TITLE: Switch off after a failed test
+STATEMENT: >>>
+If a test ends with an error, the service must switch off the outputs involved.
+<<<
+COMMENT: >>>
+[Claude] Part of [LINK: SAF-007] until 27.12.2026, moved to the stage Later as decided by the78mole.
+<<<
+COMMENT: >>>
+[DE] Abschalten nach einem fehlgeschlagenen Test
+
+Aussage: Endet ein Test mit einem Fehler, muss der Dienst die betroffenen Ausgänge abschalten.
+
+Kommentar: [Claude] Bis zum 27.12.2026 Teil von [LINK: SAF-007], wie von the78mole entschieden auf die Stufe Later verschoben.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: ba6ef2a387444d239ea248af5b38da80
 UID: TST-010
 STATUS: Proposed
