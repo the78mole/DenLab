@@ -260,7 +260,7 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 26.12.20
 [REQUIREMENT]
 MID: 6289291698934a1fbef865fa98642986
 UID: UR-012
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Protection against wrong outputs
 STATEMENT: >>>
@@ -302,7 +302,7 @@ Kommentar: [Claude] Aus dem Brainstorming von the78mole vom 23.12.2026 übernomm
 [REQUIREMENT]
 MID: 7a9bb86d10354ebf9a2a64d182fc4fdb
 UID: UR-014
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Base
 TITLE: Independent of vendors and clouds
 STATEMENT: >>>
