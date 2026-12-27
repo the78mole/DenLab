@@ -75,6 +75,16 @@ class Lab:
         assert result.returncode == 0, result
         return json.loads(result.stdout)
 
+    def check(self, test):
+        """What the editor asks after every change of a test."""
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.environment['DENLAB_PORT']}/api/v1/test/check",
+            json.dumps(test).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request) as answer:
+            return json.load(answer)
+
     def switch_on(self):
         self.ok("set", "supply", "--voltage", "5 V", "--current", "1 A")
         self.ok("on", "supply")
@@ -136,14 +146,7 @@ def test_values_are_checked_without_setting_them(tmp_path, instrument, connected
         on = {"at": "0 s", "voltage": "5 V", "current_limit": "1 A", "output": True}
         events = [on, {"at": "1 s", **changed}]
         signals = {hi: {"type": "dc_supply", "hi": f"dut.{hi}", "lo": "dut.GND", "events": events} for hi in "AB"}
-        test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": signals}]}
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{lab.environment['DENLAB_PORT']}/api/v1/test/check",
-            json.dumps(test).encode(),
-            {"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request) as answer:
-            return json.load(answer)
+        return lab.check({"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": signals}]})
 
     try:
         lab.ok("status")

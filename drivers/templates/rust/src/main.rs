@@ -221,11 +221,11 @@ fn unexpected(answer: &str, question: &str) -> Failure {
 
 fn main() -> ExitCode {
     match std::env::args().next_back().as_deref() {
-        Some(mode @ ("run" | "switch-off")) => {
+        Some(mode @ ("run" | "switch-off" | "check")) => {
             denlab_core::driver::main::<MySupply>(Class::PowerSupply, mode)
         }
         _ => {
-            eprintln!("Usage: run | switch-off. The service of DenLab starts the drivers.");
+            eprintln!("Usage: run | switch-off | check. The service of DenLab starts the drivers.");
             ExitCode::FAILURE
         }
     }
