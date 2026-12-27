@@ -259,7 +259,7 @@ RATIONALE: >>>
 DenLab can then check the nets and limits in a setup file without starting the program of a driver. The comparison with the outputs of the instrument needs the driver ([LINK: INS-019]). Existing setups stay valid.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ausgänge im Aufbau

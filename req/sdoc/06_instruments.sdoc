@@ -441,7 +441,7 @@ RATIONALE: >>>
 Many bench power supplies have two or three outputs. An instrument with one output stays as simple as before.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Mehrere Ausgänge eines Netzteils
@@ -469,7 +469,7 @@ RATIONALE: >>>
 Many power supplies have an additional output for logic circuits, for example with 5 V. On some of them, a switch on the instrument selects the voltage.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026, details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ausgänge mit fester Spannung
@@ -497,7 +497,7 @@ RATIONALE: >>>
 The web UI can then offer only possible values, and tests can be edited without the instrument ([LINK: INS-014]). The ratings are also part of the capabilities according to [LINK: MOD-008]. [LINK: INS-013] remains for rules that a range cannot express, such as less current at a high voltage.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Nenndaten vom Treiber
@@ -527,7 +527,7 @@ RATIONALE: >>>
 A negative value would pass every check for values above a limit.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vorzeichen von Spannung und Strom
@@ -555,7 +555,7 @@ RATIONALE: >>>
 With coupled outputs, a set value for one output also changes another one. The limits of the other output would not be checked.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Gekoppelte Ausgänge
@@ -583,7 +583,7 @@ RATIONALE: >>>
 A source measure unit (SMU) usually works in four quadrants. With it, a test can simulate a battery that is charged and discharged, or a wrong polarity. Bipolar power supplies and instruments with two quadrants belong to this class too. The subclass is the instrument with more abilities, so that a driver for a simple power supply does not have to know about negative voltages and set currents. The ratings for delivering and absorbing can differ: a variant of the NI PXIe-4139 delivers 20 W and absorbs 12 W.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Source-Measure-Units
@@ -611,7 +611,7 @@ RATIONALE: >>>
 A set current is needed to charge and discharge a battery, to measure small resistances and to test diodes. Pulses, sequences that run in the instrument, and recording at its full sampling rate are not included yet.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026, who named the NI PXIe-4139 as an example. Details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Spannung oder Strom einstellen
@@ -639,7 +639,7 @@ RATIONALE: >>>
 A source measure unit is chosen for its accurate measurements. They depend on these settings. With remote sensing and an open sense line, the voltage at the device under test can be too high.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Einstellungen zum Messen

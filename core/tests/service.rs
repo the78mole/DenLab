@@ -404,6 +404,41 @@ fn set_values_outside_the_ratings_are_rejected() {
     lab.ok(&["set", "supply", "--current", "3.5 A"]);
 }
 
+/// The power of the ramp is highest between two of the values that the check of
+/// a test looks at: 10.526 W.
+///
+/// @relation(INS-019, TST-003, scope=function)
+#[test]
+fn test_outside_the_ratings_does_not_start() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    simulation: {ratings: {power: 10.52 W}}
+connections: {plus: [supply.+, dut.VIN], minus: [supply.-, dut.GND]}
+",
+    );
+    let file = lab.directory.path().join("test.yaml");
+    let test = "name: Ramp
+steps:
+- name: Ramp
+  duration: 1 s
+  signals:
+    in:
+      type: dc_supply
+      hi: dut.VIN
+      lo: dut.GND
+      events:
+      - {at: 0 s, voltage: 0 V, current_limit: 2 A, output: true}
+      - {at: 1 s, voltage: 20 V, current_limit: 0.1 A, transition: linear}
+";
+    std::fs::write(&file, test).unwrap();
+    let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
+    assert!(error.contains("which is more than the 10.52 W"), "{error}");
+    assert_eq!(lab.instrument("supply"), Instrument::default());
+}
+
 /// @relation(SAF-011, SAF-014, SAF-001, scope=function)
 #[test]
 fn connecting_changes_nothing_and_warns() {

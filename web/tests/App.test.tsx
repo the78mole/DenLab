@@ -54,6 +54,7 @@ function supply(
       output_stays_on: false,
     },
     limits: { volt: 12, ampere: 1, watt: null },
+    ratings: null,
     state: state && { ...STATE, ...state },
     warnings: [],
     ...rest,

@@ -65,7 +65,8 @@ class Info:
     serial_number: str = ""
     #: The output stays on if the driver loses the connection (SAF-015).
     output_stays_on: bool = True
-    #: Ratings of this instrument. If None, those of the model apply.
+    #: Ratings of this instrument, if they differ from those of the model. What
+    #: is None in them is as for the model.
     ratings: Ratings | None = None
 
 

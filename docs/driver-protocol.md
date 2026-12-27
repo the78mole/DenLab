@@ -66,8 +66,8 @@ The service adds one more argument:
 - **Read back set values.** Before switching on, compare them with the values
   in `SwitchOn`, and do not switch on if they differ.
 - **State the ratings** of the instrument if you know them: those of the model in
-  `Hello`, and others in `Connected` if the actual instrument differs. The
-  service then rejects set values outside of them, also while somebody edits a
+  `Hello`, and in `Connected` those values in which the actual instrument
+  differs. The service then rejects set values outside of them, also while somebody edits a
   test without the instrument.
 - **OVP, OCP and OPP** are set when switching on, not when connecting.
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then

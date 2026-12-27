@@ -130,7 +130,7 @@ impl Simulated {
 
 impl PowerSupply for Simulated {
     const RESOLUTION: (f64, f64) = (0.001, 0.0001);
-    /// It accepts every value within its ratings.
+    /// It accepts every value. The service checks the ratings.
     const CHECKS_VALUES: bool = true;
 
     /// @relation(INS-019, scope=function)

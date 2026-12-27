@@ -62,6 +62,19 @@ impl TryFrom<pb::Ratings> for Ratings {
 }
 
 impl Ratings {
+    /// Ratings of an instrument that has stated these. What it did not state is
+    /// as for its model.
+    pub fn or_model(self, model: Option<Self>) -> Self {
+        let Some(model) = model else { return self };
+        Self {
+            min_volt: self.min_volt.or(model.min_volt),
+            max_volt: self.max_volt.or(model.max_volt),
+            max_ampere: self.max_ampere.or(model.max_ampere),
+            max_watt: self.max_watt.or(model.max_watt),
+            limits_power: self.limits_power,
+        }
+    }
+
     /// Checks set values, and the power if both are given.
     pub fn check(&self, volt: Option<f64>, ampere: Option<f64>) -> Result<(), String> {
         if let (Some(volt), Some(min)) = (volt, self.min_volt) {
@@ -133,9 +146,9 @@ impl fmt::Display for Ratings {
 }
 
 /// Instruments often calculate with 32 bit, so 0.1 A can be 0.1000000015 A.
-/// A value that is not a number may be anything, so it counts as above.
+/// The tolerance is relative, because a rating can be some microamperes. A value that is not a number may be anything, so it counts as above.
 pub(crate) fn above(value: f64, limit: f64) -> bool {
-    value.is_nan() || value > limit + limit.max(1.0) * 1e-6
+    value.is_nan() || value > limit * (1.0 + 1e-6)
 }
 
 #[cfg(test)]
@@ -180,6 +193,29 @@ mod tests {
             ..KNOWN
         });
         assert_eq!(ratings.unwrap().check(Some(30.0), Some(5.0)), Ok(()));
+    }
+
+    #[test]
+    fn small_ratings_are_exact_too() {
+        let max_ampere = Some(1e-6);
+        let ratings = Ratings::try_from(pb::Ratings {
+            max_ampere,
+            ..KNOWN
+        })
+        .unwrap();
+        assert!(ratings.check(None, Some(1e-6)).is_ok());
+        assert!(ratings.check(None, Some(1.1e-6)).is_err());
+    }
+
+    #[test]
+    fn ratings_that_are_not_stated_are_those_of_the_model() {
+        let model = Ratings::try_from(KNOWN).ok();
+        let stated = pb::Ratings {
+            max_volt: Some(4.0),
+            ..Default::default()
+        };
+        let actual = Ratings::try_from(stated).unwrap().or_model(model);
+        assert_eq!(actual.to_string(), "2 V to 4 V, 5 A, 100 W");
     }
 
     #[test]

@@ -97,7 +97,8 @@ message Connected {
   string serial_number = 3;
   // The output stays on if the driver loses the connection (SAF-015).
   bool output_stays_on = 4;
-  // Ratings of this instrument. If missing, those in Hello apply.
+  // Ratings of this instrument, if they differ from those in Hello. A value
+  // that is missing here is as in Hello.
   Ratings ratings = 5;
 }
 

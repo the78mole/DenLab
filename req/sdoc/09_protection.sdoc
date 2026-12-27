@@ -421,7 +421,7 @@ RATIONALE: >>>
 Somebody may have switched on an output on the instrument itself. When in doubt, off is the safer state.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Das ganze Gerät abschalten
@@ -449,7 +449,7 @@ RATIONALE: >>>
 Otherwise, switching on one output would put an unchecked voltage on another one.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ausgänge, die nur gemeinsam schalten
@@ -477,7 +477,7 @@ RATIONALE: >>>
 The user must know which voltages stay on and be able to provide a switch in hardware.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Nicht fernschaltbare Ausgänge
@@ -505,7 +505,7 @@ RATIONALE: >>>
 The user cannot lower such a value in DenLab, and a switch on the instrument may be in the wrong position.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Feste Werte über der Grenze
@@ -533,7 +533,7 @@ RATIONALE: >>>
 A wrong polarity destroys many devices under test. A typing error in the sign must not be enough for that.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Negative Spannung nur, wenn der Aufbau sie erlaubt
@@ -561,7 +561,7 @@ RATIONALE: >>>
 Some bipolar power supplies hold 0 V when they are switched off. A connected battery is then short-circuited through the instrument. If the output is disconnected, the voltage of the battery remains at the terminals.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Zustand eines ausgeschalteten Ausgangs
@@ -589,7 +589,7 @@ RATIONALE: >>>
 With a set current and an open circuit, the voltage always rises to its limit. If the set current is negative, it can also become negative and reverse the polarity at the device under test. Some instruments only have one voltage limit for both polarities.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Spannungsgrenze bei einem Sollstrom

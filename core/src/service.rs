@@ -114,7 +114,7 @@ pub struct InstrumentView {
     pub error: Option<String>,
     pub info: Option<Info>,
     pub limits: LimitsView,
-    /// Of the model until the instrument is connected. `null` if unknown.
+    /// Of the model while the instrument is not connected. `null` if unknown.
     ///
     /// @relation(INS-019, scope=line)
     #[serde(default)]
@@ -276,12 +276,20 @@ struct Instrument {
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
     recorder: Arc<Recorder>,
-    /// Whether the driver can check set values. `None` until it has said so.
-    checks_values: Mutex<Option<bool>>,
+    /// `None` until the driver has introduced itself.
+    greeting: Mutex<Option<Greeting>>,
     /// Held while it does, so that there is only one more process.
     checking: tokio::sync::Mutex<()>,
     /// For a test that evaluates the measurements.
     measured: broadcast::Sender<State>,
+}
+
+/// What a driver says about itself. It needs no instrument for this.
+#[derive(Clone, Copy)]
+struct Greeting {
+    checks_values: bool,
+    /// Ratings of the model.
+    ratings: Option<Ratings>,
 }
 
 #[derive(Default)]
@@ -315,8 +323,7 @@ impl Instrument {
             return;
         }
         view.warnings = self.config.limits.warnings(&state);
-        let ratings = view.ratings;
-        let contradiction = ratings.and_then(|r| r.contradiction(&self.config.limits));
+        let contradiction = self.contradiction(view.ratings);
         view.warnings.extend(contradiction);
         self.recorder.measurement(&self.name, state.time_ns, &state);
         // An error only means that nobody needs it.
@@ -334,7 +341,17 @@ impl Instrument {
         view.connection = connection;
         view.error = Some(error);
         view.state = None;
-        view.warnings.clear();
+        // The next instrument may be another one of the same model.
+        view.ratings = self.greeting().and_then(|greeting| greeting.ratings);
+        view.warnings = Vec::from_iter(self.contradiction(view.ratings));
+    }
+
+    fn greeting(&self) -> Option<Greeting> {
+        *self.greeting.lock().unwrap()
+    }
+
+    fn contradiction(&self, ratings: Option<Ratings>) -> Option<String> {
+        ratings?.contradiction(&self.config.limits)
     }
 }
 
@@ -403,7 +420,7 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
-                    checks_values: Mutex::default(),
+                    greeting: Mutex::default(),
                     checking: tokio::sync::Mutex::default(),
                     measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
@@ -508,15 +525,14 @@ impl Service {
         expected.wait(limit).await
     }
 
-    /// Waits until the driver has introduced itself, which needs no instrument,
-    /// and returns whether it can check set values. `None` if it has not.
-    async fn greeting(&self, instrument: &Instrument) -> Option<bool> {
+    /// Waits until the driver has introduced itself. `None` if it has not.
+    async fn greeting(&self, instrument: &Instrument) -> Option<Greeting> {
         let deadline = Instant::now() + CHECK_TIMEOUT;
         loop {
-            let checks_values = *instrument.checks_values.lock().unwrap();
+            let greeting = instrument.greeting();
             let connecting = instrument.view().connection == Connection::Connecting;
-            if checks_values.is_some() || !connecting || Instant::now() > deadline {
-                return checks_values;
+            if greeting.is_some() || !connecting || Instant::now() > deadline {
+                return greeting;
             }
             sleep(Duration::from_millis(10)).await;
         }
@@ -542,7 +558,7 @@ impl Service {
         values: &[driver::Values],
     ) -> Option<Vec<Option<String>>> {
         let instrument = &self.instruments[name];
-        if self.greeting(instrument).await != Some(true) {
+        if !self.greeting(instrument).await?.checks_values {
             return None;
         }
         let run = async {
@@ -671,7 +687,10 @@ impl Service {
         }
         let model = ratings.unwrap_or_default();
         instrument.view.lock().unwrap().ratings = model;
-        *instrument.checks_values.lock().unwrap() = Some(hello.checks_values);
+        *instrument.greeting.lock().unwrap() = Some(Greeting {
+            checks_values: hello.checks_values,
+            ratings: model,
+        });
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });
@@ -685,10 +704,12 @@ impl Service {
             Some(Answer::Failed(failed)) => return Err(failed.reason.into()),
             _ => return Err("the driver did not answer Connected".to_string().into()),
         };
-        let actual = info.ratings.map(Ratings::try_from).transpose()?;
+        // Trying again would not change the driver.
+        let actual = info.ratings.map(Ratings::try_from).transpose();
+        let actual = actual.map_err(ConnectError::Rejected)?;
         let mut view = instrument.view.lock().unwrap();
         view.connection = Connection::Connected;
-        view.ratings = actual.or(model);
+        view.ratings = actual.map(|actual| actual.or_model(model)).or(model);
         view.error = None;
         view.info = Some(Info {
             manufacturer: info.manufacturer,

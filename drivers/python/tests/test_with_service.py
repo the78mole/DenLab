@@ -140,15 +140,17 @@ def test_values_are_checked_without_setting_them(tmp_path, instrument, connected
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
     supply["limits"] = {"voltage": "50 V"}
+    # One driver only has `check`, the other one only the ratings.
     without = (
         "from denlab_drivers.driver import PowerSupply, main; from denlab_drivers.fnirsi_dps_150 import Dps150; "
-        "main(type('Without', (Dps150,), {'check': PowerSupply.check}))"
+        "main(type('Without', (Dps150,), {{'{0}': PowerSupply.{0}}}))"
     )
     setup["instruments"]["other"] = {
         **supply,
-        "driver": [sys.executable, "-c", without],
+        "driver": [sys.executable, "-c", without.format("check")],
         "connection": {"port": "socket://127.0.0.1:1"},
     }
+    supply["driver"] = [sys.executable, "-c", without.format("ratings")]
     setup["connections"] = {"a": ["supply.+", "dut.A"], "b": ["other.+", "dut.B"]}
     setup["connections"]["ground"] = ["supply.-", "other.-", "dut.GND"]
     file.write_text(json.dumps(setup))
@@ -190,9 +192,11 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
     lab = Lab(tmp_path, instrument.port, [sys.executable, str(variant)])
     try:
         ratings = lab.ok("status", "supply")["ratings"]
-        assert (ratings["max_volt"], ratings["max_watt"]) == (4.0, None)
+        assert (ratings["max_volt"], ratings["max_watt"]) == (4.0, 150.0)
         lab.ok("set", "supply", "--voltage", "4 V")
-        assert lab.run("set", "supply", "--voltage", "5 V").returncode == 4
+        result = lab.run("set", "supply", "--voltage", "5 V")
+        assert result.returncode == 4
+        assert "more than the 4 V of the instrument" in result.stdout + result.stderr
     finally:
         lab.run("stop")
 
