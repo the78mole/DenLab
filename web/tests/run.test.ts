@@ -9,6 +9,7 @@ const run = (values: Partial<TestRun>) =>
 // The command line says the same, see `TestRun::outcome` in the service.
 /** @relation(TST-014, scope=function) */
 test("the outcome in words", () => {
+  expect(run({ progress: "running", checks: [CHECK] })).toBe("Test is running");
   expect(run({ progress: "aborted", verdict: "failed" })).toBe("Aborted");
   expect(run({ verdict: "passed", checks: [CHECK] })).toBe("Passed");
   expect(run({ verdict: "failed", checks: [CHECK] })).toBe("Failed");

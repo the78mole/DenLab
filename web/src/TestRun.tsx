@@ -51,7 +51,7 @@ export function TestStatus({ run }: { run: TestRun }) {
     >
       <header>
         <p role="status">
-          <strong>{running ? "Test is running" : outcome(run)}</strong> {name}
+          <strong>{outcome(run)}</strong> {name}
           {running && `, step ${run.step} of ${run.steps}: ${run.step_name}`}
           {running && run.variant !== null && `, model ${run.variant}`}
         </p>

@@ -57,8 +57,9 @@ export const VERDICTS: Record<Verdict, string> = {
   not_evaluated: "Not evaluated",
 };
 
-/** What the test has shown, in the same words as the command line. */
+/** What the test has shown, once it is over in the same words as the command line. */
 export function outcome({ progress, verdict, checks }: TestRun): string {
+  if (progress === "running") return "Test is running";
   if (progress === "aborted") return "Aborted";
   if (verdict !== "not_evaluated") return VERDICTS[verdict];
   return checks.length === 0
