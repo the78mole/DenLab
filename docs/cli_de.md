@@ -323,7 +323,7 @@ denlab test run tests/board.yaml --junit result.xml --html result.html
 Build-Server lesen JUnit-XML. Ein abgebrochener Test ist dort ein Fehler (error),
 ein Wert aus einem Trockenlauf übersprungen (skipped). Die HTML-Datei ist für
 Menschen und braucht nichts weiter, sie lässt sich also archivieren. Eine Datei mit
-diesem Namen wird ersetzt. Die Weboberfläche bietet beide Berichte unter dem
+diesem Namen wird ersetzt, und gelöscht, wenn der Test nicht startet. Die Weboberfläche bietet beide Berichte unter dem
 Ergebnis des letzten Tests an.
 
 ![HTML-Bericht eines Tests mit zu hohem Strom](images/test-report.png)

@@ -82,12 +82,16 @@ fn junit(run: &TestRun) -> String {
         duration(run).as_secs_f64(),
     );
     let name = escaped(&run.name);
+    // An older service does not say it.
+    let timestamp = match run.started.as_str() {
+        "" => String::new(),
+        started => format!(" timestamp=\"{}\"", escaped(started)),
+    };
     let mut xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"DenLab\" {counts}>\n  \
-         <testsuite name=\"{name}\" timestamp=\"{}\" {counts}>\n    \
+         <testsuite name=\"{name}\"{timestamp} {counts}>\n    \
          <properties>\n      <property name=\"denlab\" value=\"{}\"/>\n    </properties>\n    \
          <testcase classname=\"{name}\" name=\"The test runs to its end\"",
-        escaped(&run.started),
         crate::VERSION,
     );
     match problems.is_empty() {

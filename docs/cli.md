@@ -310,7 +310,8 @@ denlab test run tests/board.yaml --junit result.xml --html result.html
 
 Build servers read JUnit XML. There, a test that was aborted is an error, and a
 value from a dry run is skipped. The HTML file is for people and needs nothing
-else, so it can be archived. A file with this name is replaced. The web UI offers
+else, so it can be archived. A file with this name is replaced,
+and deleted if the test does not start. The web UI offers
 both reports below the result of the last test.
 
 ![HTML report of a test with a current that is too high](images/test-report.png)

@@ -549,6 +549,20 @@ fn run_test(
     reports: Vec<(report::Format, &Path)>,
 ) -> Result<()> {
     let test = read_test(options, file)?;
+    if let [(_, one), (_, other)] = reports[..] {
+        if one == other {
+            return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+        }
+    }
+    // If the test does not start, nobody must take an old report for its result.
+    for (_, path) in &reports {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Failure(Exit::Other, format!("{}: {e}", path.display())));
+            }
+            _ => {}
+        }
+    }
     client.ensure(options)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

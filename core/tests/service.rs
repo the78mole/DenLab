@@ -721,6 +721,14 @@ fn test_compares_measurements_with_expected_values() {
     assert!(report.contains("failures=\"1\""), "{report}");
     let report = std::fs::read_to_string(html).unwrap();
     assert!(report.contains(">Failed<"), "{report}");
+    let output = lab.run(&["test", "run", test, "--junit", xml, "--html", xml]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    // A test that does not start leaves no old report.
+    lab.ok(&["on", "first"]);
+    let output = lab.run(&["test", "run", test, "--junit", xml]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(!std::path::Path::new(xml).exists());
+    lab.ok(&["off", "first"]);
 
     // Without a model, nothing can pass or fail. The setup says 5 Ohm.
     let dry = run(0, "", "550 mA");
