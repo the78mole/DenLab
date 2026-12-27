@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use denlab_core::mock::{self, Instrument};
@@ -27,6 +28,22 @@ const THREE: &str = "instruments:
   third: {class: PowerSupply, driver: simulated}
 ";
 
+/// A port for the service. The operating system must not choose it: it could
+/// give the same port to a driver of another test before the service starts. It
+/// chooses from 32768 on Linux and from 49152 on Windows and macOS.
+fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    for _ in 0..1000 {
+        // Other processes run tests at the same time.
+        let next = std::process::id().wrapping_mul(8) + NEXT.fetch_add(1, Ordering::Relaxed);
+        let port = 20_000 + (next % 12_000) as u16;
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port");
+}
+
 struct Lab {
     directory: tempfile::TempDir,
     port: u16,
@@ -36,9 +53,10 @@ impl Lab {
     fn new(setup: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("denlab.yaml"), setup).unwrap();
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        Self { directory, port }
+        Self {
+            directory,
+            port: free_port(),
+        }
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
