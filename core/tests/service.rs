@@ -474,10 +474,18 @@ fn recording_becomes_a_test() {
     let lab = Lab::new(&format!(
         "{ONE}connections: {{vin: [supply.+, dut.VIN], ground: [supply.-, dut.GND]}}\n"
     ));
-    lab.ok(&["record", "start"]);
+    let recording = lab.ok(&["record", "start"]);
     lab.switch_on(&["supply"]);
     lab.ok(&["off", "supply"]);
+    let id = recording["id"].as_str().unwrap();
+    let web_ui = || lab.get(&format!("/api/v1/recordings/{id}/test"));
+    assert!(web_ui().contains("still running"), "{}", web_ui());
     lab.ok(&["record", "stop"]);
+    assert!(
+        web_ui().contains(r#""name":"Recorded session""#),
+        "{}",
+        web_ui()
+    );
     lab.ok(&["stop"]);
     let file = lab.directory.path().join("test.yaml");
     let file = file.to_str().unwrap();
@@ -587,6 +595,7 @@ fn web_ui_reads_checks_and_writes_tests() {
     let text = std::fs::read_to_string(folder.join("both.yaml")).unwrap();
     assert!(text.contains("voltage: 13 V"), "{text}");
     // Somebody else has changed it since then.
+    std::fs::write(folder.join("both.yaml"), text + "# mine\n").unwrap();
     let answer = lab.send("PUT", "/api/v1/tests/both", &changed);
     assert!(answer.contains("changed by somebody else"), "{answer}");
     let answer = lab.get("/api/v1/tests/..%2Fdenlab");

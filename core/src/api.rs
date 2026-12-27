@@ -296,6 +296,9 @@ async fn recorded_test(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, Error> {
     let convert = move |service: &Service, _: &FilePath| {
+        if service.recording().is_some_and(|running| running.id == id) {
+            return Err(rejected("the recording is still running"));
+        }
         let file = recording::open(&recording::folder(&service.state_dir), &id)
             .map_err(|e| rejected(format!("the recording cannot be read: {e}")))?;
         let (test, notes) = session::to_test(file).map_err(rejected)?;

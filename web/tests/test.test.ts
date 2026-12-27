@@ -42,6 +42,9 @@ test("the settings at a time are those that the service sets", () => {
   expect(at(29)).toEqual([24, 0.8, false]);
   expect(settingsAt(RAMP, 15).rampUntil).toBe(20);
   expect(settingsAt(RAMP, 9).rampUntil).toBe(null);
+  const longer = { at: "22 s", current_limit: "1 A", transition: "linear" } as const;
+  const two = { ...RAMP, events: [...RAMP.events.slice(0, 4), longer] };
+  expect(settingsAt(two, 15).rampUntil).toBe(22);
   expect(settingsAt(undefined, 1)).toEqual({
     volt: null,
     ampere: null,
@@ -72,6 +75,8 @@ test("a change in a ramp is a point of the ramp", () => {
   const off = change(RAMP, 15, { output: false });
   expect(off.events[3]).toEqual({ at: "15 s", output: false });
   expect(settingsAt(off, 17.5).volt).toBe(21);
+  const both = change(off, 15, { voltage: "20 V" });
+  expect(settingsAt(both, 12.5).volt).toBe(16);
 });
 
 test("a ramp needs an earlier value", () => {

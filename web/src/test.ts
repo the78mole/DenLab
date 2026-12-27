@@ -103,7 +103,10 @@ export function settingsAt(signal: Signal | undefined, time: number): Settings {
     volt: volt.value,
     ampere: ampere.value,
     on: switched.at(-1)?.output ?? false,
-    rampUntil: volt.until ?? ampere.until,
+    rampUntil:
+      volt.until === null && ampere.until === null
+        ? null
+        : Math.max(volt.until ?? 0, ampere.until ?? 0),
   };
 }
 
@@ -124,7 +127,8 @@ export function canRamp(signal: Signal, event: Event): boolean {
 
 /**
  * The signal with new settings from this time on. In a ramp, the new event is
- * a point of the ramp, so that it does not become a step.
+ * a point of the ramp, so that it does not become a step. An event that already
+ * steps to a value keeps its transition, which counts for both values.
  *
  * @relation(TST-031, scope=function)
  */
@@ -139,11 +143,10 @@ export function change(
       settings[setting] !== undefined &&
       valueAt(signal.events, setting, time).until !== null,
   );
+  const steps = old?.voltage !== undefined || old?.current_limit !== undefined;
   const event: Event = {
-    ...(old ?? {
-      at: withUnit(time, "s"),
-      ...(inRamp && { transition: "linear" }),
-    }),
+    ...(old ?? { at: withUnit(time, "s") }),
+    ...(inRamp && !steps && { transition: "linear" }),
     ...settings,
   };
   const events = [...signal.events.filter((e) => e !== old), event];
