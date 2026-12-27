@@ -644,7 +644,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2667626526874dbb8e5e5fa0d44a9eed
 UID: TST-035
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Report invalid values while editing
 STATEMENT: >>>

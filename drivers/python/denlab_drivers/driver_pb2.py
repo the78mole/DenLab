@@ -24,47 +24,47 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0c\x64river.proto\x12\x10\x64\x65nlab.driver.v1\"\xfb\x03\n\x08ToDriver\x12\n\n\x02id\x18\x01 \x01(\x04\x12\x17\n\x0fservice_time_ns\x18\x02 \x01(\x04\x12,\n\x07welcome\x18\n \x01(\x0b\x32\x19.denlab.driver.v1.WelcomeH\x00\x12*\n\x06reject\x18\x0b \x01(\x0b\x32\x18.denlab.driver.v1.RejectH\x00\x12\x30\n\theartbeat\x18\x0c \x01(\x0b\x32\x1b.denlab.driver.v1.HeartbeatH\x00\x12&\n\x04stop\x18\r \x01(\x0b\x32\x16.denlab.driver.v1.StopH\x00\x12&\n\x04read\x18\x14 \x01(\x0b\x32\x16.denlab.driver.v1.ReadH\x00\x12$\n\x03set\x18\x15 \x01(\x0b\x32\x15.denlab.driver.v1.SetH\x00\x12/\n\tswitch_on\x18\x16 \x01(\x0b\x32\x1a.denlab.driver.v1.SwitchOnH\x00\x12\x31\n\nswitch_off\x18\x17 \x01(\x0b\x32\x1b.denlab.driver.v1.SwitchOffH\x00\x12,\n\x07release\x18\x18 \x01(\x0b\x32\x19.denlab.driver.v1.ReleaseH\x00\x12.\n\x08simulate\x18\x19 \x01(\x0b\x32\x1a.denlab.driver.v1.SimulateH\x00\x42\x06\n\x04\x62ody\"\x82\x02\n\tToService\x12\x10\n\x08reply_to\x18\x01 \x01(\x04\x12\x17\n\x0fservice_time_ns\x18\x02 \x01(\x04\x12(\n\x05hello\x18\n \x01(\x0b\x32\x17.denlab.driver.v1.HelloH\x00\x12\x30\n\tconnected\x18\x0b \x01(\x0b\x32\x1b.denlab.driver.v1.ConnectedH\x00\x12*\n\x06\x66\x61iled\x18\x0c \x01(\x0b\x32\x18.denlab.driver.v1.FailedH\x00\x12:\n\x0cpower_supply\x18\x14 \x01(\x0b\x32\".denlab.driver.v1.PowerSupplyStateH\x00\x42\x06\n\x04\x62ody\";\n\x05Hello\x12\x18\n\x10protocol_version\x18\x01 \x01(\r\x12\x18\n\x10instrument_class\x18\x02 \x01(\t\"\'\n\x07Welcome\x12\x1c\n\x14heartbeat_timeout_ms\x18\x01 \x01(\r\"\x18\n\x06Reject\x12\x0e\n\x06reason\x18\x01 \x01(\t\"\x0b\n\tHeartbeat\"\x06\n\x04Stop\"`\n\tConnected\x12\x14\n\x0cmanufacturer\x18\x01 \x01(\t\x12\r\n\x05model\x18\x02 \x01(\t\x12\x15\n\rserial_number\x18\x03 \x01(\t\x12\x17\n\x0foutput_stays_on\x18\x04 \x01(\x08\"1\n\x06\x46\x61iled\x12\x0e\n\x06reason\x18\x01 \x01(\t\x12\x17\n\x0f\x63onnection_lost\x18\x02 \x01(\x08\"\x06\n\x04Read\"A\n\x03Set\x12\x11\n\x04volt\x18\x01 \x01(\x01H\x00\x88\x01\x01\x12\x13\n\x06\x61mpere\x18\x02 \x01(\x01H\x01\x88\x01\x01\x42\x07\n\x05_voltB\t\n\x07_ampere\"\xa0\x01\n\x08SwitchOn\x12\x10\n\x08set_volt\x18\x01 \x01(\x01\x12\x12\n\nset_ampere\x18\x02 \x01(\x01\x12\x15\n\x08ovp_volt\x18\x03 \x01(\x01H\x00\x88\x01\x01\x12\x17\n\nocp_ampere\x18\x04 \x01(\x01H\x01\x88\x01\x01\x12\x15\n\x08opp_watt\x18\x05 \x01(\x01H\x02\x88\x01\x01\x42\x0b\n\t_ovp_voltB\r\n\x0b_ocp_ampereB\x0b\n\t_opp_watt\"\x0b\n\tSwitchOff\"\t\n\x07Release\".\n\x08Simulate\x12\x15\n\x08load_ohm\x18\x01 \x01(\x01H\x00\x88\x01\x01\x42\x0b\n\t_load_ohm\"\xe3\x01\n\x10PowerSupplyState\x12\x11\n\toutput_on\x18\x01 \x01(\x08\x12\x10\n\x08set_volt\x18\x02 \x01(\x01\x12\x12\n\nset_ampere\x18\x03 \x01(\x01\x12\x0c\n\x04volt\x18\x04 \x01(\x01\x12\x0e\n\x06\x61mpere\x18\x05 \x01(\x01\x12\x30\n\nregulation\x18\x06 \x01(\x0e\x32\x1c.denlab.driver.v1.Regulation\x12-\n\x07tripped\x18\x07 \x01(\x0e\x32\x1c.denlab.driver.v1.Protection\x12\x17\n\x0f\x63ontrols_locked\x18\x08 \x01(\x08*j\n\nRegulation\x12\x1a\n\x16REGULATION_UNSPECIFIED\x10\x00\x12\x1f\n\x1bREGULATION_CONSTANT_VOLTAGE\x10\x01\x12\x1f\n\x1bREGULATION_CONSTANT_CURRENT\x10\x02*\xb4\x01\n\nProtection\x12\x1a\n\x16PROTECTION_UNSPECIFIED\x10\x00\x12\x1b\n\x17PROTECTION_OVER_VOLTAGE\x10\x01\x12\x1b\n\x17PROTECTION_OVER_CURRENT\x10\x02\x12\x19\n\x15PROTECTION_OVER_POWER\x10\x03\x12\x1f\n\x1bPROTECTION_OVER_TEMPERATURE\x10\x04\x12\x14\n\x10PROTECTION_OTHER\x10\x05\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0c\x64river.proto\x12\x10\x64\x65nlab.driver.v1\"\xfb\x03\n\x08ToDriver\x12\n\n\x02id\x18\x01 \x01(\x04\x12\x17\n\x0fservice_time_ns\x18\x02 \x01(\x04\x12,\n\x07welcome\x18\n \x01(\x0b\x32\x19.denlab.driver.v1.WelcomeH\x00\x12*\n\x06reject\x18\x0b \x01(\x0b\x32\x18.denlab.driver.v1.RejectH\x00\x12\x30\n\theartbeat\x18\x0c \x01(\x0b\x32\x1b.denlab.driver.v1.HeartbeatH\x00\x12&\n\x04stop\x18\r \x01(\x0b\x32\x16.denlab.driver.v1.StopH\x00\x12&\n\x04read\x18\x14 \x01(\x0b\x32\x16.denlab.driver.v1.ReadH\x00\x12$\n\x03set\x18\x15 \x01(\x0b\x32\x15.denlab.driver.v1.SetH\x00\x12/\n\tswitch_on\x18\x16 \x01(\x0b\x32\x1a.denlab.driver.v1.SwitchOnH\x00\x12\x31\n\nswitch_off\x18\x17 \x01(\x0b\x32\x1b.denlab.driver.v1.SwitchOffH\x00\x12,\n\x07release\x18\x18 \x01(\x0b\x32\x19.denlab.driver.v1.ReleaseH\x00\x12.\n\x08simulate\x18\x19 \x01(\x0b\x32\x1a.denlab.driver.v1.SimulateH\x00\x42\x06\n\x04\x62ody\"\x82\x02\n\tToService\x12\x10\n\x08reply_to\x18\x01 \x01(\x04\x12\x17\n\x0fservice_time_ns\x18\x02 \x01(\x04\x12(\n\x05hello\x18\n \x01(\x0b\x32\x17.denlab.driver.v1.HelloH\x00\x12\x30\n\tconnected\x18\x0b \x01(\x0b\x32\x1b.denlab.driver.v1.ConnectedH\x00\x12*\n\x06\x66\x61iled\x18\x0c \x01(\x0b\x32\x18.denlab.driver.v1.FailedH\x00\x12:\n\x0cpower_supply\x18\x14 \x01(\x0b\x32\".denlab.driver.v1.PowerSupplyStateH\x00\x42\x06\n\x04\x62ody\"R\n\x05Hello\x12\x18\n\x10protocol_version\x18\x01 \x01(\r\x12\x18\n\x10instrument_class\x18\x02 \x01(\t\x12\x15\n\rchecks_values\x18\x03 \x01(\x08\"\'\n\x07Welcome\x12\x1c\n\x14heartbeat_timeout_ms\x18\x01 \x01(\r\"\x18\n\x06Reject\x12\x0e\n\x06reason\x18\x01 \x01(\t\"\x0b\n\tHeartbeat\"\x06\n\x04Stop\"`\n\tConnected\x12\x14\n\x0cmanufacturer\x18\x01 \x01(\t\x12\r\n\x05model\x18\x02 \x01(\t\x12\x15\n\rserial_number\x18\x03 \x01(\t\x12\x17\n\x0foutput_stays_on\x18\x04 \x01(\x08\"1\n\x06\x46\x61iled\x12\x0e\n\x06reason\x18\x01 \x01(\t\x12\x17\n\x0f\x63onnection_lost\x18\x02 \x01(\x08\"\x06\n\x04Read\"A\n\x03Set\x12\x11\n\x04volt\x18\x01 \x01(\x01H\x00\x88\x01\x01\x12\x13\n\x06\x61mpere\x18\x02 \x01(\x01H\x01\x88\x01\x01\x42\x07\n\x05_voltB\t\n\x07_ampere\"\xa0\x01\n\x08SwitchOn\x12\x10\n\x08set_volt\x18\x01 \x01(\x01\x12\x12\n\nset_ampere\x18\x02 \x01(\x01\x12\x15\n\x08ovp_volt\x18\x03 \x01(\x01H\x00\x88\x01\x01\x12\x17\n\nocp_ampere\x18\x04 \x01(\x01H\x01\x88\x01\x01\x12\x15\n\x08opp_watt\x18\x05 \x01(\x01H\x02\x88\x01\x01\x42\x0b\n\t_ovp_voltB\r\n\x0b_ocp_ampereB\x0b\n\t_opp_watt\"\x0b\n\tSwitchOff\"\t\n\x07Release\".\n\x08Simulate\x12\x15\n\x08load_ohm\x18\x01 \x01(\x01H\x00\x88\x01\x01\x42\x0b\n\t_load_ohm\"\xe3\x01\n\x10PowerSupplyState\x12\x11\n\toutput_on\x18\x01 \x01(\x08\x12\x10\n\x08set_volt\x18\x02 \x01(\x01\x12\x12\n\nset_ampere\x18\x03 \x01(\x01\x12\x0c\n\x04volt\x18\x04 \x01(\x01\x12\x0e\n\x06\x61mpere\x18\x05 \x01(\x01\x12\x30\n\nregulation\x18\x06 \x01(\x0e\x32\x1c.denlab.driver.v1.Regulation\x12-\n\x07tripped\x18\x07 \x01(\x0e\x32\x1c.denlab.driver.v1.Protection\x12\x17\n\x0f\x63ontrols_locked\x18\x08 \x01(\x08*j\n\nRegulation\x12\x1a\n\x16REGULATION_UNSPECIFIED\x10\x00\x12\x1f\n\x1bREGULATION_CONSTANT_VOLTAGE\x10\x01\x12\x1f\n\x1bREGULATION_CONSTANT_CURRENT\x10\x02*\xb4\x01\n\nProtection\x12\x1a\n\x16PROTECTION_UNSPECIFIED\x10\x00\x12\x1b\n\x17PROTECTION_OVER_VOLTAGE\x10\x01\x12\x1b\n\x17PROTECTION_OVER_CURRENT\x10\x02\x12\x19\n\x15PROTECTION_OVER_POWER\x10\x03\x12\x1f\n\x1bPROTECTION_OVER_TEMPERATURE\x10\x04\x12\x14\n\x10PROTECTION_OTHER\x10\x05\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'driver_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_REGULATION']._serialized_start=1643
-  _globals['_REGULATION']._serialized_end=1749
-  _globals['_PROTECTION']._serialized_start=1752
-  _globals['_PROTECTION']._serialized_end=1932
+  _globals['_REGULATION']._serialized_start=1666
+  _globals['_REGULATION']._serialized_end=1772
+  _globals['_PROTECTION']._serialized_start=1775
+  _globals['_PROTECTION']._serialized_end=1955
   _globals['_TODRIVER']._serialized_start=35
   _globals['_TODRIVER']._serialized_end=542
   _globals['_TOSERVICE']._serialized_start=545
   _globals['_TOSERVICE']._serialized_end=803
   _globals['_HELLO']._serialized_start=805
-  _globals['_HELLO']._serialized_end=864
-  _globals['_WELCOME']._serialized_start=866
-  _globals['_WELCOME']._serialized_end=905
-  _globals['_REJECT']._serialized_start=907
-  _globals['_REJECT']._serialized_end=931
-  _globals['_HEARTBEAT']._serialized_start=933
-  _globals['_HEARTBEAT']._serialized_end=944
-  _globals['_STOP']._serialized_start=946
-  _globals['_STOP']._serialized_end=952
-  _globals['_CONNECTED']._serialized_start=954
-  _globals['_CONNECTED']._serialized_end=1050
-  _globals['_FAILED']._serialized_start=1052
-  _globals['_FAILED']._serialized_end=1101
-  _globals['_READ']._serialized_start=1103
-  _globals['_READ']._serialized_end=1109
-  _globals['_SET']._serialized_start=1111
-  _globals['_SET']._serialized_end=1176
-  _globals['_SWITCHON']._serialized_start=1179
-  _globals['_SWITCHON']._serialized_end=1339
-  _globals['_SWITCHOFF']._serialized_start=1341
-  _globals['_SWITCHOFF']._serialized_end=1352
-  _globals['_RELEASE']._serialized_start=1354
-  _globals['_RELEASE']._serialized_end=1363
-  _globals['_SIMULATE']._serialized_start=1365
-  _globals['_SIMULATE']._serialized_end=1411
-  _globals['_POWERSUPPLYSTATE']._serialized_start=1414
-  _globals['_POWERSUPPLYSTATE']._serialized_end=1641
+  _globals['_HELLO']._serialized_end=887
+  _globals['_WELCOME']._serialized_start=889
+  _globals['_WELCOME']._serialized_end=928
+  _globals['_REJECT']._serialized_start=930
+  _globals['_REJECT']._serialized_end=954
+  _globals['_HEARTBEAT']._serialized_start=956
+  _globals['_HEARTBEAT']._serialized_end=967
+  _globals['_STOP']._serialized_start=969
+  _globals['_STOP']._serialized_end=975
+  _globals['_CONNECTED']._serialized_start=977
+  _globals['_CONNECTED']._serialized_end=1073
+  _globals['_FAILED']._serialized_start=1075
+  _globals['_FAILED']._serialized_end=1124
+  _globals['_READ']._serialized_start=1126
+  _globals['_READ']._serialized_end=1132
+  _globals['_SET']._serialized_start=1134
+  _globals['_SET']._serialized_end=1199
+  _globals['_SWITCHON']._serialized_start=1202
+  _globals['_SWITCHON']._serialized_end=1362
+  _globals['_SWITCHOFF']._serialized_start=1364
+  _globals['_SWITCHOFF']._serialized_end=1375
+  _globals['_RELEASE']._serialized_start=1377
+  _globals['_RELEASE']._serialized_end=1386
+  _globals['_SIMULATE']._serialized_start=1388
+  _globals['_SIMULATE']._serialized_end=1434
+  _globals['_POWERSUPPLYSTATE']._serialized_start=1437
+  _globals['_POWERSUPPLYSTATE']._serialized_end=1664
 # @@protoc_insertion_point(module_scope)

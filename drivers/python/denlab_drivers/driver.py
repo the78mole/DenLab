@@ -103,6 +103,16 @@ class PowerSupply:
         #: longer than some milliseconds should then give up with Refused.
         self.hurry: Callable[[], bool] = lambda: False
 
+    def check(self, volt: float | None, ampere: float | None) -> None:
+        """Raises :class:`Refused` if the instrument would not accept these set
+        values. This is recommended, but not every driver can do it.
+
+        It runs without :meth:`connect` and must not use the instrument.
+
+        @relation(INS-013, scope=function)
+        """
+        raise NotImplementedError
+
     def connect(self) -> Info:
         """Opens the connection without changing anything on the instrument."""
         raise NotImplementedError
@@ -318,7 +328,11 @@ class Runner:
     def run(self) -> int:
         zmq, pb = self.zmq, self.pb
         self.service.connect(os.environ["DENLAB_DRIVER_ENDPOINT"])
-        hello = pb.Hello(protocol_version=PROTOCOL_VERSION, instrument_class="PowerSupply")
+        hello = pb.Hello(
+            protocol_version=PROTOCOL_VERSION,
+            instrument_class="PowerSupply",
+            checks_values=type(self.driver).check is not PowerSupply.check,
+        )
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)
@@ -388,15 +402,31 @@ def switch_off(driver_class: type[PowerSupply], config: Config) -> str | None:
         return str(error)
 
 
+def check(driver: PowerSupply, values: list[dict[str, float]]) -> list[str | None]:
+    """Says for each of the set values why it is not valid."""
+
+    def reason(volt: float | None = None, ampere: float | None = None) -> str | None:
+        try:
+            driver.check(volt, ampere)
+        except Refused as error:
+            return str(error)
+        return None
+
+    return [reason(**each) for each in values]
+
+
 def main(driver_class: type[PowerSupply]) -> None:
     """Runs a driver as a program, see ``docs/driver-protocol.md``.
 
     @relation(SAF-010, scope=function)
     """
     mode = sys.argv[-1]
-    if mode not in ("run", "switch-off"):
-        sys.exit("Usage: run | switch-off. The service of DenLab starts the drivers.")
+    if mode not in ("run", "switch-off", "check"):
+        sys.exit("Usage: run | switch-off | check. The service of DenLab starts the drivers.")
     config = Config.from_environment(mode == "switch-off")
+    if mode == "check":
+        print(json.dumps(check(driver_class(config), json.load(sys.stdin))))
+        return
     if mode == "switch-off":
         deadline = time.monotonic() + RETRY
         while (reason := switch_off(driver_class, config)) is not None:

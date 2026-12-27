@@ -606,6 +606,11 @@ fn web_ui_reads_checks_and_writes_tests() {
     let checked = json(lab.send("POST", "/api/v1/test/check", test));
     let problem = checked["problem"].as_str().unwrap();
     assert!(problem.contains("above the limit of 12 V"), "{problem}");
+    // @relation(INS-013, scope=line)
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "11 V".into();
+    let checked = json(lab.send("POST", "/api/v1/test/check", test));
+    assert_eq!(checked, json!({"problem": null, "unchecked": []}));
+    test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "13 V".into();
     // It can be saved and changed later, but it does not run.
     let changed = json!({"version": stored["version"], "test": stored["test"]});
     let answer = json(lab.send("PUT", "/api/v1/tests/both", &changed));
@@ -1128,6 +1133,7 @@ fn driver_with_another_protocol_version_is_rejected() {
                 body: Some(pb::to_service::Body::Hello(pb::Hello {
                     protocol_version: 99,
                     instrument_class: "PowerSupply".into(),
+                    ..Default::default()
                 })),
                 ..Default::default()
             };

@@ -32,6 +32,13 @@ The service adds one more argument:
   output is off. This must work without the service, and also after the driver
   itself was ended in the middle of its work. It is the last resort, so try
   again for about 2 seconds if it fails. The service ends it after 5 seconds.
+- `check`: only if the driver sets `checks_values` in `Hello`, which is
+  recommended. It says whether set values are valid, for example while somebody
+  edits a test. Read a list such as `[{"volt": 12.0, "ampere": 1.0}]` from the
+  standard input, where values that are not set are missing. Write a list with a
+  reason in English for every entry that is not valid, and `null` for the others,
+  as JSON to the standard output. Do not open the connection to the instrument:
+  it may be missing or in use. The service waits 5 seconds.
 
 | Variable | Content |
 | --- | --- |

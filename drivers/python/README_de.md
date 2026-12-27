@@ -41,6 +41,10 @@ Gut zu wissen:
 - Hat eine Schutzfunktion ausgelöst, schützt das Gerät von sich aus erst wieder,
   wenn das zurückgesetzt ist. Der Treiber sorgt dafür und verweigert sonst das
   Einschalten. Wie sich die Tasten am Gerät verhalten, ist nicht geprüft.
+- Das Gerät übernimmt jeden Sollwert, sogar 40 V. Der Treiber lehnt deshalb mehr
+  ab, als das Gerät nach eigener Angabe erreichen kann. Mit einer
+  USB-C-Versorgung von 20 V sind das etwa 19,8 V. Beim Bearbeiten eines Tests
+  prüft der Treiber nur 30 V und 5,1 A, weil er dann nicht das Gerät fragt.
 - Das Protokoll stammt aus
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.

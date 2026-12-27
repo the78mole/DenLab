@@ -10,6 +10,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::driver::Values;
 use crate::setup::{place, stated, Limits, Setup};
 use crate::units::{Ampere, Ohm, Second, Volt};
 
@@ -238,6 +239,42 @@ impl Test {
         Ok(())
     }
 
+    /// The different set values of every instrument, with the place in the test.
+    /// Both ends of a ramp can be valid and the values between them not, for
+    /// example because of the power, so there are some of them too.
+    pub fn values<'a>(&self, setup: &'a Setup) -> BTreeMap<&'a str, Vec<(String, Values)>> {
+        let mut values: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for step in &self.steps {
+            for (name, signal) in &step.signals {
+                let Ok(instrument) = signal.instrument(setup) else {
+                    continue;
+                };
+                let all = values.entry(instrument).or_default();
+                let (mut last, mut before) = (0.0, None);
+                for event in &signal.events {
+                    for part in 1..=PARTS {
+                        let at = match part {
+                            // Calculated, it could be just before the event.
+                            PARTS => event.at,
+                            _ => {
+                                let part = part as f64 / PARTS as f64;
+                                Second(last + (event.at.0 - last) * part)
+                            }
+                        };
+                        let Settings { volt, ampere, .. } = signal.settings(at.0);
+                        if before.replace((volt, ampere)) != Some((volt, ampere)) {
+                            let place =
+                                format!("step \"{}\": signal \"{name}\": at {at}", step.name);
+                            all.push((place, Values { volt, ampere }));
+                        }
+                    }
+                    last = event.at.0;
+                }
+            }
+        }
+        values
+    }
+
     /// As YAML, with `notes` as comments at the beginning.
     pub fn yaml(&self, notes: &[String]) -> String {
         let comment = |note: &String| format!("# {}\n", note.replace(['\n', '\r'], " "));
@@ -299,6 +336,10 @@ impl Step {
             .map(|model| model.resistance.0)
     }
 }
+
+/// Into so many parts, the time between two events is divided to find the values
+/// of a ramp.
+const PARTS: usize = 20;
 
 impl Expected {
     fn check(&self, step: &Step) -> Result<(), String> {
@@ -517,6 +558,10 @@ connections:
     }
 
     fn checked(signals: &[(&str, Signal)]) -> Result<(), String> {
+        test(signals).check(&Setup::parse(SETUP).unwrap())
+    }
+
+    fn test(signals: &[(&str, Signal)]) -> Test {
         let signals = signals.iter().map(|(n, s)| (n.to_string(), s.clone()));
         Test {
             name: "Test".into(),
@@ -528,7 +573,6 @@ connections:
                 model: None,
             }],
         }
-        .check(&Setup::parse(SETUP).unwrap())
     }
 
     const RAMP: &str = "{at: 0 s, voltage: 12 V, current_limit: 500 mA, output: true},
@@ -577,6 +621,41 @@ connections:
         assert_eq!(signal.instrument(&setup), Ok("spare"));
         (signal.hi, signal.lo) = ("dut.GND".into(), "dut.VIN".into());
         assert!(signal.instrument(&setup).is_err());
+    }
+
+    /// @relation(TST-035, scope=function)
+    #[test]
+    fn values_of_a_ramp_are_checked_too() {
+        // The current changes while the voltage rises.
+        let events = "{at: 0 s, voltage: 10 V, current_limit: 2 A}, \
+            {at: 5 s, current_limit: 1 A}, {at: 10 s, voltage: 20 V, transition: linear}, \
+            {at: 20 s, output: false}";
+        let setup = Setup::parse(SETUP).unwrap();
+        let test = test(&[("a", signal(events))]);
+        let values = &test.values(&setup)["main"];
+        let at = |time: &str| {
+            let end = format!(": at {time}");
+            let (_, values) = values.iter().find(|(place, _)| place.ends_with(&end))?;
+            Some((values.volt?, values.ampere?))
+        };
+        assert_eq!(at("0 s"), Some((10.0, 2.0)));
+        assert_eq!(at("2.5 s"), Some((12.5, 2.0)));
+        assert_eq!(at("5 s"), Some((15.0, 1.0)));
+        assert_eq!(at("7.5 s"), Some((17.5, 1.0)));
+        assert_eq!(at("10 s"), Some((20.0, 1.0)));
+        // Nothing changes after that.
+        assert_eq!(values.len(), 1 + 20 + 20);
+    }
+
+    /// @relation(TST-035, scope=function)
+    #[test]
+    fn values_of_the_last_event_are_always_checked() {
+        // 0.2 + (0.9 - 0.2) is less than 0.9.
+        let events = "{at: 0.2 s, voltage: 10 V, current_limit: 1 A}, \
+            {at: 0.9 s, voltage: 20 V}";
+        let setup = Setup::parse(SETUP).unwrap();
+        let values = &test(&[("a", signal(events))]).values(&setup)["main"];
+        assert_eq!(values.last().unwrap().1.volt, Some(20.0));
     }
 
     #[test]

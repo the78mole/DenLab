@@ -52,6 +52,15 @@ pub struct Config {
     pub connection: Option<Connection>,
 }
 
+/// Set values that are checked together.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Values {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ampere: Option<f64>,
+}
+
 /// Why a driver could not carry out a request.
 #[derive(Debug)]
 pub enum Failure {
@@ -70,6 +79,14 @@ pub trait PowerSupply: Sized + Send + 'static {
     /// Resolution of the set values in volts and amperes. Values read back may
     /// differ by half of it.
     const RESOLUTION: (f64, f64);
+    /// Whether `check` is implemented. That is recommended (INS-013).
+    const CHECKS_VALUES: bool = false;
+
+    /// Says why the instrument would not accept set values. This works without
+    /// the instrument, so it has no access to one.
+    fn check(_config: &Config, _values: Values) -> Result<(), String> {
+        Ok(())
+    }
 
     /// Opens the connection. This must not change anything on the instrument.
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
@@ -227,7 +244,8 @@ fn failed(failure: Failure) -> Answer {
 }
 
 /// Runs a driver as a program: `run` connects to the service, `switch-off` is
-/// the switch-off function, which needs neither the service nor the driver.
+/// the switch-off function, which needs neither the service nor the driver, and
+/// `check` checks set values without the instrument.
 ///
 /// @relation(SAF-010, scope=function)
 pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
@@ -241,6 +259,9 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if mode == "check" {
+        return check_all::<T>(&config);
+    }
     if mode == "switch-off" {
         let started = Instant::now();
         loop {
@@ -273,6 +294,26 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
     }
 }
 
+/// Reads a list of set values and writes for each why it is not valid, or null.
+///
+/// @relation(INS-013, scope=function)
+fn check_all<T: PowerSupply>(config: &Config) -> ExitCode {
+    let values: Vec<Values> = match serde_json::from_reader(std::io::stdin()) {
+        Ok(values) if T::CHECKS_VALUES => values,
+        Ok(_) => return ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("{}: {error}", config.name);
+            return ExitCode::FAILURE;
+        }
+    };
+    let reasons: Vec<_> = values
+        .into_iter()
+        .map(|values| T::check(config, values).err())
+        .collect();
+    println!("{}", serde_json::json!(reasons));
+    ExitCode::SUCCESS
+}
+
 /// One attempt, with a connection of its own.
 fn switch_off<T: PowerSupply>(config: &Config) -> Outcome<()> {
     let (mut device, _) = T::connect(config)?;
@@ -297,6 +338,7 @@ async fn run<T: PowerSupply>(
         body: Some(Answer::Hello(pb::Hello {
             protocol_version: pb::VERSION,
             instrument_class: class.to_string(),
+            checks_values: T::CHECKS_VALUES,
         })),
     };
     socket.send(hello.encode_to_vec().into()).await?;

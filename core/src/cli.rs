@@ -133,7 +133,7 @@ enum Command {
     #[command(hide = true)]
     Driver {
         name: String,
-        #[arg(value_parser = ["run", "switch-off"])]
+        #[arg(value_parser = ["run", "switch-off", "check"])]
         mode: String,
     },
 }
