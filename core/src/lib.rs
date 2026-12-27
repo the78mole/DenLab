@@ -11,7 +11,9 @@ pub mod driver;
 pub mod mock;
 pub mod recording;
 pub mod service;
+pub mod session;
 pub mod setup;
+pub mod test_file;
 pub mod units;
 pub mod web;
 

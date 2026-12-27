@@ -517,7 +517,7 @@ fn entry(path: &Path) -> io::Result<Entry> {
     })
 }
 
-fn header(reader: &mut impl BufRead) -> io::Result<Value> {
+pub(crate) fn header(reader: &mut impl BufRead) -> io::Result<Value> {
     let invalid = |reason: String| io::Error::new(io::ErrorKind::InvalidData, reason);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -597,7 +597,7 @@ pub fn export(recording: File, format: Format, out: &mut impl Write) -> io::Resu
 
 /// The lines after the header. An incomplete one at the end is left out: it is
 /// just being written, or the service was ended in the middle of it.
-struct Lines(BufReader<File>);
+pub(crate) struct Lines(pub(crate) BufReader<File>);
 
 impl Iterator for Lines {
     type Item = io::Result<Value>;

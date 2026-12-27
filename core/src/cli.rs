@@ -17,7 +17,9 @@ use serde_json::Value;
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
 use crate::recording::{self, Format, Running};
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
+use crate::session;
 use crate::setup::{self, Class, SetupFile};
+use crate::test_file::{self, Test};
 use crate::units::{Ampere, Volt, Watt};
 
 const DEFAULT_PORT: &str = "7370";
@@ -117,6 +119,9 @@ enum Command {
     /// Record the measurements of all instruments and what is done
     #[command(subcommand)]
     Record(Record),
+    /// Work with test files
+    #[command(subcommand)]
+    Test(TestCommand),
     /// Check the setup file
     Check,
     /// Show the JSON Schema of the setup file
@@ -149,6 +154,22 @@ enum Record {
         #[arg(long, short, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum TestCommand {
+    /// Make a test of a recording, to change it afterwards
+    FromRecording {
+        /// ID as "denlab record list" shows it, otherwise the newest one
+        id: Option<String>,
+        /// New file, otherwise the output of this command
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Check a test file with the setup. Switches nothing.
+    Check { file: PathBuf },
+    /// Show the JSON Schema of the test file
+    Schema,
 }
 
 pub fn main() -> ExitCode {
@@ -202,6 +223,7 @@ fn run(cli: &Cli) -> Result<()> {
             );
         }
         Command::Record(command) => record(options, &client, command)?,
+        Command::Test(command) => test(options, command)?,
         Command::Stop => stop(options, &client)?,
         Command::AllOff => {
             // Whatever the setup in this folder is: all outputs off.
@@ -386,26 +408,74 @@ fn record(options: &Options, client: &Client, command: &Record) -> Result<()> {
             });
         }
         Record::Export { id, format, output } => {
-            let id = match id {
-                Some(id) => id.clone(),
-                None => match recording::list(&folder).map_err(unreadable)?.first() {
-                    Some(newest) => newest.id.clone(),
-                    None => return Err(Failure::new(Exit::Other, "there is no recording")),
-                },
-            };
-            let file = recording::open(&folder, &id).map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => {
-                    let message = format!("there is no recording \"{id}\"");
-                    Failure(Exit::Usage, message)
-                }
-                _ => unreadable(error),
-            })?;
+            let file = open_recording(id.as_deref())?;
             let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
             let format = format.unwrap_or(match output.as_ref().is_some_and(is_json) {
                 true => Format::Json,
                 false => Format::Csv,
             });
             export(file, format, output.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
+/// Opens the recording with this ID, or the newest one.
+fn open_recording(id: Option<&str>) -> Result<File> {
+    let folder = recording::folder(&state_dir()?);
+    let unreadable = |e| Failure(Exit::Other, format!("{}: {e}", folder.display()));
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => match recording::list(&folder).map_err(unreadable)?.first() {
+            Some(newest) => newest.id.clone(),
+            None => return Err(Failure::new(Exit::Other, "there is no recording")),
+        },
+    };
+    recording::open(&folder, &id).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            let message = format!("there is no recording \"{id}\"");
+            Failure(Exit::Usage, message)
+        }
+        _ => unreadable(error),
+    })
+}
+
+/// Works without the service, so nothing can be switched.
+///
+/// @relation(TST-005, scope=function)
+fn test(options: &Options, command: &TestCommand) -> Result<()> {
+    match command {
+        TestCommand::Schema => print!("{}", test_file::schema()),
+        TestCommand::Check { file } => {
+            let setup = read_setup(&setup_path(options))?.setup;
+            let test = Test::read(file).map_err(|e| Failure(Exit::Setup, e))?;
+            test.check(&setup)
+                .map_err(|e| Failure(Exit::Setup, format!("{}: {e}", file.display())))?;
+            let steps: Vec<_> = test.steps.iter().map(|step| &step.name).collect();
+            show(
+                options,
+                &serde_json::json!({ "valid": true, "steps": steps }),
+                || println!("{} is valid with this setup", file.display()),
+            );
+        }
+        TestCommand::FromRecording { id, output } => {
+            let (test, notes) = session::to_test(open_recording(id.as_deref())?)
+                .map_err(|e| Failure(Exit::Other, e))?;
+            for note in &notes {
+                eprintln!("Note: {note}");
+            }
+            let is_json = |path: &PathBuf| path.extension().is_some_and(|e| e == "json");
+            let text = match options.json || output.as_ref().is_some_and(is_json) {
+                true => serde_json::to_string_pretty(&test).expect("a test is valid JSON") + "\n",
+                false => test.yaml(&notes),
+            };
+            match output {
+                None => print!("{text}"),
+                // Never overwrites a test that was changed by hand.
+                Some(path) => File::create_new(path)
+                    .and_then(|mut file| file.write_all(text.as_bytes()))
+                    .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?,
+            }
         }
     }
     Ok(())

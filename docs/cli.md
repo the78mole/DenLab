@@ -35,6 +35,9 @@ denlab stop
 | `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
 | `denlab record list` | shows all recordings |
 | `denlab record export [ID] -o FILE` | writes a recording as CSV or JSON, the newest one without `ID` |
+| `denlab test from-recording [ID] -o FILE` | makes a [test](#test-file) of a recording |
+| `denlab test check FILE` | checks a test file with the setup |
+| `denlab test schema` | shows the JSON Schema of the test file |
 | `denlab check` | checks the setup file |
 | `denlab schema` | shows the JSON Schema of the setup file |
 | `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
@@ -113,7 +116,7 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 0 | carried out, for a set value or a switch: confirmed by the instrument |
 | 1 | other error |
 | 2 | wrong call, value without a unit or unknown instrument |
-| 3 | the setup file is missing or not valid |
+| 3 | the setup file or the test file is missing or not valid |
 | 4 | rejected by DenLab, for example because of a limit |
 | 5 | not carried out by the instrument, or its state is unknown |
 | 6 | the service does not start, does not answer or runs with another setup |
@@ -176,6 +179,50 @@ instrument to use, with exactly one of these:
 
 The power is checked as set voltage times set current, the highest power that
 the values allow. A changed file applies after `denlab stop`.
+
+## Test file
+
+> [!NOTE]
+> DenLab can check tests, but not run them yet. The format may still change.
+
+A test describes signals at the terminals of the device under test, not commands
+for an instrument. It is YAML or JSON, described by
+[`schema/test.schema.json`](../schema/test.schema.json):
+
+```yaml
+name: Relay board, power-up
+steps:
+  - name: Input voltage rises
+    duration: 30 s
+    signals:
+      input:
+        type: dc_supply
+        hi: dut.VIN
+        lo: dut.GND
+        events:
+          - {at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}
+          - {at: 10 s, voltage: 12 V}
+          - {at: 20 s, voltage: 24 V, transition: linear}
+          - {at: 25 s, output: false}
+```
+
+- **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
+  STD (IEEE 1641). DenLab finds the instrument through the `connections` of the
+  setup. If several can provide the signal, `instrument: NAME` chooses one.
+- **Events:** each states what changes at its time, everything else stays as it
+  is. With `transition: linear`, voltage and current limit change evenly from
+  the last event that states them. In the example, the voltage rises from 12 V at
+  10 s to 24 V at 20 s.
+- **Steps** begin with all outputs off, and all are switched off at their end.
+
+`denlab test check` also checks the limits of the setup, during a ramp too.
+
+`denlab test from-recording` makes a test with one step of a
+[recording](#recordings), which can then be changed. It contains what was done
+with every instrument whose output was on. It does not contain measurements,
+because only you can say which values are expected. What is missing is a comment
+at the beginning of the file, such as a rejected set value or a protection that
+has tripped.
 
 ## What the service does by itself
 

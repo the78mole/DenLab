@@ -37,6 +37,9 @@ denlab stop
 | `denlab record start`, `denlab record stop` | startet und beendet eine [Aufzeichnung](#aufzeichnungen) aller Geräte |
 | `denlab record list` | zeigt alle Aufzeichnungen |
 | `denlab record export [ID] -o DATEI` | schreibt eine Aufzeichnung als CSV oder JSON, ohne `ID` die neueste |
+| `denlab test from-recording [ID] -o DATEI` | macht aus einer Aufzeichnung einen [Test](#test-datei) |
+| `denlab test check DATEI` | prüft eine Test-Datei mit dem Aufbau |
+| `denlab test schema` | zeigt das JSON-Schema der Test-Datei |
 | `denlab check` | prüft die Aufbau-Datei |
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
 | `denlab serve` | führt den Dienst in diesem Terminal aus, mit `--no-web` ohne Weboberfläche |
@@ -117,7 +120,7 @@ Dateien aber löschen.
 | 0 | ausgeführt, beim Einstellen und Schalten vom Gerät bestätigt |
 | 1 | anderer Fehler |
 | 2 | falscher Aufruf, Wert ohne Einheit oder unbekanntes Gerät |
-| 3 | die Aufbau-Datei fehlt oder ist ungültig |
+| 3 | die Aufbau-Datei oder die Test-Datei fehlt oder ist ungültig |
 | 4 | von DenLab abgelehnt, zum Beispiel wegen eines Limits |
 | 5 | vom Gerät nicht ausgeführt, oder sein Zustand ist unbekannt |
 | 6 | der Dienst startet nicht, antwortet nicht oder läuft mit einem anderen Aufbau |
@@ -182,6 +185,52 @@ welches Gerät er benutzen soll, mit genau einer dieser Angaben:
 Die Leistung wird als eingestellte Spannung mal eingestellter Strom geprüft,
 also als höchste Leistung, die die Werte zulassen. Eine geänderte Datei gilt
 nach `denlab stop`.
+
+## Test-Datei
+
+> [!NOTE]
+> DenLab kann Tests prüfen, aber noch nicht ausführen. Das Format kann sich noch
+> ändern.
+
+Ein Test beschreibt Signale an den Anschlüssen des Prüflings, keine Befehle für
+ein Gerät. Er ist YAML oder JSON, beschrieben durch
+[`schema/test.schema.json`](../schema/test.schema.json):
+
+```yaml
+name: Relaisplatine, Einschalten
+steps:
+  - name: Eingangsspannung steigt
+    duration: 30 s
+    signals:
+      eingang:
+        type: dc_supply
+        hi: dut.VIN
+        lo: dut.GND
+        events:
+          - {at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}
+          - {at: 10 s, voltage: 12 V}
+          - {at: 20 s, voltage: 24 V, transition: linear}
+          - {at: 25 s, output: false}
+```
+
+- **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
+  in STD (IEEE 1641). DenLab findet das Gerät über die `connections` des Aufbaus.
+  Können mehrere das Signal liefern, wählt `instrument: NAME` eines aus.
+- **Ereignisse:** Jedes nennt, was sich zu seiner Zeit ändert, alles andere
+  bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
+  gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
+  Spannung von 12 V bei 10 s auf 24 V bei 20 s.
+- **Schritte** beginnen mit abgeschalteten Ausgängen, und an ihrem Ende werden
+  alle abgeschaltet.
+
+`denlab test check` prüft auch die Grenzwerte des Aufbaus, auch während einer
+Rampe.
+
+`denlab test from-recording` macht aus einer [Aufzeichnung](#aufzeichnungen)
+einen Test mit einem Schritt, der sich danach ändern lässt. Er enthält, was mit
+jedem Gerät getan wurde, dessen Ausgang an war. Messwerte enthält er nicht, denn
+nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommentar
+am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
 
 ## Was der Dienst von selbst tut
 

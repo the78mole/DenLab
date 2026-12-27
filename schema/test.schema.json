@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DenLab test",
+  "description": "Test for DenLab, in YAML or JSON. It names no commands of instruments, so\nit also runs with other ones.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Name to show, such as \"Relay board, power-up\".",
+      "type": "string"
+    },
+    "steps": {
+      "description": "The steps in their order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "steps"
+  ],
+  "$defs": {
+    "Ampere": {
+      "description": "Value with the unit A, such as \"500 mA\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?A\\s*$"
+    },
+    "Event": {
+      "description": "New settings at a time. Settings that are not stated stay as they are.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Time since the beginning of the step.",
+          "$ref": "#/$defs/Second"
+        },
+        "current_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ampere"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "description": "Whether the output is on. It is off until an event switches it on.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "transition": {
+          "description": "How voltage and current limit get from their last event to this one.",
+          "$ref": "#/$defs/Transition"
+        },
+        "voltage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Volt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at"
+      ]
+    },
+    "Kind": {
+      "oneOf": [
+        {
+          "description": "DC voltage with a current limit, from a power supply.",
+          "type": "string",
+          "const": "dc_supply"
+        }
+      ]
+    },
+    "Second": {
+      "description": "Value with the unit s, such as \"10 s\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?s\\s*$"
+    },
+    "Signal": {
+      "description": "A signal between two terminals. The names `hi` and `lo` come from STD\n(IEEE 1641).",
+      "type": "object",
+      "properties": {
+        "events": {
+          "description": "What changes, in the order of time.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "minItems": 1
+        },
+        "hi": {
+          "description": "Positive terminal, such as \"dut.VIN\".",
+          "type": "string"
+        },
+        "instrument": {
+          "description": "Name of the instrument in the setup. Only needed if more than one can\nprovide the signal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lo": {
+          "description": "Negative terminal, such as \"dut.GND\".",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/Kind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "hi",
+        "lo",
+        "events"
+      ]
+    },
+    "Step": {
+      "description": "Part of a test with a time of its own. Its signals begin and end with it.",
+      "type": "object",
+      "properties": {
+        "duration": {
+          "description": "At its end, the outputs of all signals are switched off.",
+          "$ref": "#/$defs/Second"
+        },
+        "name": {
+          "description": "Name to show, such as \"Input voltage rises\".",
+          "type": "string"
+        },
+        "signals": {
+          "description": "Signals by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Signal"
+          },
+          "minProperties": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "duration",
+        "signals"
+      ]
+    },
+    "Transition": {
+      "oneOf": [
+        {
+          "description": "The old value stays until this event.",
+          "type": "string",
+          "const": "step"
+        },
+        {
+          "description": "A ramp from the last event with this setting.",
+          "type": "string",
+          "const": "linear"
+        }
+      ]
+    },
+    "Volt": {
+      "description": "Value with the unit V, such as \"12 V\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?V\\s*$"
+    }
+  }
+}
