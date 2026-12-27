@@ -6,7 +6,6 @@ import {
   Position,
   ReactFlow,
   useReactFlow,
-  useStore,
   type Edge,
   type EdgeProps,
   type Node,
@@ -19,6 +18,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import {
@@ -65,6 +65,7 @@ export function Bench(props: {
   details?: (instrument: Instrument) => ReactNode;
 }) {
   const { instruments, setup, planned, choose } = props;
+  const container = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<string | null>(null);
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
@@ -148,6 +149,7 @@ export function Bench(props: {
         </p>
       )}
       <ReactFlow
+        ref={container}
         // Fits everything into the window again when a part is added.
         key={`${names} ${plan.adapter?.height} ${plan.dut.height}`}
         nodes={nodes}
@@ -167,7 +169,7 @@ export function Bench(props: {
         fitView
         fitViewOptions={FIT}
       >
-        <FitAgain />
+        <FitAgain container={container} />
         <Controls showInteractive={false} />
       </ReactFlow>
       {details && (
@@ -187,10 +189,14 @@ const FIT = { padding: 0.06, maxZoom: 1 };
 
 /** Shows the whole bench again when it gets more or less space, for example
  * because the result of a test appears above it. */
-function FitAgain() {
+function FitAgain(props: { container: RefObject<HTMLDivElement | null> }) {
+  const { container } = props;
   const { fitView } = useReactFlow();
-  const size = useStore(({ width, height }) => `${width} ${height}`);
-  useEffect(() => void fitView(FIT), [fitView, size]);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => void fitView(FIT));
+    observer.observe(container.current!);
+    return () => observer.disconnect();
+  }, [container, fitView]);
   return null;
 }
 

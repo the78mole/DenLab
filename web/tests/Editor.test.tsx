@@ -39,7 +39,14 @@ const TEST: Test = {
           lo: "dut.GND",
           events: [
             { at: "0 s", voltage: "12 V", current_limit: "1 A", output: true },
+            { at: "28 s", current_limit: "0.5 A" },
           ],
+        },
+        coil: {
+          type: "dc_supply",
+          hi: "second.+",
+          lo: "second.-",
+          events: [{ at: "3 s", voltage: "5 V" }],
         },
       },
       expected: [{ signal: "vin", from: "1 s", to: "2 s", voltage: { min: "11.9 V" } }],
@@ -69,6 +76,11 @@ async function enter(label: string, value: string) {
 }
 const device = () => within(screen.getByRole("article", { name: "supply" }));
 const shown = () => device().getByTestId("volt").textContent;
+/** Instruments with an event at the selected time. */
+const signalsShown = () =>
+  within(screen.getByRole("region", { name: "Timeline" }))
+    .queryAllByLabelText(/^Transition of/)
+    .map((select) => select.getAttribute("aria-label")!.split(" ")[2]);
 /** The test that would be saved now. */
 async function saved(): Promise<Test> {
   await click("Save");
@@ -90,7 +102,7 @@ beforeEach(() => {
           act(() =>
             this.onmessage!({
               data: JSON.stringify({
-                instruments: [{ ...INSTRUMENT, simulated }],
+                instruments: ["supply", "second"].map((name) => ({ ...INSTRUMENT, name, simulated })),
                 recording: null,
               }),
             }),
@@ -185,6 +197,7 @@ test("a ramp is made on the timeline without setting an instrument", async () =>
   expect(device().getByText("Ramp until 20 s")).toBeTruthy();
   await click("Next event");
   expect(shown()).toBe("24.000");
+  expect(signalsShown()).toEqual(["supply"]);
   await enter("Time", "25");
   await act(async () => {
     fireEvent.click(device().getByRole("button", { name: "Off" }));
@@ -196,7 +209,9 @@ test("a ramp is made on the timeline without setting an instrument", async () =>
     { at: "10 s", voltage: "12 V", current_limit: "1 A" },
     { at: "20 s", voltage: "24 V", transition: "linear" },
     { at: "25 s", output: false },
+    { at: "28 s", current_limit: "0.5 A" },
   ]);
+  expect(signals["coil"]).toEqual(TEST.steps[0]!.signals["coil"]);
   // What cannot be edited here stays.
   expect(expected).toEqual(TEST.steps[0]!.expected);
   await act(() => new Promise((done) => setTimeout(done, 250)));
@@ -207,7 +222,11 @@ test("a ramp is made on the timeline without setting an instrument", async () =>
 /** @relation(TST-033, scope=function) */
 test("all instruments share one timeline", async () => {
   await open();
+  expect(screen.getAllByRole("article", { name: /supply|second/ })).toHaveLength(2);
   expect(screen.getAllByRole("slider")).toHaveLength(1);
+  // It stops at the events of all of them.
+  await click("Next event");
+  expect(signalsShown()).toEqual(["second"]);
 });
 
 /** @relation(TST-037, scope=function) */
@@ -220,6 +239,7 @@ test("a double click opens all events of an instrument", async () => {
   });
   const details = within(screen.getByRole("dialog", { hidden: true }));
   details.getByText("12 V, up to 1 A, output on");
+  details.getByText("up to 0.5 A");
   details.getByText("1 s to 2 s: at least 11.9 V");
 });
 
@@ -261,7 +281,7 @@ test("a recording becomes a test", async () => {
   await click("Panels");
   await click("Tests");
   expect(button("Discard changes")).toBeTruthy();
-  expect(button("Save").disabled).toBe(false);
+  expect(await saved()).toEqual(TEST);
 });
 
 /** @relation(TST-006, scope=function) */
@@ -281,7 +301,7 @@ test("real instruments need a consent for every run", async () => {
   await open();
   const started = () => sent.some(([name]) => name === "POST test/start");
   await click("Run");
-  screen.getByText(/switches real outputs: supply/);
+  screen.getByText(/switches real outputs: supply, second/);
   // It does not count for another test.
   await enter("Duration", "40 s");
   expect(screen.queryByText(/switches real outputs/)).toBe(null);

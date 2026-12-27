@@ -739,8 +739,12 @@ dialog > button {
   background: var(--ground);
 }
 
+.bar input {
+  width: 9.5rem;
+}
+
 .bar select {
-  width: 14rem;
+  width: 13rem;
 }
 
 .bar input.short,

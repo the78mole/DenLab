@@ -4,6 +4,7 @@
 
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -54,13 +55,15 @@ pub fn list(folder: &Path) -> Result<Vec<String>, Error> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         files => files.map_err(|e| failure(folder, e))?,
     };
-    let mut names: Vec<String> = files
-        .filter_map(|file| {
-            let name = file.ok()?.file_name().into_string().ok()?;
-            let name = name.strip_suffix(".yaml")?.to_string();
-            path(folder, &name).is_ok().then_some(name)
-        })
-        .collect();
+    let mut names = Vec::new();
+    for file in files {
+        let file = file.map_err(|e| failure(folder, e))?.file_name();
+        let name = file.to_str().and_then(|name| name.strip_suffix(".yaml"));
+        // Others cannot be opened here.
+        if let Some(name) = name.filter(|name| path(folder, name).is_ok()) {
+            names.push(name.to_string());
+        }
+    }
     names.sort();
     Ok(names)
 }
@@ -85,42 +88,56 @@ pub fn read(folder: &Path, name: &str, setup: &Setup) -> Result<Stored, Error> {
 /// somebody else has changed. Comments in the file are lost.
 pub fn write(folder: &Path, name: &str, new: Changed, setup: &Setup) -> Result<Stored, Error> {
     let path = path(folder, name)?;
-    let error = |e| failure(&path, e);
     let text = new.test.yaml(&[]);
-    std::fs::create_dir_all(folder).map_err(error)?;
-    // Complete or not at all.
-    let mut file = tempfile(folder, name).map_err(error)?;
-    let written = file
-        .1
-        .write_all(text.as_bytes())
-        .and_then(|()| file.1.sync_all());
-    drop(file.1);
-    let result = written.map_err(error).and_then(|()| match &new.version {
-        // Fails if the file exists.
-        None => std::fs::hard_link(&file.0, &path).map_err(|e| match e.kind() {
-            ErrorKind::AlreadyExists => rejected(format!("there is already a test \"{name}\"")),
-            _ => error(e),
-        }),
-        Some(version) => {
-            let now = std::fs::read_to_string(&path).map_err(error)?;
-            if hash(&now) != *version {
-                return Err(rejected(format!(
-                    "{} was changed by somebody else. Save under another name.",
-                    path.display()
-                )));
-            }
-            std::fs::rename(&file.0, &path).map_err(error)
-        }
-    });
-    // Gone already if it was renamed.
-    let _ = std::fs::remove_file(&file.0);
-    result?;
+    // Otherwise two could replace the same version, and one would be lost.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    replace(folder, name, &path, new.version.as_deref(), &text)?;
     Ok(Stored {
         name: name.into(),
         version: hash(&text),
         problem: new.test.check(setup).err(),
         test: new.test,
     })
+}
+
+fn replace(
+    folder: &Path,
+    name: &str,
+    path: &Path,
+    version: Option<&str>,
+    text: &str,
+) -> Result<(), Error> {
+    let error = |e| failure(path, e);
+    let now = match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        now => Some(now.map_err(error)?),
+    };
+    match (version, now.as_deref()) {
+        // The answer to the same request did not arrive.
+        (_, Some(now)) if now == text => return Ok(()),
+        (None, None) => {}
+        (Some(version), Some(now)) if hash(now) == version => {}
+        (None, Some(_)) => return Err(rejected(format!("there is already a test \"{name}\""))),
+        (Some(_), _) => {
+            return Err(rejected(format!(
+                "{} was changed by somebody else. Save under another name.",
+                path.display()
+            )))
+        }
+    }
+    std::fs::create_dir_all(folder).map_err(error)?;
+    // Complete or not at all.
+    let (temporary, mut file) = tempfile(folder, name).map_err(error)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map_err(error)
 }
 
 /// A new file next to the test. Its name is not the one of a test.
@@ -167,6 +184,9 @@ mod tests {
         let second = change("Second", Some(&first.version)).unwrap();
         let error = change("Third", Some(&first.version)).unwrap_err();
         assert!(error.message.contains("by somebody else"), "{error:?}");
+        // The answer to the second one got lost.
+        let again = change("Second", Some(&first.version)).unwrap();
+        assert_eq!(again.version, second.version);
         let read_again = read(&folder, "one", &setup).unwrap();
         assert_eq!(read_again.version, second.version);
         assert_eq!(read_again.test.name, "Second");

@@ -72,7 +72,8 @@ export function useEditor() {
 
   const show = (test: Test, rest: Partial<Open> = {}) =>
     setOpen({
-      test,
+      // The editor always shows a step.
+      test: test.steps.length > 0 ? test : { ...test, steps: [newStep()] },
       history: [],
       saved: null,
       file: null,
@@ -83,6 +84,8 @@ export function useEditor() {
       ...rest,
     });
   async function run(action: () => Promise<void>) {
+    // The answer belongs to the test that is open now.
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -196,7 +199,7 @@ function Files({ editor }: { editor: EditorState }) {
   return (
     <div className="files">
       <p>
-        <button type="button" onClick={editor.create}>
+        <button type="button" disabled={editor.busy} onClick={editor.create}>
           New test
         </button>
       </p>
@@ -480,7 +483,7 @@ function Bar(props: {
         >
           Run
         </button>
-        <button type="button" onClick={editor.close}>
+        <button type="button" disabled={editor.busy} onClick={editor.close}>
           {editor.dirty ? "Discard changes" : "Close"}
         </button>
       </div>
