@@ -130,6 +130,8 @@ impl Simulated {
 
 impl PowerSupply for Simulated {
     const RESOLUTION: (f64, f64) = (0.001, 0.0001);
+    /// It accepts every value.
+    const CHECKS_VALUES: bool = true;
 
     fn connect(config: &Config) -> Result<(Self, pb::Connected), Failure> {
         let simulated = Self {

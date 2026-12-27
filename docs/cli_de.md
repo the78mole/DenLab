@@ -104,7 +104,10 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
   ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
 
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
-  und sagt, warum er nicht laufen kann. Die Treiber prüfen noch keine Werte.
+  und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
+  ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
+  angeschlossenes Gerät. Der Editor nennt die Geräte, deren Treiber das nicht
+  können.
 - **Save** schreibt die Datei, auch wenn der Test noch nicht laufen kann.
   Kommentare in der Datei gehen verloren. Hat jemand anderes die Datei geändert,
   hilft Speichern unter anderem Namen.
@@ -345,7 +348,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
-| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann |
+| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |

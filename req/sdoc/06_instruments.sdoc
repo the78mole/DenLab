@@ -317,7 +317,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: cfa9ac62ab1243eda4d4475378711de9
 UID: INS-013
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Check values without setting them
 STATEMENT: >>>

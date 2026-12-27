@@ -21,6 +21,9 @@ FLOATS = {0xC1: 4, 0xC2: 8, 0xD1: 76, 0xD2: 80, 0xD3: 84}
 class SimulatedDps150:
     def __init__(self, load: float = 10.0) -> None:
         self.load = load
+        #: Voltage of the USB-C supply. Only voltages 0.2 V below it are possible,
+        #: but the instrument takes over any other value too.
+        self.supply = 20.2
         self.values = {0xC1: 20.0, 0xC2: 1.0, 0xD1: 30.0, 0xD2: 5.1, 0xD3: 150.0}
         self.on = False
         self.tripped = 0
@@ -66,10 +69,11 @@ class SimulatedDps150:
     def everything(self) -> bytes:
         data = bytearray(139)
         volt, ampere = self.measure()
-        struct.pack_into("<f", data, 0, 20.0)
+        struct.pack_into("<f", data, 0, self.supply)
         struct.pack_into("<3f", data, 12, volt, ampere, volt * ampere)
         for register, offset in FLOATS.items():
             struct.pack_into("<f", data, offset, self.values[register])
+        struct.pack_into("<2f", data, 111, self.supply - 0.2, 5.1)
         data[107] = self.on
         data[108] = self.tripped
         data[109] = volt >= self.values[0xC1] - 0.001

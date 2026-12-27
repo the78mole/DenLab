@@ -98,7 +98,10 @@ makes one of a recording. A test opens as a test bench with a timeline:
   ![Expected values and the model of the device under test in the editor](images/expected-values.png)
 
 - DenLab checks the test against the setup and its limits after every change and
-  says why it cannot run. The drivers do not check values yet.
+  says why it cannot run. The drivers also check whether
+  their instruments accept the values, without setting them and also if the
+  instrument is not connected. The editor names the instruments whose drivers
+  cannot do that.
 - **Save** writes the file, also if the test cannot run yet. Comments in the file
   are lost. If somebody else has changed the file, save under another name.
 - **Run** starts the test as it is shown, also if it is not saved, and changes to
@@ -333,7 +336,7 @@ and watts.
 | `GET /api/v1/test` | the running test or the last one, `null` if there was none |
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
-| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run |
+| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |

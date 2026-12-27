@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use prost::Message;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinSet;
@@ -48,6 +49,8 @@ const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// A driver that stops reading fills its queue. Sending must not wait for it.
 const SEND_TIMEOUT: Duration = Duration::from_millis(50);
+/// Checking values needs no instrument, only the start of the driver.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A test reads its measurements about as often as they are taken.
@@ -273,6 +276,8 @@ struct Instrument {
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
     recorder: Arc<Recorder>,
+    /// The driver can check set values.
+    checks_values: AtomicBool,
     /// For a test that evaluates the measurements.
     measured: broadcast::Sender<State>,
 }
@@ -392,6 +397,7 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
+                    checks_values: AtomicBool::new(false),
                     measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
                 (name.clone(), Arc::new(instrument))
@@ -495,7 +501,53 @@ impl Service {
         expected.wait(limit).await
     }
 
-    /// Program and arguments of a driver, without `run` or `switch-off`.
+    /// Lets the driver check set values without the instrument. Says for each
+    /// why it is not valid. `None` if the driver cannot check them.
+    ///
+    /// The driver gets a process of its own for this. So it does not matter
+    /// whether the instrument is connected or what the driver is doing now.
+    ///
+    /// @relation(INS-013, scope=function)
+    pub async fn check_values(
+        &self,
+        name: &str,
+        values: &[driver::Values],
+    ) -> Option<Vec<Option<String>>> {
+        let instrument = &self.instruments[name];
+        // Right after the start, the driver has not yet said whether it can.
+        let deadline = Instant::now() + CHECK_TIMEOUT;
+        while !instrument.checks_values.load(Ordering::Relaxed) {
+            let connecting = instrument.view().connection == Connection::Connecting;
+            if !connecting || Instant::now() > deadline {
+                return None;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        let run = async {
+            let mut child = self
+                .command(instrument, "check")?
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut input = child.stdin.take().expect("it is piped");
+            let values = serde_json::to_vec(values)?;
+            let write = async move { input.write_all(&values).await };
+            let (written, output) = tokio::join!(write, child.wait_with_output());
+            written?;
+            let reasons: Vec<Option<String>> = serde_json::from_slice(&output?.stdout)?;
+            std::io::Result::Ok(reasons)
+        };
+        let problem = match timeout(CHECK_TIMEOUT, run).await {
+            Ok(Ok(reasons)) if reasons.len() == values.len() => return Some(reasons),
+            Ok(Ok(_)) => "the number of answers is wrong".to_string(),
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "it takes too long".to_string(),
+        };
+        log(name, &format!("the driver did not check values: {problem}"));
+        None
+    }
+
+    /// Program and arguments of a driver, without the mode such as `run`.
     ///
     /// @relation(INS-004, SAF-024, scope=function)
     fn command(&self, instrument: &Instrument, mode: &str) -> std::io::Result<Command> {
@@ -589,6 +641,9 @@ impl Service {
             let _ = timeout(STOP_TIMEOUT, self.ended(instrument)).await;
             return Err(ConnectError::Rejected(reason));
         }
+        instrument
+            .checks_values
+            .store(hello.checks_values, Ordering::Relaxed);
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });

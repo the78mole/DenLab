@@ -53,6 +53,8 @@ message Hello {
   uint32 protocol_version = 1;
   // Name of the instrument class, such as "PowerSupply".
   string instrument_class = 2;
+  // The program can also be started with `check` to check set values (INS-013).
+  bool checks_values = 3;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,

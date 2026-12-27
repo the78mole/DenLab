@@ -59,6 +59,25 @@ def test_values_are_set_and_read_back(instrument):
         driver.set(6.0, None)
 
 
+def test_only_values_that_the_supply_allows_are_set(instrument):
+    """The instrument itself takes over any value.
+
+    @relation(INS-016, scope=function)
+    """
+    driver = connect(instrument)
+    driver.set(20.0, 5.1)
+    for values in (20.1, None), (None, 5.2):
+        with pytest.raises(Refused, match="can reach"):
+            driver.set(*values)
+    state = driver.read()
+    assert (round(state.set_volt, 3), round(state.set_ampere, 3)) == (20.0, 5.1)
+    instrument.supply = 12.0
+    time.sleep(0.01)
+    driver.read()
+    with pytest.raises(Refused, match="more than the 11.8 V"):
+        driver.set(12.0, None)
+
+
 def test_protection_stays_within_the_instrument(instrument):
     """@relation(SAF-003, scope=function)"""
     driver = connect(instrument)

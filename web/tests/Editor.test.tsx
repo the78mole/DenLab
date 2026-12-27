@@ -58,6 +58,7 @@ const TEST: Test = {
 let sent: [string, any][];
 let queries: string[];
 let problem: string | null;
+let unchecked: string[];
 let simulated: boolean;
 let live: () => void;
 
@@ -91,6 +92,7 @@ beforeEach(() => {
   sent = [];
   queries = [];
   problem = null;
+  unchecked = [];
   simulated = true;
   vi.stubGlobal(
     "WebSocket",
@@ -126,7 +128,7 @@ beforeEach(() => {
       const body = options.body ? JSON.parse(String(options.body)) : null;
       sent.push([`${method} ${path}`, body]);
       if (address.search) queries.push(address.search);
-      if (path === "test/check") return Response.json({ problem });
+      if (path === "test/check") return Response.json({ problem, unchecked });
       if (method === "PUT" && body.version === "old") {
         return Response.json({ error: { message: "changed by somebody" } }, { status: 409 });
       }
@@ -299,6 +301,16 @@ test("problems are shown and changes can be undone", async () => {
   expect(screen.getByLabelText<HTMLInputElement>("Duration").value).toBe("30 s");
   expect(button("Save").disabled).toBe(true);
   expect(button("Close")).toBeTruthy();
+});
+
+// @relation(TST-035, scope=function)
+test("instruments whose driver cannot check values are shown", async () => {
+  await open();
+  await screen.findByText(/The values are checked/);
+  unchecked = ["supply"];
+  await enter("Duration", "40 s");
+  await screen.findByText(/not whether these instruments accept the values: supply/);
+  expect(button("Save").disabled).toBe(false);
 });
 
 test("another name saves a new file", async () => {

@@ -12,11 +12,14 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
+from denlab_drivers.fnirsi_dps_150 import SET
 
 ROOT = Path(__file__).parents[3]
+DRIVER = [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"]
 PROGRAM = Path(os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab"))
 
 
@@ -79,7 +82,7 @@ class Lab:
 
 @pytest.fixture
 def lab(tmp_path, instrument):
-    lab = Lab(tmp_path, instrument.port, [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"])
+    lab = Lab(tmp_path, instrument.port, DRIVER)
     yield lab
     lab.run("stop")
 
@@ -106,6 +109,51 @@ def test_operated_with_the_command_line(lab, instrument):
     assert (state["volt"], state["ampere"], state["regulation"]) == (5.0, 0.5, "CV")
     lab.ok("off", "supply")
     assert not instrument.on
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_values_are_checked_without_setting_them(tmp_path, instrument, connected):
+    """@relation(INS-013, TST-035, scope=function)"""
+    lab = Lab(tmp_path, instrument.port if connected else "socket://127.0.0.1:1", DRIVER)
+    file = tmp_path / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    supply["limits"] = {"voltage": "50 V"}
+    without = (
+        "from denlab_drivers.driver import PowerSupply, main; from denlab_drivers.fnirsi_dps_150 import Dps150; "
+        "main(type('Without', (Dps150,), {'check': PowerSupply.check}))"
+    )
+    setup["instruments"]["other"] = {
+        **supply,
+        "driver": [sys.executable, "-c", without],
+        "connection": {"port": "socket://127.0.0.1:1"},
+    }
+    setup["connections"] = {"a": ["supply.+", "dut.A"], "b": ["other.+", "dut.B"]}
+    setup["connections"]["ground"] = ["supply.-", "other.-", "dut.GND"]
+    file.write_text(json.dumps(setup))
+
+    def check(**changed):
+        on = {"at": "0 s", "voltage": "5 V", "current_limit": "1 A", "output": True}
+        events = [on, {"at": "1 s", **changed}]
+        signals = {hi: {"type": "dc_supply", "hi": f"dut.{hi}", "lo": "dut.GND", "events": events} for hi in "AB"}
+        test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": signals}]}
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{lab.environment['DENLAB_PORT']}/api/v1/test/check",
+            json.dumps(test).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request) as answer:
+            return json.load(answer)
+
+    try:
+        lab.ok("status")
+        assert check(voltage="30 V") == {"problem": None, "unchecked": ["other"]}
+        reason = 'step "On": signal "A": at 1 s: supply: 31 V is more than the 30 V of the instrument'
+        assert check(voltage="31 V") == {"problem": reason, "unchecked": ["other"]}
+        assert "6 A is more than the 5.1 A" in check(current_limit="6 A")["problem"]
+        assert not [entry for entry in instrument.received if entry[0] == SET]
+    finally:
+        lab.run("stop")
 
 
 def test_released_controls(lab, instrument):

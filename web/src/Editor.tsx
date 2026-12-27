@@ -378,7 +378,7 @@ function Bar(props: {
 }) {
   const { editor, open, step, editStep, real } = props;
   const { test } = open;
-  const problem = useProblem(test);
+  const { problem, unchecked } = useCheck(test);
   /** The test for which the question about real instruments is shown. */
   const [asked, setAsked] = useState<Test | null>(null);
   async function run() {
@@ -529,39 +529,48 @@ function Bar(props: {
       )}
       <p role="status" className={problem ? "warning" : "note"}>
         {problem ??
-          "Editing: nothing is set on the instruments. The limits of the setup are checked, the drivers do not check values."}
+          `Editing: nothing is set on the instruments. ${
+            unchecked.length
+              ? `The limits of the setup are checked, but not whether these instruments accept the values: ${unchecked.join(", ")}.`
+              : "The values are checked."
+          }`}
       </p>
     </section>
   );
 }
 
+interface Check {
+  /** Why the test cannot run. */
+  problem: string | null;
+  /** Instruments whose drivers have not checked the values. */
+  unchecked: string[];
+}
+
 /**
- * Why the test cannot run, checked by the service after every change.
+ * Lets the service check the test after every change.
  *
- * @relation(TST-034, scope=function)
+ * @relation(TST-034, TST-035, scope=function)
  */
-function useProblem(test: Test): string | null {
-  const [problem, setProblem] = useState<string | null>(null);
+function useCheck(test: Test): Check {
+  const [check, setCheck] = useState<Check>({ problem: null, unchecked: [] });
   useEffect(() => {
     let ended = false;
     const timer = setTimeout(async () => {
-      let problem: string | null;
+      let check: Check;
       try {
-        ({ problem } = await post<{ problem: string | null }>(
-          "test/check",
-          test,
-        ));
+        check = await post<Check>("test/check", test);
       } catch (reason) {
-        problem = `The test is not checked. ${(reason as Error).message}`;
+        const problem = `The test is not checked. ${(reason as Error).message}`;
+        check = { problem, unchecked: [] };
       }
-      if (!ended) setProblem(problem);
+      if (!ended) setCheck(check);
     }, 200);
     return () => {
       ended = true;
       clearTimeout(timer);
     };
   }, [test]);
-  return problem;
+  return check;
 }
 
 /** For an entry that may be left empty. */

@@ -10,6 +10,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::driver::Values;
 use crate::setup::{place, stated, Limits, Setup};
 use crate::units::{Ampere, Ohm, Second, Volt};
 
@@ -236,6 +237,27 @@ impl Test {
                 .map_err(|e| format!("step \"{}\": {e}", step.name))?;
         }
         Ok(())
+    }
+
+    /// The set values of every instrument at every event, with the place in the
+    /// test. In a ramp, the values are always between those of two events.
+    pub fn values<'a>(&self, setup: &'a Setup) -> BTreeMap<&'a str, Vec<(String, Values)>> {
+        let mut values: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for step in &self.steps {
+            for (name, signal) in &step.signals {
+                let Ok(instrument) = signal.instrument(setup) else {
+                    continue;
+                };
+                let all = values.entry(instrument).or_default();
+                for event in &signal.events {
+                    let place =
+                        format!("step \"{}\": signal \"{name}\": at {}", step.name, event.at);
+                    let Settings { volt, ampere, .. } = signal.settings(event.at.0);
+                    all.push((place, Values { volt, ampere }));
+                }
+            }
+        }
+        values
     }
 
     /// As YAML, with `notes` as comments at the beginning.

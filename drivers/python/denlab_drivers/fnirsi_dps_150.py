@@ -30,6 +30,8 @@ SET_VOLT, SET_AMPERE = 0xC1, 0xC2
 OVP, OCP, OPP = 0xD1, 0xD2, 0xD3
 OUTPUT, MODEL, EVERYTHING = 0xDB, 0xDE, 0xFF
 
+#: Highest set values in volts and amperes.
+HIGHEST_SET = (30.0, 5.1)
 #: Highest thresholds of the instrument for OVP, OCP and OPP.
 HIGHEST_PROTECTION = (30.0, 5.1, 150.0)
 PROTECTIONS = (None, "OVP", "OCP", "OPP", "OTP", "LVP", "REP")
@@ -89,6 +91,17 @@ class Dps150(driver.PowerSupply):
         self._receiver = Receiver()
         self._session = False
         self._last: State | None = None
+        #: Highest set values that the instrument reports at the moment.
+        self._highest: tuple[float, float] | None = None
+
+    def check(self, volt: float | None, ampere: float | None) -> None:
+        self._check(volt, ampere, HIGHEST_SET, "of the instrument")
+
+    def _check(self, volt: float | None, ampere: float | None, highest: tuple[float, float], of: str) -> None:
+        for value, limit, unit in zip((volt, ampere), highest, "VA"):
+            # The instrument calculates with 32 bit.
+            if value is not None and value > limit + 1e-5:
+                raise Refused(f"{value:g} {unit} is more than the {limit:.4g} {unit} {of}")
 
     def connect(self) -> Info:
         from denlab_drivers.serial_port import open_port
@@ -112,9 +125,10 @@ class Dps150(driver.PowerSupply):
 
     def _read(self) -> State:
         values = self._get(EVERYTHING)
-        if len(values) < 110:
+        if len(values) < 119:
             raise Lost(f"the instrument has sent {len(values)} instead of 139 bytes")
         set_volt, set_ampere, volt, ampere = struct.unpack_from("<4f", values, 4)
+        self._highest = struct.unpack_from("<2f", values, 111)
         on = values[107] == 1
         tripped = values[108]
         self._last = State(
@@ -130,7 +144,17 @@ class Dps150(driver.PowerSupply):
         return self._last
 
     def set(self, volt: float | None, ampere: float | None) -> None:
+        """Sets the values that the instrument can reach at the moment.
+
+        The instrument takes over any value, even 40 V, and reads it back. The
+        voltage it can reach is 0.2 V below that of the USB-C supply.
+
+        @relation(INS-016, scope=function)
+        """
         self._open_session()
+        if self._highest is None:
+            self._read()
+        self._check(volt, ampere, self._highest, "that the instrument can reach with its supply")
         self._set_floats([(SET_VOLT, 4, 0.006, volt), (SET_AMPERE, 8, 0.0006, ampere)])
 
     def set_protection(self, volt: float | None, ampere: float | None, watt: float | None) -> None:
