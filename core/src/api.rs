@@ -22,9 +22,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::player::TestRun;
 use crate::recording::{self, Entry, Format, Running};
 use crate::service::{Error, ErrorKind, InstrumentView, OffResult, Service};
 use crate::setup::SetupFile;
+use crate::test_file::Test;
 
 /// Answer to `GET /api/v1/service`. The command line recognises by it that it
 /// speaks to DenLab.
@@ -51,6 +53,8 @@ pub struct Status {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Live {
     pub recording: Option<Running>,
+    /// The test that is running, or the last one.
+    pub test: Option<TestRun>,
     pub instruments: Vec<InstrumentView>,
 }
 
@@ -210,6 +214,26 @@ async fn stop_recording(State(app): State<App>) -> Result<Json<Running>, Error> 
         .map(Json)
 }
 
+/// The test that is running, or the last one. `null` if there was none.
+async fn test_state(State(app): State<App>) -> Json<Option<TestRun>> {
+    Json(app.service.player.view())
+}
+
+async fn start_test(
+    State(app): State<App>,
+    Json(test): Json<Test>,
+) -> Result<Json<TestRun>, Error> {
+    complete(async move { app.service.start_test(test).await })
+        .await
+        .map(Json)
+}
+
+async fn stop_test(State(app): State<App>) -> Result<Json<TestRun>, Error> {
+    complete(async move { app.service.stop_test().await })
+        .await
+        .map(Json)
+}
+
 /// Why a recording cannot be read.
 fn unreadable(error: std::io::Error) -> Response {
     let status = match error.kind() {
@@ -303,6 +327,7 @@ async fn send_live(service: Arc<Service>, mut socket: WebSocket) {
             _ = interval.tick() => {
                 let live = Live {
                     recording: service.recording(),
+                    test: service.player.view(),
                     instruments: service.views(),
                 };
                 let text = serde_json::to_string(&live).expect("a view is valid JSON");
@@ -396,6 +421,9 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/recordings/start", post(start_recording))
         .route("/api/v1/recordings/stop", post(stop_recording))
         .route("/api/v1/recordings/{id}/{format}", get(download))
+        .route("/api/v1/test", get(test_state))
+        .route("/api/v1/test/start", post(start_test))
+        .route("/api/v1/test/stop", post(stop_test))
         .route("/api/v1/stop", post(stop))
         .route("/api/v1/instruments/{name}", get(status_of))
         .route("/api/v1/instruments/{name}/read", post(read))

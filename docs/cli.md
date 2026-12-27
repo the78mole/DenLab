@@ -37,6 +37,8 @@ denlab stop
 | `denlab record export [ID] -o FILE` | writes a recording as CSV or JSON, the newest one without `ID` |
 | `denlab test from-recording [ID] -o FILE` | makes a [test](#test-file) of a recording |
 | `denlab test check FILE` | checks a test file with the setup |
+| `denlab test run FILE` | [runs a test](#running-a-test) with simulated instruments and waits for its end |
+| `denlab test stop` | stops the running test and switches off its outputs |
 | `denlab test schema` | shows the JSON Schema of the test file |
 | `denlab check` | checks the setup file |
 | `denlab schema` | shows the JSON Schema of the setup file |
@@ -183,7 +185,8 @@ the values allow. A changed file applies after `denlab stop`.
 ## Test file
 
 > [!NOTE]
-> DenLab can check tests, but not run them yet. The format may still change.
+> Tests run only with simulated instruments so far, and DenLab does not evaluate
+> measured values yet. The format may still change.
 
 A test describes signals at the terminals of the device under test, not commands
 for an instrument. It is YAML or JSON, described by
@@ -224,6 +227,24 @@ because only you can say which values are expected. What is missing is a comment
 at the beginning of the file, such as a rejected set value or a protection that
 has tripped. JSON has no comments, there it is only shown.
 
+### Running a test
+
+`denlab test run` starts a test in the service and waits for its end. Ctrl+C
+stops it. The exit code is 0 if all steps have run, and 5 if the test was
+aborted. Every instrument of the test must have the driver `simulated`, and its
+output must be off at the beginning.
+
+- During a ramp, DenLab sets new values about 10 times per second.
+- While a test is running, only the test can set its instruments, switch them on
+  or release them. Everybody can switch them off, and that aborts the test.
+- The test is also aborted if a command fails, a protection trips or the
+  connection to an instrument of the setup is lost. DenLab then switches off all
+  outputs of the test.
+- If a change came more than 0.1 s too late, for example because the computer was
+  busy, the result says so.
+
+A [recording](#recordings) that is running also contains the test.
+
 ## What the service does by itself
 
 - **Connecting** changes nothing on the instrument. If an output is already on
@@ -255,5 +276,8 @@ and watts.
 | `GET /api/v1/recordings` | all recordings and the one that is running |
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |
+| `GET /api/v1/test` | the running test or the last one, `null` if there was none |
+| `POST /api/v1/test/start` | content of a test file as JSON. Answers when the test has started |
+| `POST /api/v1/test/stop` | like the command |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |
-| `GET /api/v1/live` | WebSocket: sends all instruments and the running recording after a change, at most every 0.1 s and at least every 0.5 s |
+| `GET /api/v1/live` | WebSocket: sends all instruments, the running recording and the test after a change, at most every 0.1 s and at least every 0.5 s |

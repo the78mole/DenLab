@@ -21,6 +21,7 @@ use zeromq::ZmqMessage;
 use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
 use crate::driver;
+use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
@@ -68,14 +69,14 @@ pub struct Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn rejected(message: impl Into<String>) -> Error {
+pub(crate) fn rejected(message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Rejected,
         message: message.into(),
     }
 }
 
-fn not_carried_out(message: impl Into<String>) -> Error {
+pub(crate) fn not_carried_out(message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::NotCarriedOut,
         message: message.into(),
@@ -335,6 +336,8 @@ pub struct Service {
     instruments: BTreeMap<String, Arc<Instrument>>,
     stopping: AtomicBool,
     recorder: Arc<Recorder>,
+    /// The test that is running.
+    pub player: Player,
 }
 
 impl Service {
@@ -393,6 +396,7 @@ impl Service {
             instruments,
             stopping: AtomicBool::new(false),
             recorder,
+            player: Player::default(),
         });
         tokio::spawn(service.clone().receive(receiver));
         for instrument in service.instruments.values() {
@@ -710,6 +714,8 @@ impl Service {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
+        let message = format!("the connection to {} was lost", instrument.name);
+        self.player.abort(&message);
         let mut others = JoinSet::new();
         for other in self.instruments.values() {
             if !Arc::ptr_eq(other, instrument) {
@@ -821,12 +827,15 @@ impl Service {
     ///
     /// @relation(SAF-004, SAF-005, SAF-012, scope=function)
     pub async fn all_outputs_off(self: &Arc<Self>) -> Vec<OffResult> {
+        self.player.abort("all outputs were switched off");
         let mut running = JoinSet::new();
         for instrument in self.instruments.values() {
             let (service, instrument) = (self.clone(), instrument.clone());
             running.spawn(async move { service.switch_off(&instrument).await });
         }
         let mut results = running.join_all().await;
+        // A test may have started in the meantime.
+        self.player.abort("all outputs were switched off");
         results.sort_by(|a, b| a.name.cmp(&b.name));
         results
     }
@@ -837,6 +846,10 @@ impl Service {
     pub async fn stop(self: &Arc<Self>) -> Vec<OffResult> {
         self.stopping.store(true, Ordering::SeqCst);
         let results = self.all_outputs_off().await;
+        // It still uses the drivers.
+        if timeout(STOP_TIMEOUT, self.player.ended()).await.is_err() {
+            log("test", "does not end, the drivers are stopped anyway");
+        }
         // The outputs are off. A disk that hangs must not hold up the rest.
         let recording = timeout(STOP_TIMEOUT, self.recorder.close()).await;
         if let Ok(Some(Running {
@@ -971,8 +984,12 @@ impl Service {
     fn state_of(&self, instrument: &Instrument, answer: pb::ToService) -> Result<InstrumentView> {
         match answer.body {
             Some(Answer::PowerSupply(state)) => {
-                instrument.store(State::new(&state, answer.service_time_ns));
-                Ok(instrument.view())
+                let state = State::new(&state, answer.service_time_ns);
+                instrument.store(state.clone());
+                let mut view = instrument.view();
+                // What this command has done, also if another answer is newer.
+                view.state = view.state.and(Some(state));
+                Ok(view)
             }
             Some(Answer::Failed(failed)) => Err(not_carried_out(failed.reason)),
             _ => Err(not_carried_out("the driver gave a wrong answer")),
@@ -1010,14 +1027,52 @@ impl Service {
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let work = self.set_values(instrument, volt, ampere);
+        let work = self.set_values(instrument, User::Client, volt, ampere);
         self.recorded(instrument, Action::Set, (volt, ampere), work)
+            .await
+    }
+
+    /// Like `set`, for the test that uses the instrument.
+    pub(crate) async fn set_for_test(
+        &self,
+        name: &str,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+    ) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let work = self.set_values(instrument, User::Test, volt, ampere);
+        self.recorded(instrument, Action::Set, (volt, ampere), work)
+            .await
+    }
+
+    /// While a test uses an instrument, only the test may change it. Everybody
+    /// may switch off.
+    ///
+    /// The caller holds the lock for commands. So a command that has started
+    /// before the test is over when the test reads the instrument.
+    fn may_change(&self, instrument: &Instrument, user: User) -> Result<()> {
+        if user == User::Client && self.player.uses(&instrument.name) {
+            return Err(rejected(format!(
+                "a test is using {}. \"denlab test stop\" ends it.",
+                instrument.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// Reads an instrument when no command for it is running.
+    pub(crate) async fn read_alone(&self, name: &str) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        self.command_to(instrument, &token, Request::Read(pb::Read {}))
             .await
     }
 
     async fn set_values(
         &self,
         instrument: &Instrument,
+        user: User,
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
@@ -1028,6 +1083,7 @@ impl Service {
         let limits = &instrument.config.limits;
         limits.check(volt, ampere).map_err(rejected)?;
         let _command = instrument.commands.lock().await;
+        self.may_change(instrument, user)?;
         let token = self.ready(instrument).await?;
         let state = self.current(instrument, &token).await?;
         let (new_volt, new_ampere) = (
@@ -1062,14 +1118,52 @@ impl Service {
     /// @relation(SAF-001, SAF-003, INS-016, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let work = self.switch_on_now(instrument);
+        let switched_off = instrument.switched_off.load(Ordering::SeqCst);
+        let work = self.switch_on_now(instrument, User::Client, switched_off);
         self.recorded(instrument, Action::On, (None, None), work)
             .await
     }
 
-    async fn switch_on_now(&self, instrument: &Instrument) -> Result<InstrumentView> {
-        let switched_off = instrument.switched_off.load(Ordering::SeqCst);
+    /// Like `switch_on`, for the test that uses the instrument. The output
+    /// stays off if it was switched off since `switched_off` was read.
+    pub(crate) async fn switch_on_for_test(
+        &self,
+        name: &str,
+        switched_off: u64,
+    ) -> Result<InstrumentView> {
+        let instrument = self.instrument(name)?;
+        let work = self.switch_on_now(instrument, User::Test, switched_off);
+        self.recorded(instrument, Action::On, (None, None), work)
+            .await
+    }
+
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// How often the output was switched off.
+    pub(crate) fn switched_off(&self, name: &str) -> u64 {
+        self.instruments[name].switched_off.load(Ordering::SeqCst)
+    }
+
+    /// What is known now, without waiting.
+    pub(crate) fn view_of(&self, name: &str) -> InstrumentView {
+        self.instruments[name].view()
+    }
+
+    /// Switches off one instrument for a test, without aborting the test.
+    pub(crate) async fn switch_off_named(&self, name: &str) -> OffResult {
+        self.switch_off(&self.instruments[name]).await
+    }
+
+    async fn switch_on_now(
+        &self,
+        instrument: &Instrument,
+        user: User,
+        switched_off: u64,
+    ) -> Result<InstrumentView> {
         let _command = instrument.commands.lock().await;
+        self.may_change(instrument, user)?;
         let token = self.ready(instrument).await?;
         let state = self.current(instrument, &token).await?;
         let limits = &instrument.config.limits;
@@ -1112,7 +1206,15 @@ impl Service {
 
     pub async fn switch_off_one(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
+        let abort = || {
+            if self.player.uses(name) {
+                self.player.abort(&format!("{name} was switched off"));
+            }
+        };
+        abort();
         let result = self.switch_off(instrument).await;
+        // A test may have started in the meantime.
+        abort();
         match result.off {
             true => Ok(instrument.view()),
             false => Err(not_carried_out(result.detail)),
@@ -1126,6 +1228,7 @@ impl Service {
         let instrument = self.instrument(name)?;
         let work = async {
             let _command = instrument.commands.lock().await;
+            self.may_change(instrument, User::Client)?;
             let token = self.ready(instrument).await?;
             self.command_to(instrument, &token, Request::Release(pb::Release {}))
                 .await
@@ -1133,6 +1236,13 @@ impl Service {
         self.recorded(instrument, Action::Release, (None, None), work)
             .await
     }
+}
+
+/// Who sends a command.
+#[derive(Clone, Copy, PartialEq)]
+enum User {
+    Client,
+    Test,
 }
 
 enum ConnectError {
