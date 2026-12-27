@@ -27,7 +27,7 @@ def free_port():
     """A port for the service. The operating system must not choose it: it could
     give the same port to a driver before the service starts. It chooses from
     32768 on Linux and from 49152 on Windows and macOS."""
-    while True:
+    for _ in range(1000):
         port = 20_000 + next(NEXT) % 12_000
         with socket.socket() as free:
             try:
@@ -35,6 +35,7 @@ def free_port():
             except OSError:
                 continue
             return port
+    raise RuntimeError("no free port")
 
 
 class Lab:

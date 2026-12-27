@@ -33,7 +33,7 @@ const THREE: &str = "instruments:
 /// chooses from 32768 on Linux and from 49152 on Windows and macOS.
 fn free_port() -> u16 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    loop {
+    for _ in 0..1000 {
         // Other processes run tests at the same time.
         let next = std::process::id().wrapping_mul(8) + NEXT.fetch_add(1, Ordering::Relaxed);
         let port = 20_000 + (next % 12_000) as u16;
@@ -41,6 +41,7 @@ fn free_port() -> u16 {
             return port;
         }
     }
+    panic!("no free port");
 }
 
 struct Lab {
