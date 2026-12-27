@@ -49,27 +49,27 @@ RELATIONS:
 [REQUIREMENT]
 MID: 039dfd4afe224d04954f8ba4417f53ec
 UID: INS-002
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: One owner for every instrument
 STATEMENT: >>>
-The command line, the web UI and tests must reach an instrument only through the service. All of them must see the same state of the instrument.
+The command line and the web UI must reach an instrument only through the service. Both must see the same state of the instrument.
 <<<
 RATIONALE: >>>
 A second way to the instrument leads to port conflicts and bypasses the limits.
 <<<
 ORIGIN: Brainstorming BS-06
 COMMENT: >>>
-[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026.
+[Claude] Taken from the brainstorming by the78mole, agreed on 23.12.2026. The part on tests was moved to [LINK: TST-006] on 27.12.2026, as decided by the78mole.
 <<<
 COMMENT: >>>
 [DE] Ein Besitzer je Gerät
 
-Aussage: Kommandozeile, Weboberfläche und Tests dürfen ein Gerät nur über den Dienst erreichen. Alle müssen denselben Zustand des Geräts sehen.
+Aussage: Kommandozeile und Weboberfläche dürfen ein Gerät nur über den Dienst erreichen. Beide müssen denselben Zustand des Geräts sehen.
 
 Begründung: Ein zweiter Weg zum Gerät führt zu Port-Konflikten und umgeht die Limits.
 
-Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt.
+Kommentar: [Claude] Aus dem Brainstorming von the78mole übernommen, am 23.12.2026 bestätigt. Der Teil über Tests steht seit dem 27.12.2026 in [LINK: TST-006], wie von the78mole entschieden.
 <<<
 RELATIONS:
 - TYPE: Parent
