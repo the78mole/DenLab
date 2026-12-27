@@ -55,13 +55,14 @@ from sending commands to the instrument.
 [driver protocol](../../docs/driver-protocol.md), the sign of life and the
 switch-off function. Your driver implements the class `PowerSupply` and calls
 `main`.
+Start with the [template](../templates/README.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) is an
-example.
+example for an instrument with a binary protocol.
 
 ## Tests
 
 ```sh
-cargo build
+cargo build --workspace
 pip install -r requirements-dev.txt -e drivers/python
 pytest drivers/python/tests
 ```

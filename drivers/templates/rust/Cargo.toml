@@ -1,0 +1,12 @@
+[package]
+name = "denlab-my-supply"
+version = "0.1.0"
+edition = "2021"
+description = "DenLab driver for my power supply"
+publish = false
+
+[dependencies]
+# CHANGE: the release of your service, so that both have the same version of the
+# driver protocol.
+denlab-core = { git = "https://github.com/the78mole/DenLab", tag = "v0.6.0" }
+serial2 = "0.2"

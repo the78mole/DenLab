@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "denlab-my-supply"
+version = "0.1.0"
+description = "DenLab driver for my power supply"
+requires-python = ">=3.11"
+dependencies = [
+    # CHANGE: the release of your service, so that both have the same version of
+    # the driver protocol.
+    "denlab-drivers @ git+https://github.com/the78mole/DenLab@v0.6.0#subdirectory=drivers/python",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+denlab-my-supply = "my_supply:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+only-include = ["my_supply.py"]

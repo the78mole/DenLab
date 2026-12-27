@@ -34,9 +34,9 @@ missing). New requirements start as Proposed.
 
 <!-- Commands and results. Name what you could not check. -->
 
-- [ ] `cargo test --locked`
+- [ ] `cargo test --workspace --locked`
 - [ ] in `web`: `npm test` and `npm run build`
-- [ ] `pytest tests drivers/python/tests`
+- [ ] `pytest tests drivers/python/tests drivers/templates/python`
 - [ ] `cargo fmt --all -- --check` and `cargo clippy --workspace --locked --all-targets -- -D warnings`
 - [ ] `strictdoc export . --output-dir output` (for changes to the requirements or to `@relation` markers)
 - [ ] Checked with real hardware. Instruments and operating system:

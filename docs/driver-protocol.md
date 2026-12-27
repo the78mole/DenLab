@@ -30,7 +30,8 @@ The service adds one more argument:
 - `switch-off`: the switch-off function. Open the connection to the instrument,
   switch off the output, read it back and end, with exit code 0 only if the
   output is off. This must work without the service, and also after the driver
-  itself was ended in the middle of its work.
+  itself was ended in the middle of its work. It is the last resort, so try
+  again for about 2 seconds if it fails. The service ends it after 5 seconds.
 
 | Variable | Content |
 | --- | --- |
@@ -61,7 +62,8 @@ The service adds one more argument:
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then
   switches off the other outputs too.
 
-Two libraries do all this:
+Two libraries do all this. [Templates](../drivers/templates/README.md) show how
+to write a driver with them:
 
 - Python: [`drivers/python`](../drivers/python/README.md), with the driver for
   the FNIRSI DPS-150 as example

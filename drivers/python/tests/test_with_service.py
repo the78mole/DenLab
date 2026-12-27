@@ -16,18 +16,18 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[3]
-PROGRAM = os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab")
+PROGRAM = Path(os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab"))
 
 
 class Lab:
-    def __init__(self, folder, instrument):
+    def __init__(self, folder, port, driver):
         self.folder = folder
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
+            service_port = free.getsockname()[1]
         self.environment = {
             **os.environ,
-            "DENLAB_PORT": str(port),
+            "DENLAB_PORT": str(service_port),
             "DENLAB_STATE_DIR": str(folder / "state"),
         }
         self.environment.pop("DENLAB_SETUP", None)
@@ -35,8 +35,8 @@ class Lab:
             "instruments": {
                 "supply": {
                     "class": "PowerSupply",
-                    "driver": [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"],
-                    "connection": {"port": instrument.port},
+                    "driver": driver,
+                    "connection": {"port": port},
                     "limits": {"voltage": "12 V", "current": "1 A", "power": "10 W"},
                 }
             }
@@ -63,7 +63,7 @@ class Lab:
 
 @pytest.fixture
 def lab(tmp_path, instrument):
-    lab = Lab(tmp_path, instrument)
+    lab = Lab(tmp_path, instrument.port, [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"])
     yield lab
     lab.run("stop")
 
