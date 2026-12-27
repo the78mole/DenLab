@@ -27,8 +27,10 @@ def test_only_what_ends_up_in_the_program_counts():
     nodes = {
         "core": [dependency("a", None), dependency("test", "dev"), dependency("build", "build")],
         "template": [dependency("serial", None)],
-        "a": [dependency("b", "build", None)],
+        "a": [dependency("b", "build", None), dependency("derive", None)],
         "b": [],
+        "derive": [dependency("syn", None)],
+        "syn": [],
         "test": [],
         "build": [],
         "serial": [],
@@ -36,7 +38,14 @@ def test_only_what_ends_up_in_the_program_counts():
     names = {"core": "denlab-core"}
     resolved = {
         "workspace_members": ["core", "template"],
-        "packages": [{"id": id, "name": names.get(id, id)} for id in nodes],
+        "packages": [
+            {
+                "id": id,
+                "name": names.get(id, id),
+                "targets": [{"kind": ["proc-macro" if id == "derive" else "lib"]}],
+            }
+            for id in nodes
+        ],
         "resolve": {"nodes": [{"id": id, "deps": deps} for id, deps in nodes.items()]},
     }
     assert licenses.shipped(resolved) == {"a", "b"}
@@ -65,8 +74,18 @@ def test_web_packages(tmp_path):
 
 def test_all_license_files_of_a_package_count(tmp_path):
     for name in ("LICENSE-MIT", "NOTICE", "COPYING.md", "lib.rs", "Unlicense"):
-        (tmp_path / name).write_text(name)
-    assert licenses.texts_in(tmp_path).split() == ["COPYING.md", "LICENSE-MIT", "NOTICE", "Unlicense"]
+        (tmp_path / name).write_text(f"text in {name}\n")
+    texts = ["text in COPYING.md", "text in LICENSE-MIT", "text in NOTICE", "text in Unlicense"]
+    assert licenses.texts_in(tmp_path).split("\n\n") == texts
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need special rights on Windows")
+def test_links_do_not_count(tmp_path):
+    package = tmp_path / "package"
+    package.mkdir()
+    (tmp_path / "secret").write_text("secret")
+    (package / "LICENSE").symlink_to(tmp_path / "secret")
+    assert licenses.texts_in(package) == ""
 
 
 def test_same_text_appears_once():
@@ -78,25 +97,31 @@ def test_same_text_appears_once():
     assert f"\na 1\nb 2\n{licenses.LINE}\n\nSame\ntext\n" in text
 
 
+def test_component_for_some_systems_is_marked():
+    text = licenses.document([Component("a", "1", "MIT", "A", ("Windows", "macOS")), Component("b", "2", "MIT", "B")])
+    assert "- a 1 (MIT), only for Windows and macOS\n- b 2 (MIT)\n" in text
+
+
 def test_text_of_a_page():
     page = "<html><head><title>No</title></head><body><h1>A &amp; B</h1>\n\n\n\n<p>C</p></body></html>"
     assert licenses.plain(page) == "A & B\n\nC"
 
 
-@pytest.mark.parametrize("text, code", [("Some text", 0), ("", 1)])
-def test_missing_text_is_an_error(monkeypatch, tmp_path, capsys, text, code):
-    monkeypatch.setattr(licenses, "rust", lambda: [Component("crate", "1", "MIT", text)])
+@pytest.mark.parametrize("empty", [None, "crate", "std", "musl"])
+def test_missing_text_is_an_error(monkeypatch, tmp_path, capsys, empty):
+    texts = {name: "" if name == empty else f"Text of {name}" for name in ("crate", "std", "musl")}
+    monkeypatch.setattr(licenses, "rust", lambda: [Component("crate", "1", "MIT", texts["crate"])])
     monkeypatch.setattr(licenses, "web", lambda: [])
-    monkeypatch.setattr(licenses, "standard_library", lambda: Component("std", "1", "MIT", "Text of std"))
+    monkeypatch.setattr(licenses, "standard_library", lambda: Component("std", "1", "MIT", texts["std"]))
     musl, output = tmp_path / "musl", tmp_path / "output"
-    musl.write_text("Text of musl")
-    assert licenses.main([str(output), "--musl", str(musl)]) == code
-    assert output.exists() is (code == 0)
-    if code:
-        assert "crate 1" in capsys.readouterr().err
+    musl.write_text(texts["musl"])
+    assert licenses.main([str(output), "--musl", str(musl)]) == (1 if empty else 0)
+    if empty:
+        assert not output.exists()
+        assert f"no license text: {empty} " in capsys.readouterr().err
     else:
         content = output.read_text()
-        assert all(part in content for part in ("Some text", "Text of std", "Text of musl"))
+        assert all(text in content for text in texts.values())
 
 
 def test_the_same_targets_as_in_the_workflow():

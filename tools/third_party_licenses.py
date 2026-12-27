@@ -23,14 +23,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The targets of the job "Core" in .github/workflows/build.yml.
-TARGETS = (
-    "x86_64-unknown-linux-musl",
-    "aarch64-unknown-linux-musl",
-    "x86_64-pc-windows-msvc",
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
-)
+# The targets of the job "Core" in .github/workflows/build.yml, each with its
+# operating system.
+TARGETS = {
+    "x86_64-unknown-linux-musl": "Linux",
+    "aarch64-unknown-linux-musl": "Linux",
+    "x86_64-pc-windows-msvc": "Windows",
+    "aarch64-apple-darwin": "macOS",
+    "x86_64-apple-darwin": "macOS",
+}
 
 # Packages without a text of their own, and the one from the same project whose
 # text applies.
@@ -46,24 +47,29 @@ class Component:
     version: str
     license: str
     text: str
+    # Operating systems whose release contains the component, empty for all.
+    only: tuple[str, ...] = ()
 
 
 def texts_in(folder: Path) -> str:
-    """The content of all license files in the folder of a package."""
-    files = sorted(file for file in folder.iterdir() if file.is_file() and FILE.match(file.name))
+    """The content of all license files in the folder of a package. A link could
+    lead to any file on this computer, so links do not count."""
+    files = sorted(
+        file for file in folder.iterdir() if FILE.match(file.name) and file.is_file() and not file.is_symlink()
+    )
     return "\n\n".join(file.read_text(encoding="utf-8", errors="replace").strip() for file in files)
 
 
 def shipped(resolved: dict) -> set[str]:
     """IDs of the packages that end up in the program, without those for tests
-    and for the build."""
+    and for the build. Procedural macros only run during the build."""
     nodes = {node["id"]: node for node in resolved["resolve"]["nodes"]}
-    packages = {package["id"]: package["name"] for package in resolved["packages"]}
-    waiting = [id for id in resolved["workspace_members"] if packages[id] == "denlab-core"]
+    packages = {package["id"]: package for package in resolved["packages"]}
+    waiting = [id for id in resolved["workspace_members"] if packages[id]["name"] == "denlab-core"]
     found: set[str] = set()
     while waiting:
         id = waiting.pop()
-        if id in found:
+        if id in found or any("proc-macro" in target["kind"] for target in packages[id]["targets"]):
             continue
         found.add(id)
         for dependency in nodes[id]["deps"]:
@@ -73,7 +79,9 @@ def shipped(resolved: dict) -> set[str]:
 
 
 def rust() -> Iterator[Component]:
-    for target in TARGETS:
+    found: dict[str, dict] = {}
+    systems: dict[str, set[str]] = {}
+    for target, system in TARGETS.items():
         output = subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target],
             cwd=ROOT,
@@ -84,8 +92,12 @@ def rust() -> Iterator[Component]:
         wanted = shipped(resolved)
         for package in resolved["packages"]:
             if package["id"] in wanted:
-                text = texts_in(Path(package["manifest_path"]).parent)
-                yield Component(package["name"], package["version"], package["license"] or "", text)
+                found[package["id"]] = package
+                systems.setdefault(package["id"], set()).add(system)
+    for id, package in found.items():
+        text = texts_in(Path(package["manifest_path"]).parent)
+        only = () if systems[id] == set(TARGETS.values()) else tuple(sorted(systems[id]))
+        yield Component(package["name"], package["version"], package["license"] or "", text, only)
 
 
 def web(folder: Path = ROOT / "web") -> Iterator[Component]:
@@ -121,10 +133,15 @@ def document(components: list[Component]) -> str:
     for component in components:
         # Copies often differ only in line breaks.
         by_text.setdefault(" ".join(component.text.split()), []).append(component)
+    lines = [
+        f"- {component.name} {component.version} ({component.license})"
+        + (f", only for {' and '.join(component.only)}" if component.only else "")
+        for component in components
+    ]
     parts = [
         "DenLab contains the following components from other projects. The license\n"
         "of DenLab itself is in the file LICENSE.",
-        "\n".join(f"- {component.name} {component.version} ({component.license})" for component in components),
+        "\n".join(lines),
     ]
     for same in by_text.values():
         names = "\n".join(f"{component.name} {component.version}" for component in same)
@@ -138,12 +155,13 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--musl", type=Path, required=True, help="license text of the C library musl")
     options = parser.parse_args(arguments)
     packages = sorted({*rust(), *web()}, key=lambda component: (component.name.lower(), component.version))
-    if missing := [component for component in packages if not component.text]:
+    # Ubuntu's package brings the text without the version.
+    musl = Component("musl", "libc", "MIT", options.musl.read_text(encoding="utf-8").strip(), ("Linux",))
+    components = [*packages, standard_library(), musl]
+    if missing := [component for component in components if not component.text]:
         for component in missing:
             print(f"no license text: {component.name} {component.version}", file=sys.stderr)
         return 1
-    musl = Component("musl", "only for Linux", "MIT", options.musl.read_text(encoding="utf-8").strip())
-    components = [*packages, standard_library(), musl]
     options.output.write_text(document(components), encoding="utf-8")
     print(f"{len(components)} components")
     return 0
