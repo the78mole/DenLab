@@ -58,6 +58,7 @@ REQUIREMENTS_DIR = "requirements"
 #: Files that may contain references to requirements. Matches
 #: ``include_source_paths`` in ``strictdoc_config.py``.
 SOURCE_GLOBS = (
+    ".github/workflows/**/*.yml",
     "core/src/**/*.rs",
     "core/tests/**/*.rs",
     "web/src/**/*.ts",

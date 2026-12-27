@@ -1,3 +1,5 @@
+# @relation(ARCH-004, DEL-001, DEL-002, scope=file)
+
 name: Build
 
 # Builds core and web UI of DenLab.
@@ -19,9 +21,12 @@ permissions:
   contents: read
 
 # Runs on main one after the other so that every run sees the tag of the previous one.
+# "max" lets all of them wait. With "single", GitHub cancels a waiting run as
+# soon as the next one arrives, and that state never gets a version.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+  queue: ${{ github.ref != 'refs/heads/main' && 'max' || 'single' }}
 
 jobs:
   version:

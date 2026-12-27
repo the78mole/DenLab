@@ -105,8 +105,11 @@ def test_export_lives_under_requirements(repo: Path) -> None:
     out = build(repo)
     assert (out / "requirements" / "choice_statistics.html").read_text(encoding="utf-8") == "choice_statistics.html"
     assert (out / "requirements" / "_static" / "base.css").is_file()
-    # The start page is the overview, not the export.
-    assert "Implementation status" in (out / "index.html").read_text(encoding="utf-8")
+    # The start page is the overview, not the export. Its tiles lead there.
+    index = (out / "index.html").read_text(encoding="utf-8")
+    assert "Implementation status" in index
+    assert 'href="requirements/choice_statistics.html"' in index
+    assert 'href="requirements/traceability_matrix.html"' in index
 
 
 def test_report_shows_failures_and_missing_runs(repo: Path) -> None:
