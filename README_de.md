@@ -28,7 +28,7 @@ beschreiben die
 | [`proto`](proto) | Nachrichten zwischen Dienst und Treibern, siehe [Treiberprotokoll](docs/driver-protocol_de.md) |
 | [`drivers/python`](drivers/python) | Treiber in Python |
 | [`drivers/templates`](drivers/templates/README_de.md) | Vorlagen für eigene Treiber in Python oder Rust |
-| [`schema`](schema) | JSON-Schema der Aufbau-Datei |
+| [`schema`](schema) | JSON-Schemas der Aufbau-Datei und der Test-Datei |
 | [`examples`](examples) | Beispiel für einen Aufbau |
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |

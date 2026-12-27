@@ -463,6 +463,40 @@ fn stopping_switches_off() {
     assert!(service.wait().unwrap().success());
 }
 
+/// @relation(TST-005, scope=function)
+#[test]
+fn recording_becomes_a_test() {
+    let lab = Lab::new(&format!(
+        "{ONE}connections: {{vin: [supply.+, dut.VIN], ground: [supply.-, dut.GND]}}\n"
+    ));
+    lab.ok(&["record", "start"]);
+    lab.switch_on(&["supply"]);
+    lab.ok(&["off", "supply"]);
+    lab.ok(&["record", "stop"]);
+    lab.ok(&["stop"]);
+    let file = lab.directory.path().join("test.yaml");
+    let file = file.to_str().unwrap();
+    let convert = ["test", "from-recording", "-o", file];
+    let output = lab.run(&convert);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    // A test that was changed by hand is not overwritten.
+    lab.fails(1, &convert);
+    let checked = lab.ok(&["test", "check", file]);
+    assert_eq!(checked["steps"][0], "Recorded session");
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(
+        text.contains("hi: dut.VIN") && text.contains("voltage: 5 V"),
+        "{text}"
+    );
+    std::fs::write(file, text.replace("voltage: 5 V", "voltage: 61 V")).unwrap();
+    let error = lab.fails(3, &["test", "check", file]);
+    assert!(
+        error.contains("61 V") && error.contains("supply"),
+        "{error}"
+    );
+}
+
 /// @relation(OPS-006, scope=function)
 #[test]
 fn recording_contains_measurements_and_actions() {

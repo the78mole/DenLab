@@ -72,7 +72,7 @@ pub struct Dut {
 }
 
 /// Name of the device under test in a net.
-const DUT: &str = "dut";
+pub const DUT: &str = "dut";
 /// Name of the test adapter in a net.
 const ADAPTER: &str = "adapter";
 
@@ -485,31 +485,41 @@ impl SetupFile {
     pub fn read(path: &Path) -> Result<Self, String> {
         let shown = path.display();
         let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
-        // JSON is read by the same parser, because YAML contains it.
-        let place = |error: serde_yaml_ng::Error| {
-            let place = error
-                .location()
-                .map_or(String::new(), |l| format!(":{}:{}", l.line(), l.column()));
-            let mut reason = error.to_string();
-            if let Some(end) = reason.rfind(" at line ") {
-                reason.truncate(end);
-            }
-            format!("{shown}{place}: {reason}")
-        };
-        let setup: Setup = serde_yaml_ng::from_str(&text).map_err(place)?;
-        let nets = Nets {
-            instruments: &setup.instruments,
-            used: BTreeMap::new(),
-            names: Vec::new(),
-        };
-        serde_yaml_ng::Deserializer::from_str(&text)
-            .deserialize_map(nets)
-            .map_err(place)?;
+        let setup = Setup::parse(&text).map_err(|e| format!("{shown}{e}"))?;
         let path = std::path::absolute(path).map_err(|e| format!("{shown}: {e}"))?;
         // The same file must have the same path, whichever way it was named.
         #[cfg(not(windows))]
         let path = path.canonicalize().unwrap_or(path);
         Ok(Self { path, text, setup })
+    }
+}
+
+/// Line and reason of an error, to be put after the name of the file.
+pub fn place(error: serde_yaml_ng::Error) -> String {
+    let place = error
+        .location()
+        .map_or(String::new(), |l| format!(":{}:{}", l.line(), l.column()));
+    let mut reason = error.to_string();
+    if let Some(end) = reason.rfind(" at line ") {
+        reason.truncate(end);
+    }
+    format!("{place}: {reason}")
+}
+
+impl Setup {
+    /// Reads and checks the text of a setup. The error begins with the line.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        // JSON is read by the same parser, because YAML contains it.
+        let setup: Setup = serde_yaml_ng::from_str(text).map_err(place)?;
+        let nets = Nets {
+            instruments: &setup.instruments,
+            used: BTreeMap::new(),
+            names: Vec::new(),
+        };
+        serde_yaml_ng::Deserializer::from_str(text)
+            .deserialize_map(nets)
+            .map_err(place)?;
+        Ok(setup)
     }
 }
 
