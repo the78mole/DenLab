@@ -20,7 +20,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch};
 
 use crate::recording::{self, Entry, Format, Running};
 use crate::service::{Error, ErrorKind, InstrumentView, OffResult, Service};
@@ -68,6 +68,9 @@ const LIVE_INTERVAL: Duration = Duration::from_millis(100);
 /// if the service hangs.
 const LIVE_REPEAT: Duration = Duration::from_millis(500);
 
+/// How long the service waits for requests that are running when it stops.
+const LAST_REQUESTS: Duration = Duration::from_secs(2);
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetValues {
@@ -85,7 +88,7 @@ pub struct OffResults {
 #[derive(Clone)]
 struct App {
     service: Arc<Service>,
-    stop: Arc<Notify>,
+    stop: Arc<watch::Sender<bool>>,
 }
 
 impl IntoResponse for Error {
@@ -183,7 +186,7 @@ async fn all_off(State(app): State<App>) -> Json<OffResults> {
 async fn stop(State(app): State<App>) -> Json<OffResults> {
     let outputs = complete(async move {
         let outputs = app.service.stop().await;
-        app.stop.notify_one();
+        app.stop.send_replace(true);
         outputs
     })
     .await;
@@ -455,16 +458,25 @@ pub async fn serve(
         crate::VERSION,
         service.setup.path.display()
     );
-    let stop = Arc::new(Notify::new());
+    let stop = Arc::new(watch::Sender::new(false));
     let app = App {
         service: service.clone(),
         stop: stop.clone(),
     };
     let server = tokio::spawn(async move {
-        let stopped = stop.clone();
-        axum::serve(listener, router(app, web))
-            .with_graceful_shutdown(async move { stopped.notified().await })
-            .await
+        let stopped = |mut stop: watch::Receiver<bool>| async move {
+            let _ = stop.wait_for(|stop| *stop).await;
+        };
+        let requests = axum::serve(listener, router(app, web))
+            .with_graceful_shutdown(stopped(stop.subscribe()));
+        tokio::select! {
+            result = requests => result,
+            // A download that nobody continues must not keep the service.
+            _ = async {
+                stopped(stop.subscribe()).await;
+                tokio::time::sleep(LAST_REQUESTS).await;
+            } => Ok(()),
+        }
     });
     tokio::pin!(server);
     let off = tokio::select! {

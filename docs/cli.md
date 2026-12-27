@@ -88,8 +88,8 @@ outputs and then ends the recording.
   instrument, whether the output is on, measured values and set values with the
   unit in the name of the column, CV or CC, and a protection that has tripped.
 - **JSON** also contains the events, such as `set`, `on`, `off` or
-  `disconnected`, with time, set values and the reason if one was rejected or
-  not carried out. The units are in `units`, and the setup file and the
+  `disconnected`, with time, set values and the `result`: `ok`, `failed` with
+  the reason, or `unknown` if the recording ended first. The units are in `units`, and the setup file and the
   instruments are included.
 - `sha256` of the setup file is the version of the setup. In CSV it is in every
   row.
@@ -101,9 +101,10 @@ without `--format` it writes CSV, or JSON if the name of the file ends with
 `.json`.
 
 The service writes each measurement at once, so a recording can also be read
-while it is running or after the service was ended by force. The files are in
+while it is running or after the service was ended by force. If the computer
+fails, about the last second can be missing. The files are in
 the folder that `denlab record list` shows. One hour takes about 10 MB for each
-instrument. DenLab does not delete recordings, but you can delete the files.
+instrument. Only your user account can read them. DenLab does not delete recordings, but you can delete the files.
 
 ## Exit codes
 

@@ -313,7 +313,10 @@ fn serve(options: &Options, web: bool) -> Result<()> {
     // Checked here too, for the exit code.
     read_setup(&path)?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| Failure::new(Exit::Other, e))?;
-    match runtime.block_on(crate::api::serve(&path, options.port, state_dir()?, web)) {
+    let result = runtime.block_on(crate::api::serve(&path, options.port, state_dir()?, web));
+    // Otherwise it would wait for a disk that hangs.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    match result {
         Ok(true) => Ok(()),
         Ok(false) => Err(Failure::new(
             Exit::NotCarriedOut,

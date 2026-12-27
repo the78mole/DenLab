@@ -4,6 +4,7 @@
 //! @relation(INS-002, INS-003, ARCH-009, SAF-010, scope=file)
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,7 +22,7 @@ use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, S
 
 use crate::driver;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::recording::{Action, Recorder, Running};
+use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
 
@@ -307,6 +308,7 @@ impl Instrument {
         let mut view = self.view.lock().unwrap();
         if view.error.as_ref() != Some(&error) {
             log(&self.name, &error);
+            self.recorder.connection(&self.name, Err(error.clone()));
         }
         view.connection = connection;
         view.error = Some(error);
@@ -329,8 +331,7 @@ pub struct Service {
     /// for, for example from an unknown driver, are dropped.
     waiting: Mutex<HashMap<(String, u64), oneshot::Sender<pb::ToService>>>,
     next_id: AtomicU64,
-    started: Instant,
-    started_unix_ns: u64,
+    clock: Clock,
     instruments: BTreeMap<String, Arc<Instrument>>,
     stopping: AtomicBool,
     recorder: Arc<Recorder>,
@@ -346,7 +347,8 @@ impl Service {
         // Only this computer (SAF-020).
         let endpoint = socket.bind("tcp://127.0.0.1:0").await?.to_string();
         let (sender, receiver) = socket.split();
-        let recorder = Arc::new(Recorder::new(&state_dir));
+        let clock = Clock::new()?;
+        let recorder = Arc::new(Recorder::new(&state_dir, clock));
         let instruments = setup
             .setup
             .instruments
@@ -387,8 +389,7 @@ impl Service {
             sender,
             waiting: Mutex::default(),
             next_id: AtomicU64::new(1),
-            started: Instant::now(),
-            started_unix_ns: SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64,
+            clock,
             instruments,
             stopping: AtomicBool::new(false),
             recorder,
@@ -398,14 +399,6 @@ impl Service {
             tokio::spawn(service.clone().supervise(instrument.clone()));
         }
         Ok(service)
-    }
-
-    /// Clock for all timestamps. It never jumps, even if the one of the
-    /// computer is set.
-    ///
-    /// @relation(ARCH-011, scope=function)
-    fn now(&self) -> u64 {
-        self.started_unix_ns + self.started.elapsed().as_nanos() as u64
     }
 
     async fn receive(self: Arc<Self>, mut receiver: RouterRecvHalf) {
@@ -445,7 +438,7 @@ impl Service {
         loop {
             let message = pb::ToDriver {
                 id,
-                service_time_ns: self.now(),
+                service_time_ns: self.clock.now(),
                 body: Some(body.clone()),
             };
             let mut frames = ZmqMessage::from(token.as_bytes().to_vec());
@@ -672,7 +665,8 @@ impl Service {
             match self.connect(&instrument).await {
                 Ok(token) => {
                     log(&instrument.name, "connected");
-                    self.record(&instrument, self.now(), Action::Connected, None);
+                    let info = instrument.view().info;
+                    self.recorder.connection(&instrument.name, Ok(info));
                     // The sign of life comes from the same task as the
                     // measurements. If it fails, the driver switches off.
                     let reason = tokio::select! {
@@ -713,8 +707,6 @@ impl Service {
     /// @relation(SAF-007, SAF-008, scope=function)
     async fn lost(self: &Arc<Self>, instrument: &Arc<Instrument>, token: &str, reason: String) {
         instrument.disconnected(Connection::Lost, reason.clone());
-        let (now, lost) = (self.now(), Some(reason.clone()));
-        self.record(instrument, now, Action::Disconnected, lost);
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
@@ -777,10 +769,11 @@ impl Service {
     ///
     /// @relation(SAF-010, SAF-012, scope=function)
     async fn switch_off(&self, instrument: &Instrument) -> OffResult {
-        let started = self.now();
+        let nothing = (None, None);
+        let number = self.recorder.begin(&instrument.name, Action::Off, nothing);
         let result = self.switch_off_now(instrument).await;
         let error = (!result.off).then(|| result.detail.clone());
-        self.record(instrument, started, Action::Off, error);
+        self.recorder.end(number, error);
         result
     }
 
@@ -845,7 +838,13 @@ impl Service {
         self.stopping.store(true, Ordering::SeqCst);
         let results = self.all_outputs_off().await;
         // The outputs are off. A disk that hangs must not hold up the rest.
-        let _ = timeout(STOP_TIMEOUT, self.stop_recording()).await;
+        let recording = timeout(STOP_TIMEOUT, self.recorder.close()).await;
+        if let Ok(Some(Running {
+            error: Some(error), ..
+        })) = recording
+        {
+            log("recording", &format!("not complete: {error}"));
+        }
         let mut ending = JoinSet::new();
         for instrument in self.instruments.values() {
             let (service, instrument) = (self.clone(), instrument.clone());
@@ -865,9 +864,19 @@ impl Service {
         results
     }
 
-    fn record(&self, instrument: &Instrument, time_ns: u64, action: Action, error: Option<String>) {
-        self.recorder
-            .event(&instrument.name, time_ns, action, (None, None), error);
+    /// Records an action from its beginning to its result.
+    async fn recorded(
+        &self,
+        instrument: &Instrument,
+        action: Action,
+        values: (Option<f64>, Option<f64>),
+        work: impl Future<Output = Result<InstrumentView>>,
+    ) -> Result<InstrumentView> {
+        let number = self.recorder.begin(&instrument.name, action, values);
+        let result = work.await;
+        let error = result.as_ref().err().map(|e| e.message.clone());
+        self.recorder.end(number, error);
+        result
     }
 
     /// The recording that is running.
@@ -878,30 +887,18 @@ impl Service {
     /// Records all instruments from now on.
     ///
     /// @relation(OPS-006, scope=function)
-    pub async fn start_recording(self: &Arc<Self>) -> Result<Running> {
-        if self.stopping.load(Ordering::SeqCst) {
-            return Err(rejected("the service is stopping"));
-        }
-        let service = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let (setup, views) = (&service.setup, service.views());
-            service.recorder.start(service.now(), setup, &views)
-        })
-        .await
-        .expect("starting a recording does not panic")
-        .map_err(rejected)
+    pub async fn start_recording(&self) -> Result<Running> {
+        let views = self.views();
+        let started = self.recorder.start(&self.setup, &views).await;
+        started.map_err(rejected)
     }
 
     /// Ends the recording. An error if it is not complete.
     ///
     /// @relation(OPS-006, scope=function)
-    pub async fn stop_recording(self: &Arc<Self>) -> Result<Running> {
-        let service = self.clone();
-        let recording =
-            tokio::task::spawn_blocking(move || service.recorder.stop(service.now())).await;
-        let recording = recording
-            .expect("ending a recording does not panic")
-            .ok_or_else(|| rejected("no recording is running"))?;
+    pub async fn stop_recording(&self) -> Result<Running> {
+        let recording = self.recorder.stop().await;
+        let recording = recording.ok_or_else(|| rejected("no recording is running"))?;
         match &recording.error {
             None => Ok(recording),
             Some(error) => Err(not_carried_out(format!(
@@ -1013,12 +1010,9 @@ impl Service {
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let started = self.now();
-        let result = self.set_values(instrument, volt, ampere).await;
-        let error = result.as_ref().err().map(|e| e.message.clone());
-        self.recorder
-            .event(name, started, Action::Set, (volt, ampere), error);
-        result
+        let work = self.set_values(instrument, volt, ampere);
+        self.recorded(instrument, Action::Set, (volt, ampere), work)
+            .await
     }
 
     async fn set_values(
@@ -1068,11 +1062,9 @@ impl Service {
     /// @relation(SAF-001, SAF-003, INS-016, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let started = self.now();
-        let result = self.switch_on_now(instrument).await;
-        let error = result.as_ref().err().map(|e| e.message.clone());
-        self.record(instrument, started, Action::On, error);
-        result
+        let work = self.switch_on_now(instrument);
+        self.recorded(instrument, Action::On, (None, None), work)
+            .await
     }
 
     async fn switch_on_now(&self, instrument: &Instrument) -> Result<InstrumentView> {
@@ -1132,17 +1124,14 @@ impl Service {
     /// @relation(INS-012, scope=function)
     pub async fn release(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
-        let started = self.now();
-        let result = async {
+        let work = async {
             let _command = instrument.commands.lock().await;
             let token = self.ready(instrument).await?;
             self.command_to(instrument, &token, Request::Release(pb::Release {}))
                 .await
-        }
-        .await;
-        let error = result.as_ref().err().map(|e| e.message.clone());
-        self.record(instrument, started, Action::Release, error);
-        result
+        };
+        self.recorded(instrument, Action::Release, (None, None), work)
+            .await
     }
 }
 

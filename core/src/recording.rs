@@ -7,19 +7,22 @@
 //!
 //! @relation(OPS-006, scope=file)
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, SystemTimeError, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 
-use crate::service::{InstrumentView, State};
+use crate::service::{Info, InstrumentView, State};
 use crate::setup::SetupFile;
 
 const FORMAT: &str = "denlab-recording";
@@ -44,19 +47,35 @@ pub enum Action {
     Disconnected,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Ok,
+    Failed,
+    /// The recording has ended before the action.
+    Unknown,
+}
+
+/// Something that begins now. It is written at once, so events are in the
+/// order in which they began. The [`Line::Result`] follows.
 #[derive(Debug, Serialize)]
-pub struct Event {
-    /// When it began, on the clock of the service.
-    pub time: String,
-    pub instrument: String,
-    pub action: Action,
+struct Event<'a> {
+    /// Connects the event with its result.
+    number: u64,
+    time: String,
+    instrument: &'a str,
+    action: Action,
     /// Set values, only for [`Action::Set`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub volt: Option<f64>,
+    volt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ampere: Option<f64>,
+    ampere: Option<f64>,
+    /// The instrument, only for [`Action::Connected`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    info: Option<Info>,
+    result: Outcome,
     /// Why it was rejected or not carried out, or the connection was lost.
-    pub error: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -82,7 +101,12 @@ struct Measurement<'a> {
 #[serde(rename_all = "snake_case")]
 enum Line<'a> {
     Measurement(Measurement<'a>),
-    Event(&'a Event),
+    Event(Event<'a>),
+    Result {
+        number: u64,
+        result: Outcome,
+        error: Option<String>,
+    },
     Stopped(&'a str),
 }
 
@@ -95,13 +119,22 @@ pub struct Running {
     pub error: Option<String>,
 }
 
+/// Lines that may wait for the disk, about a minute with ten instruments.
+const WAITING: usize = 10_000;
+/// Time after which measurements are safe even if the computer fails.
+const SYNC: Duration = Duration::from_secs(1);
+/// How long a command waits for the disk.
+const DISK_TIMEOUT: Duration = Duration::from_secs(5);
+
+type Problem = Arc<Mutex<Option<String>>>;
+
 struct Active {
     id: String,
     started_ns: u64,
-    error: Arc<Mutex<Option<String>>>,
+    problem: Problem,
     /// Writing may take long. Switching off must not wait for it.
-    lines: mpsc::Sender<String>,
-    writer: JoinHandle<()>,
+    lines: mpsc::SyncSender<String>,
+    written: oneshot::Receiver<()>,
 }
 
 impl Active {
@@ -109,15 +142,21 @@ impl Active {
         Running {
             id: self.id.clone(),
             started: rfc3339(self.started_ns),
-            error: self.error.lock().unwrap().clone(),
+            error: self.problem.lock().unwrap().clone(),
         }
     }
 
     fn write(&self, line: &Line) {
+        let mut problem = self.problem.lock().unwrap();
+        // Not again after a gap, which nobody would notice.
+        if problem.is_some() {
+            return;
+        }
         let mut text = serde_json::to_string(line).expect("a line is valid JSON");
         text.push('\n');
-        // The writer has ended after an error, which `view` shows.
-        let _ = self.lines.send(text);
+        if self.lines.try_send(text).is_err() {
+            *problem = Some("the disk is too slow".into());
+        }
     }
 }
 
@@ -126,108 +165,146 @@ pub fn folder(state_dir: &Path) -> PathBuf {
     state_dir.join("recordings")
 }
 
+/// Clock for all timestamps. It never jumps, even if the one of the computer
+/// is set.
+///
+/// @relation(ARCH-011, scope=class)
+#[derive(Clone, Copy)]
+pub struct Clock {
+    started: Instant,
+    started_unix_ns: u64,
+}
+
+impl Clock {
+    pub fn new() -> Result<Self, SystemTimeError> {
+        Ok(Self {
+            started: Instant::now(),
+            started_unix_ns: SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64,
+        })
+    }
+
+    pub fn now(&self) -> u64 {
+        self.started_unix_ns + self.started.elapsed().as_nanos() as u64
+    }
+}
+
 /// Records one session at a time.
 pub struct Recorder {
+    clock: Clock,
     folder: PathBuf,
-    active: Mutex<Option<Active>>,
+    state: Mutex<RecorderState>,
+    /// Also counts between recordings, so that a result never belongs to an
+    /// event of another one.
+    next_number: AtomicU64,
+}
+
+#[derive(Default)]
+struct RecorderState {
+    active: Option<Active>,
+    /// The service is ending.
+    closed: bool,
 }
 
 impl Recorder {
-    pub fn new(state_dir: &Path) -> Self {
+    pub fn new(state_dir: &Path, clock: Clock) -> Self {
         Self {
+            clock,
             folder: folder(state_dir),
-            active: Mutex::default(),
+            state: Mutex::default(),
+            next_number: AtomicU64::new(1),
         }
     }
 
     pub fn running(&self) -> Option<Running> {
-        self.active.lock().unwrap().as_ref().map(Active::view)
+        self.state.lock().unwrap().active.as_ref().map(Active::view)
     }
 
-    /// Starts a recording. Fails if one is running.
-    pub fn start(
+    /// Starts a recording. Fails if one is running. It takes everything from
+    /// now on, also while its file is still being created.
+    pub async fn start(
         &self,
-        now_ns: u64,
         setup: &SetupFile,
         instruments: &[InstrumentView],
     ) -> Result<Running, String> {
-        let mut active = self.active.lock().unwrap();
-        if active.is_some() {
-            return Err("a recording is already running".into());
-        }
-        let started = rfc3339(now_ns);
-        let error = |e: io::Error| format!("cannot record in {}: {e}", self.folder.display());
-        std::fs::create_dir_all(&self.folder).map_err(error)?;
-        let (id, mut file) = create(&self.folder, &started).map_err(error)?;
-        let header = Header {
-            format: FORMAT,
-            version: FORMAT_VERSION,
-            id: &id,
-            started: &started,
-            denlab: crate::VERSION,
-            // The hash is the version of the setup. The text makes it possible
-            // to understand the recording after the file has changed.
-            setup: json!({
-                "file": setup.path.file_name().map(|name| name.to_string_lossy()),
-                "sha256": hash(&setup.text),
-                "text": setup.text,
-            }),
-            instruments: instruments
-                .iter()
-                .map(|i| json!({ "name": i.name, "class": i.class, "info": i.info }))
-                .collect(),
-        };
-        let mut first = serde_json::to_string(&header).expect("a header is valid JSON");
-        first.push('\n');
-        file.write_all(first.as_bytes()).map_err(error)?;
-
-        let (lines, receiver) = mpsc::channel::<String>();
-        let failed = Arc::new(Mutex::new(None));
-        let writer = {
-            let failed = failed.clone();
+        let (view, created) = {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err("the service is stopping".into());
+            }
+            if state.active.is_some() {
+                return Err("a recording is already running".into());
+            }
+            let started_ns = self.clock.now();
+            let started = rfc3339(started_ns);
+            let id = id(&started);
+            let header = header_line(&id, &started, setup, instruments);
+            let path = self.folder.join(&id).with_extension(EXTENSION);
+            let (lines, receiver) = mpsc::sync_channel(WAITING);
+            let (created_sender, created) = oneshot::channel();
+            let (written_sender, written) = oneshot::channel();
+            let problem = Problem::default();
+            let shown = problem.clone();
+            // A thread of its own: the service can end even if the disk hangs.
             std::thread::spawn(move || {
-                for line in receiver {
-                    if let Err(error) = file.write_all(line.as_bytes()) {
-                        *failed.lock().unwrap() = Some(error.to_string());
-                        return;
-                    }
+                if let Err(error) = write(&path, &header, created_sender, receiver) {
+                    shown.lock().unwrap().get_or_insert(error.to_string());
                 }
-            })
+                let _ = written_sender.send(());
+            });
+            let active = state.active.insert(Active {
+                id,
+                started_ns,
+                problem,
+                lines,
+                written,
+            });
+            (active.view(), created)
         };
-        let new = active.insert(Active {
-            id,
-            started_ns: now_ns,
-            error: failed,
-            lines,
-            writer,
-        });
-        Ok(new.view())
+        let error = match timeout(DISK_TIMEOUT, created).await {
+            Ok(Ok(Ok(()))) => return Ok(view),
+            Ok(Ok(Err(error))) => error.to_string(),
+            _ => "the disk does not respond".into(),
+        };
+        let mut state = self.state.lock().unwrap();
+        if state.active.as_ref().is_some_and(|a| a.id == view.id) {
+            state.active = None;
+        }
+        Err(format!(
+            "cannot record in {}: {error}",
+            self.folder.display()
+        ))
     }
 
     /// Ends the recording and waits until it is written. `None` if there was
     /// none.
-    pub fn stop(&self, now_ns: u64) -> Option<Running> {
-        let active = self.active.lock().unwrap().take()?;
-        active.write(&Line::Stopped(&rfc3339(now_ns)));
+    pub async fn stop(&self) -> Option<Running> {
+        let active = self.state.lock().unwrap().active.take()?;
+        active.write(&Line::Stopped(&rfc3339(self.clock.now())));
+        let mut view = active.view();
         let Active {
-            id,
-            started_ns,
-            error,
+            problem,
             lines,
-            writer,
+            written,
+            ..
         } = active;
         drop(lines);
-        let _ = writer.join();
-        let error = error.lock().unwrap().take();
-        Some(Running {
-            id,
-            started: rfc3339(started_ns),
-            error,
-        })
+        let in_time = timeout(DISK_TIMEOUT, written).await.is_ok();
+        view.error = problem.lock().unwrap().take();
+        if !in_time {
+            view.error
+                .get_or_insert("the disk does not respond".to_string());
+        }
+        Some(view)
+    }
+
+    /// Like [`Recorder::stop`], and nothing can be recorded any more.
+    pub async fn close(&self) -> Option<Running> {
+        self.state.lock().unwrap().closed = true;
+        self.stop().await
     }
 
     pub fn measurement(&self, instrument: &str, time_ns: u64, state: &State) {
-        if let Some(active) = &*self.active.lock().unwrap() {
+        if let Some(active) = &self.state.lock().unwrap().active {
             // One that was still under way when the recording began.
             if time_ns >= active.started_ns {
                 active.write(&Line::Measurement(Measurement { instrument, state }));
@@ -235,49 +312,158 @@ impl Recorder {
         }
     }
 
-    pub fn event(
+    /// An action begins. [`Recorder::end`] needs the number returned.
+    pub fn begin(
         &self,
         instrument: &str,
-        time_ns: u64,
         action: Action,
-        values: (Option<f64>, Option<f64>),
-        error: Option<String>,
-    ) {
-        if let Some(active) = &*self.active.lock().unwrap() {
-            if time_ns >= active.started_ns {
-                active.write(&Line::Event(&Event {
-                    time: rfc3339(time_ns),
-                    instrument: instrument.into(),
-                    action,
-                    volt: values.0,
-                    ampere: values.1,
-                    error,
-                }));
-            }
+        (volt, ampere): (Option<f64>, Option<f64>),
+    ) -> u64 {
+        let number = self.next_number.fetch_add(1, Ordering::Relaxed);
+        if let Some(active) = &self.state.lock().unwrap().active {
+            active.write(&Line::Event(Event {
+                number,
+                // Within the lock, so that the lines are in order.
+                time: rfc3339(self.clock.now()),
+                instrument,
+                action,
+                volt,
+                ampere,
+                info: None,
+                result: Outcome::Unknown,
+                error: None,
+            }));
+        }
+        number
+    }
+
+    pub fn end(&self, number: u64, error: Option<String>) {
+        if let Some(active) = &self.state.lock().unwrap().active {
+            active.write(&Line::Result {
+                number,
+                result: match error {
+                    None => Outcome::Ok,
+                    Some(_) => Outcome::Failed,
+                },
+                error,
+            });
         }
     }
+
+    /// The connection to an instrument was made, or lost for a reason.
+    pub fn connection(&self, instrument: &str, connection: Result<Option<Info>, String>) {
+        if let Some(active) = &self.state.lock().unwrap().active {
+            let (action, info, error) = match connection {
+                Ok(info) => (Action::Connected, info, None),
+                Err(reason) => (Action::Disconnected, None, Some(reason)),
+            };
+            active.write(&Line::Event(Event {
+                number: self.next_number.fetch_add(1, Ordering::Relaxed),
+                time: rfc3339(self.clock.now()),
+                instrument,
+                action,
+                volt: None,
+                ampere: None,
+                info,
+                result: Outcome::Ok,
+                error,
+            }));
+        }
+    }
+}
+
+/// ID after the time in UTC, such as `20261227-013000-123`. IDs in alphabetical
+/// order are in order of time.
+fn id(started: &str) -> String {
+    let digits: String = started.chars().filter(char::is_ascii_digit).collect();
+    format!("{}-{}-{}", &digits[..8], &digits[8..14], &digits[14..])
+}
+
+fn header_line(
+    id: &str,
+    started: &str,
+    setup: &SetupFile,
+    instruments: &[InstrumentView],
+) -> String {
+    let header = Header {
+        format: FORMAT,
+        version: FORMAT_VERSION,
+        id,
+        started,
+        denlab: crate::VERSION,
+        // The hash is the version of the setup. The text makes it possible to
+        // understand the recording after the file has changed.
+        setup: json!({
+            "file": setup.path.file_name().map(|name| name.to_string_lossy()),
+            "sha256": hash(&setup.text),
+            "text": setup.text,
+        }),
+        instruments: instruments
+            .iter()
+            .map(|i| {
+                json!({
+                    "name": i.name,
+                    "class": i.class,
+                    "connection": i.connection,
+                    "error": i.error,
+                    "info": i.info,
+                })
+            })
+            .collect(),
+    };
+    serde_json::to_string(&header).expect("a header is valid JSON") + "\n"
+}
+
+/// Writes the file until all senders are gone.
+fn write(
+    path: &Path,
+    header: &str,
+    created: oneshot::Sender<io::Result<()>>,
+    lines: mpsc::Receiver<String>,
+) -> io::Result<()> {
+    let result = create(path).and_then(|mut file| {
+        file.write_all(header.as_bytes())?;
+        file.sync_data()?;
+        Ok(file)
+    });
+    let mut file = match result {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = created.send(Err(error));
+            return Ok(());
+        }
+    };
+    let _ = created.send(Ok(()));
+    let mut synced = Instant::now();
+    for line in lines {
+        file.write_all(line.as_bytes())?;
+        if synced.elapsed() >= SYNC {
+            file.sync_data()?;
+            synced = Instant::now();
+        }
+    }
+    file.sync_data()
+}
+
+/// Creates the file, which only this user may read.
+fn create(path: &Path) -> io::Result<File> {
+    let mut folder = std::fs::DirBuilder::new();
+    let mut file = File::options();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folder.mode(0o700);
+        file.mode(0o600);
+    }
+    folder
+        .recursive(true)
+        .create(path.parent().expect("the path has a folder"))?;
+    file.write(true).create_new(true).open(path)
 }
 
 fn hash(text: &str) -> String {
     let hash = Sha256::digest(text.as_bytes());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Creates the file, named after the time in UTC, such as `20261227-013000`.
-fn create(folder: &Path, started: &str) -> io::Result<(String, File)> {
-    let digits: String = started.chars().filter(char::is_ascii_digit).collect();
-    let time = format!("{}-{}", &digits[..8], &digits[8..14]);
-    let mut number = 1;
-    loop {
-        let id = match number {
-            1 => time.clone(),
-            _ => format!("{time}-{number}"),
-        };
-        match File::create_new(folder.join(&id).with_extension(EXTENSION)) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
-            result => return Ok((id, result?)),
-        }
-    }
 }
 
 /// A recording that can be exported.
@@ -307,7 +493,7 @@ pub fn list(folder: &Path) -> io::Result<Vec<Entry>> {
             }
         }
     }
-    entries.sort_by(|a, b| (&b.started, &b.id).cmp(&(&a.started, &a.id)));
+    entries.sort_by(|a, b| b.id.cmp(&a.id));
     Ok(entries)
 }
 
@@ -398,7 +584,7 @@ const COLUMNS: [(&str, &str); 9] = [
 ];
 
 /// Writes a recording as JSON or CSV, also one that is still running or was
-/// interrupted. It is never as a whole in memory, because it may be long.
+/// interrupted. The measurements are never all in memory, because it may be long.
 pub fn export(recording: File, format: Format, out: &mut impl Write) -> io::Result<()> {
     let mut reader = BufReader::new(recording);
     let header = header(&mut reader)?;
@@ -425,6 +611,34 @@ impl Iterator for Lines {
     }
 }
 
+/// Number of measurements within which the order can be wrong.
+const REORDER: usize = 1000;
+
+/// Brings measurements in order of time. The drivers measure independently, so
+/// a line can be some answers late.
+#[derive(Default)]
+struct InOrder {
+    held: BTreeMap<(String, u64), Value>,
+    count: u64,
+}
+
+impl InOrder {
+    /// Takes the next one and returns one that is due.
+    fn next(&mut self, measurement: Value) -> Option<Value> {
+        let time = measurement["time"].as_str().unwrap_or_default().into();
+        self.count += 1;
+        self.held.insert((time, self.count), measurement);
+        match self.held.len() > REORDER {
+            true => self.held.pop_first().map(|(_, first)| first),
+            false => None,
+        }
+    }
+
+    fn rest(self) -> impl Iterator<Item = Value> {
+        self.held.into_values()
+    }
+}
+
 fn csv(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
     let time = |text: &Value| {
         let text = text.as_str().unwrap_or_default();
@@ -437,50 +651,72 @@ fn csv(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
         write!(out, ",{column}")?;
     }
     writeln!(out, ",setup_sha256")?;
-    for line in lines {
-        let measurement = &line?["measurement"];
-        if measurement.is_null() {
-            continue;
-        }
+    let mut row = |measurement: Value| -> io::Result<()> {
         let elapsed = time(&measurement["time"]).duration_since(started);
         let seconds = elapsed.unwrap_or_default().as_secs_f64();
         let text = measurement["time"].as_str().unwrap_or_default();
         write!(out, "{text},{seconds:.3}")?;
         for (_, name) in COLUMNS {
-            // No text contains a comma or a quotation mark: names, CV, OVP.
+            // No text contains a comma or a quotation mark: CV, OVP and names,
+            // which the setup only allows with a-z, 0-9, - and _.
             match &measurement[name] {
                 Value::Null => write!(out, ",")?,
                 Value::String(text) => write!(out, ",{text}")?,
                 value => write!(out, ",{value}")?,
             }
         }
-        writeln!(out, ",{setup}")?;
+        writeln!(out, ",{setup}")
+    };
+    let mut measurements = InOrder::default();
+    for line in lines {
+        let measurement = line?["measurement"].take();
+        if !measurement.is_null() {
+            if let Some(due) = measurements.next(measurement) {
+                row(due)?;
+            }
+        }
     }
-    Ok(())
+    measurements.rest().try_for_each(row)
 }
 
 fn full(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
-    let (mut events, mut stopped) = (Vec::new(), Value::Null);
+    // Events are few compared with measurements.
+    let (mut events, mut stopped) = (BTreeMap::new(), Value::Null);
     writeln!(out, "{{")?;
     for (name, value) in header.as_object().expect("checked in header()") {
         writeln!(out, "{}: {value},", json!(name))?;
     }
-    let units = std::collections::BTreeMap::from(UNITS);
+    let units = BTreeMap::from(UNITS);
     writeln!(out, "\"units\": {},", json!(units))?;
     write!(out, "\"measurements\": [")?;
     let mut separator = "\n";
+    let mut write_one = |measurement: Value| {
+        write!(out, "{separator}{measurement}")?;
+        separator = ",\n";
+        io::Result::Ok(())
+    };
+    let mut measurements = InOrder::default();
     for line in lines {
         let mut line = line?;
         if !line["measurement"].is_null() {
-            write!(out, "{separator}{}", line["measurement"])?;
-            separator = ",\n";
-        } else if !line["event"].is_null() {
-            events.push(line["event"].take());
+            if let Some(due) = measurements.next(line["measurement"].take()) {
+                write_one(due)?;
+            }
+        } else if let Some(number) = line["event"]["number"].as_u64() {
+            events.insert(number, line["event"].take());
+        } else if let Some(number) = line["result"]["number"].as_u64() {
+            // Otherwise it began before the recording.
+            if let Some(event) = events.get_mut(&number) {
+                event["result"] = line["result"]["result"].take();
+                event["error"] = line["result"]["error"].take();
+            }
         } else if !line["stopped"].is_null() {
             stopped = line["stopped"].take();
         }
     }
-    // An event is written when it is done, but its time is when it began.
+    measurements.rest().try_for_each(write_one)?;
+    let mut events: Vec<_> = events.into_values().collect();
+    // Those of the same time stay in the order of their numbers.
     events.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
     writeln!(out, "\n],\n\"events\": [")?;
     for (i, event) in events.iter().enumerate() {
@@ -520,12 +756,73 @@ mod tests {
     }
 
     #[test]
-    fn events_are_in_order_of_time() {
-        let event =
-            |time| format!("{{\"event\":{{\"time\":\"2026-12-27T00:00:0{time}.000Z\"}}}}\n");
-        let text = format!("{HEADER}\n{}{}", event(2), event(1));
+    fn events_get_their_results() {
+        let event = |number, time| {
+            format!("{{\"event\":{{\"number\":{number},\"time\":\"2026-12-27T00:00:0{time}.000Z\",\"result\":\"unknown\"}}}}\n")
+        };
+        let result = "{\"result\":{\"number\":7,\"result\":\"failed\",\"error\":\"no\"}}\n";
+        let foreign = result.replace('7', "1");
+        let text = format!("{HEADER}\n{foreign}{}{}{result}", event(7, 1), event(8, 1));
         let json: Value = serde_json::from_str(&exported(&text, Format::Json).unwrap()).unwrap();
-        assert_eq!(json["events"][0]["time"], "2026-12-27T00:00:01.000Z");
+        let events = json["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            (&events[0]["result"], &events[0]["error"]),
+            (&json!("failed"), &json!("no"))
+        );
+        assert_eq!(events[1]["result"], "unknown");
+    }
+
+    #[test]
+    fn measurements_are_in_order_of_time() {
+        let late = MEASUREMENT.replace("01.500", "01.400");
+        let text = format!("{HEADER}\n{MEASUREMENT}\n{late}\n");
+        let csv = exported(&text, Format::Csv).unwrap();
+        assert!(csv.lines().nth(1).unwrap().contains(",1.400,"), "{csv}");
+        let json: Value = serde_json::from_str(&exported(&text, Format::Json).unwrap()).unwrap();
+        assert_eq!(json["measurements"][1]["time"], "2026-12-27T00:00:01.500Z");
+    }
+
+    /// A gap in the middle would not be noticed.
+    #[test]
+    fn nothing_is_recorded_after_the_disk_was_too_slow() {
+        let (lines, receiver) = mpsc::sync_channel(1);
+        let active = Active {
+            id: String::new(),
+            started_ns: 0,
+            problem: Problem::default(),
+            lines,
+            written: oneshot::channel().1,
+        };
+        active.write(&Line::Stopped("1"));
+        assert_eq!(active.view().error, None);
+        active.write(&Line::Stopped("2"));
+        assert!(active.view().error.is_some());
+        receiver.recv().unwrap();
+        active.write(&Line::Stopped("3"));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    /// The service must be able to end, and a new recording must be possible.
+    #[tokio::test]
+    async fn folder_that_cannot_be_written_is_an_error() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("recordings"), "a file").unwrap();
+        std::fs::write(
+            folder.path().join("lab.yaml"),
+            "instruments: {a: {class: PowerSupply, driver: simulated}}",
+        )
+        .unwrap();
+        let setup = SetupFile::read(&folder.path().join("lab.yaml")).unwrap();
+        let recorder = Recorder::new(folder.path(), Clock::new().unwrap());
+        let error = recorder.start(&setup, &[]).await.unwrap_err();
+        assert!(error.contains("cannot record in"), "{error}");
+        assert!(recorder.running().is_none());
+        std::fs::remove_file(folder.path().join("recordings")).unwrap();
+        recorder.start(&setup, &[]).await.unwrap();
+        assert_eq!(recorder.close().await.unwrap().error, None);
+        let error = recorder.start(&setup, &[]).await.unwrap_err();
+        assert!(error.contains("stopping"), "{error}");
     }
 
     #[test]

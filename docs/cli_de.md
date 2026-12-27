@@ -92,8 +92,8 @@ der Dienst erst alle Ausgänge ab und beendet dann die Aufzeichnung.
   Gerät, ob der Ausgang an ist, Messwerte und Sollwerte mit der Einheit im
   Spaltennamen, CV oder CC und eine ausgelöste Schutzfunktion.
 - **JSON** enthält zusätzlich die Ereignisse, zum Beispiel `set`, `on`, `off`
-  oder `disconnected`, mit Zeit, Sollwerten und dem Grund, wenn etwas abgelehnt
-  oder nicht ausgeführt wurde. Die Einheiten stehen in `units`, auch die
+  oder `disconnected`, mit Zeit, Sollwerten und dem Ergebnis `result`: `ok`,
+  `failed` mit Grund, oder `unknown`, wenn die Aufzeichnung vorher endete. Die Einheiten stehen in `units`, auch die
   Aufbau-Datei und die Geräte sind enthalten.
 - `sha256` der Aufbau-Datei ist die Version des Aufbaus. In CSV steht sie in
   jeder Zeile.
@@ -105,8 +105,9 @@ der Dienst erst alle Ausgänge ab und beendet dann die Aufzeichnung.
 
 Der Dienst schreibt jede Messung sofort. Deshalb lässt sich eine Aufzeichnung
 auch lesen, während sie läuft oder nachdem der Dienst gewaltsam beendet wurde.
+Fällt der Rechner aus, kann etwa die letzte Sekunde fehlen.
 Die Dateien liegen im Ordner, den `denlab record list` zeigt. Eine Stunde
-braucht etwa 10 MB je Gerät. DenLab löscht keine Aufzeichnungen, Du kannst die
+braucht etwa 10 MB je Gerät. Nur Dein Benutzerkonto kann sie lesen. DenLab löscht keine Aufzeichnungen, Du kannst die
 Dateien aber löschen.
 
 ## Exit-Codes
