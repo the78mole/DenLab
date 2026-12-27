@@ -52,6 +52,8 @@ pub enum Mode {
     DryRun,
     /// Simulated instruments and a model of the device under test.
     Simulation,
+    /// Real instruments.
+    Real,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,11 +186,12 @@ impl Player {
         }
     }
 
-    /// Aborts the running test. The first reason stays.
-    pub fn abort(&self, reason: &str) {
-        if let Some(current) = &*self.0.lock().unwrap() {
-            current.abort(reason);
-        }
+    /// Aborts the running test and returns whether nobody did that before. The
+    /// first reason stays.
+    pub fn abort(&self, reason: &str) -> bool {
+        self.0.lock().unwrap().as_ref().is_some_and(|current| {
+            current.run.borrow().progress == Progress::Running && current.abort(reason)
+        })
     }
 
     /// Nothing can abort the test between looking for that and its end.
@@ -216,12 +219,12 @@ impl Player {
 }
 
 impl Current {
-    fn abort(&self, reason: &str) {
+    fn abort(&self, reason: &str) -> bool {
         self.abort.send_if_modified(|old| {
             let first = old.is_none();
             old.get_or_insert_with(|| reason.into());
             first
-        });
+        })
     }
 }
 
@@ -235,7 +238,10 @@ impl Service {
     /// Starts a test and returns while it is running.
     ///
     /// @relation(TST-003, TST-006, SAF-001, scope=function)
-    pub async fn start_test(self: &Arc<Self>, test: Test) -> Result<TestRun, Error> {
+    ///
+    /// `real` allows real instruments. Without it, a test for the simulation
+    /// cannot switch them by mistake.
+    pub async fn start_test(self: &Arc<Self>, test: Test, real: bool) -> Result<TestRun, Error> {
         let setup = &self.setup.setup;
         test.check(setup).map_err(rejected)?;
         let mut instruments: Vec<String> = Vec::new();
@@ -245,13 +251,11 @@ impl Service {
                 instruments.push(name.into());
             }
         }
-        for name in &instruments {
-            if !matches!(
-                setup.instruments[name].driver,
-                Driver::BuiltIn(BuiltIn::Simulated)
-            ) {
+        if let Some(name) = instruments.iter().find(|name| !self.simulated(name)) {
+            if !real {
                 return Err(rejected(format!(
-                    "tests run only with simulated instruments so far, and {name} is not one"
+                    "{name} is a real instrument, which must be allowed: \"--real\" on the \
+                     command line, \"?real=true\" in a request"
                 )));
             }
         }
@@ -349,10 +353,15 @@ impl Service {
         Ok(())
     }
 
+    fn simulated(&self, name: &str) -> bool {
+        let driver = &self.setup.setup.instruments[name].driver;
+        matches!(driver, Driver::BuiltIn(BuiltIn::Simulated))
+    }
+
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
         let mut errors = Vec::new();
-        for name in instruments {
+        for name in instruments.iter().filter(|name| self.simulated(name)) {
             let load = &self.setup.setup.instruments[name].simulation.load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
@@ -415,10 +424,12 @@ impl Service {
                 Some(_) => step.load(signal),
                 None => setup.instruments[name].simulation.load.map(|load| load.0),
             };
-            let simulate = self.simulate(name, load);
-            simulate
-                .await
-                .map_err(|e| format!("{name}: {}", e.message))?;
+            if self.simulated(name) {
+                let simulate = self.simulate(name, load);
+                simulate
+                    .await
+                    .map_err(|e| format!("{name}: {}", e.message))?;
+            }
             measurements.insert(
                 signal_name.as_str(),
                 (name, self.measurements(name), Vec::new()),
@@ -507,6 +518,7 @@ impl Service {
             let check = |quantity, min, max| Check {
                 step: run.borrow().step,
                 mode: match step.model {
+                    _ if !self.simulated(instrument) => Mode::Real,
                     Some(_) => Mode::Simulation,
                     None => Mode::DryRun,
                 },

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -219,11 +219,20 @@ async fn test_state(State(app): State<App>) -> Json<Option<TestRun>> {
     Json(app.service.player.view())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartTest {
+    /// Real instruments are allowed.
+    #[serde(default)]
+    real: bool,
+}
+
 async fn start_test(
     State(app): State<App>,
+    Query(options): Query<StartTest>,
     Json(test): Json<Test>,
 ) -> Result<Json<TestRun>, Error> {
-    complete(async move { app.service.start_test(test).await })
+    complete(async move { app.service.start_test(test, options.real).await })
         .await
         .map(Json)
 }

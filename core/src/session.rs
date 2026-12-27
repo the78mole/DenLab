@@ -53,7 +53,9 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             end = end.max(time);
             let session = sessions.entry(name(&measurement)).or_default();
             let tripped = measurement["tripped"].as_str().map(str::to_string);
-            if let Some(protection) = tripped.as_ref().filter(|_| tripped != session.tripped) {
+            // Instruments still report what happened before the recording.
+            let new = session.first.is_some() && tripped != session.tripped;
+            if let Some(protection) = tripped.as_ref().filter(|_| new) {
                 notes.push(format!(
                     "{protection} of {} had switched off the output at {}, the test does not contain that",
                     name(&measurement),
@@ -211,7 +213,27 @@ fn events(session: &Session) -> (Vec<Event>, bool) {
             }
         }
     }
-    (events.into_values().collect(), guessed)
+    let mut events: Vec<Event> = events.into_values().collect();
+    without_unused(&mut events);
+    (events, guessed)
+}
+
+/// Removes values at the beginning that were changed again before the output was
+/// on. They never reached the device under test, and they may be above a limit:
+/// nobody has checked what an instrument was set to before.
+fn without_unused(events: &mut [Event]) {
+    let Some(on) = events.iter().position(|e| e.output == Some(true)) else {
+        return;
+    };
+    let is_set = |events: &[Event], get: fn(&Event) -> bool| events.iter().any(get);
+    if let [first, rest @ ..] = &mut events[..=on] {
+        if is_set(rest, |e| e.voltage.is_some()) {
+            first.voltage = None;
+        }
+        if is_set(rest, |e| e.current_limit.is_some()) {
+            first.current_limit = None;
+        }
+    }
 }
 
 /// The signal at the device under test, or at the instrument if the setup does
@@ -290,7 +312,7 @@ connections:
     #[test]
     fn actions_become_events_at_the_device_under_test() {
         let (test, notes) = converted(&[
-            measured(50, "main", false, 3.0, None),
+            measured(50, "main", false, 3.0, Some("OVP")),
             measured(60, "relay", true, 24.0, None),
             measured(70, "idle", false, 1.0, None),
             done(1, 1000, "main", "set", Some(5.0)),
@@ -315,7 +337,8 @@ connections:
             let now = main.settings(time);
             (now.volt.unwrap(), now.ampere.unwrap(), now.output_on)
         };
-        assert_eq!(settings(0.5), (3.0, 0.5, false));
+        // Nobody has used the 3 V from before.
+        assert_eq!(main.events[0].voltage, None);
         assert_eq!(settings(1.0), (5.0, 0.5, false));
         assert_eq!(settings(2.0), (6.0, 0.5, true));
         assert_eq!(settings(4.5), (6.0, 0.5, false));

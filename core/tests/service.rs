@@ -708,8 +708,9 @@ fn test_with_an_error_switches_off() {
     assert!(error.contains("connection to other was lost"), "{error}");
 }
 
+/// @relation(TST-010, TST-015, scope=function)
 #[test]
-fn test_needs_simulated_instruments_that_are_off() {
+fn test_needs_consent_for_real_instruments_and_outputs_that_are_off() {
     let lab = Lab::new(TWO_CONNECTED);
     let file = lab.test_file("60 s");
     lab.switch_on(&["second"]);
@@ -723,8 +724,23 @@ fn test_needs_simulated_instruments_that_are_off() {
     let driver = format!("driver: [\"{program}\", driver, simulated]}}\n  other");
     let setup = TWO_CONNECTED.replace("driver: simulated}\n  other", &driver);
     std::fs::write(lab.directory.path().join("denlab.yaml"), setup).unwrap();
+    let mut instrument = lab.instrument("second");
+    instrument.output_on = false;
+    lab.prepare("second", &instrument);
     let error = lab.fails(4, &["test", "run", &file]);
-    assert!(error.contains("only with simulated instruments"), "{error}");
+    assert!(error.contains("second is a real instrument"), "{error}");
+
+    // The driver is the simulated one, but DenLab does not know that. So it
+    // evaluates without a model, and does not send one.
+    let text = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("60 s", "1 s");
+    let expected =
+        "expected: [{signal: b, from: 300 ms, to: 900 ms, voltage: {min: 2 V}}], signals: {a: ";
+    std::fs::write(&file, text.replacen("signals: {a: ", expected, 1)).unwrap();
+    let run = lab.ok(&["test", "run", "--real", &file]);
+    assert_eq!(run["verdict"], "passed", "{run}");
+    assert_eq!(run["checks"][0]["mode"], "real");
 }
 
 /// @relation(OPS-006, scope=function)
