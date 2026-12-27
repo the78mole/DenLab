@@ -30,7 +30,7 @@ const FORMAT: &str = "denlab-recording";
 const FORMAT_VERSION: u32 = 1;
 const EXTENSION: &str = "jsonl";
 
-fn rfc3339(time_ns: u64) -> String {
+pub(crate) fn rfc3339(time_ns: u64) -> String {
     let time = UNIX_EPOCH + Duration::from_nanos(time_ns);
     humantime::format_rfc3339_millis(time).to_string()
 }

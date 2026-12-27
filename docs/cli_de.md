@@ -312,6 +312,22 @@ steht. Das Modell ignoriert DenLab dort.
 
 Eine laufende [Aufzeichnung](#aufzeichnungen) enthält auch den Test.
 
+`--junit DATEI` und `--html DATEI` schreiben das Ergebnis zusätzlich als Bericht,
+mit den Grenzwerten, dem niedrigsten und dem höchsten Messwert und bestanden oder
+nicht bestanden:
+
+```sh
+denlab test run tests/board.yaml --junit result.xml --html result.html
+```
+
+Build-Server lesen JUnit-XML. Ein abgebrochener Test ist dort ein Fehler (error),
+ein Wert aus einem Trockenlauf übersprungen (skipped). Die HTML-Datei ist für
+Menschen und braucht nichts weiter, sie lässt sich also archivieren. Eine Datei mit
+diesem Namen wird ersetzt, und gelöscht, wenn der Test nicht startet. Die Weboberfläche bietet beide Berichte unter dem
+Ergebnis des letzten Tests an.
+
+![HTML-Bericht eines Tests mit zu hohem Strom](images/test-report.png)
+
 ## Was der Dienst von selbst tut
 
 - **Verbinden** ändert nichts am Gerät. Ist ein Ausgang schon eingeschaltet und
@@ -348,6 +364,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/test` | der laufende Test oder der letzte, `null`, wenn es keinen gab |
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
+| `GET /api/v1/test/{id}/html`, `…/junit` | Bericht des letzten Tests, `id` wie in seinem Ergebnis |
 | `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |

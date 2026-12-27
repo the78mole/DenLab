@@ -525,6 +525,8 @@ test("a running test can be stopped and its result is shown", async () => {
     verdict: "failed",
   };
   live({ id: 2, progress: "completed", outputs_off: true, verdict: "failed", checks: [check] });
+  const links = within(result()).getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["api/v1/test/2/html", "api/v1/test/2/junit"]);
   const cells = within(result()).getAllByRole("cell").map((cell) => cell.textContent);
   expect(cells).toEqual([
     "1", "vin, voltage", "1 s to 2 s", "at least 4.9 V", "4.5 V to 5 V", "Failed", "Simulation",

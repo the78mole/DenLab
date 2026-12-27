@@ -15,8 +15,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
-use crate::player::{Check, Mode, Progress, Quantity, TestRun, Verdict};
+use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
+use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::session;
 use crate::setup::{self, Class, SetupFile};
@@ -177,6 +178,12 @@ enum TestCommand {
         /// Allow the test to set real instruments and switch them on
         #[arg(long)]
         real: bool,
+        /// Write the result as JUnit XML, for example for a build server
+        #[arg(long, value_name = "FILE")]
+        junit: Option<PathBuf>,
+        /// Write the result as a report for people
+        #[arg(long, value_name = "FILE")]
+        html: Option<PathBuf>,
     },
     /// Stop the running test and switch off its outputs
     Stop,
@@ -460,7 +467,18 @@ fn open_recording(id: Option<&str>) -> Result<File> {
 /// @relation(TST-005, scope=function)
 fn test(options: &Options, client: &Client, command: &TestCommand) -> Result<()> {
     match command {
-        TestCommand::Run { file, real } => run_test(options, client, file, *real)?,
+        TestCommand::Run {
+            file,
+            real,
+            junit,
+            html,
+        } => {
+            let reports = [(report::Format::Junit, junit), (report::Format::Html, html)];
+            let reports = reports
+                .into_iter()
+                .filter_map(|(format, path)| Some((format, path.as_deref()?)));
+            run_test(options, client, file, *real, reports.collect())?;
+        }
         TestCommand::Stop => {
             if client.info()?.is_none() {
                 return Err(Failure::new(Exit::Rejected, "no test is running"));
@@ -523,8 +541,28 @@ fn read_test(options: &Options, file: &Path) -> Result<Test> {
 /// Starts a test in the service and waits for its end.
 ///
 /// @relation(TST-006, scope=function)
-fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Result<()> {
+fn run_test(
+    options: &Options,
+    client: &Client,
+    file: &Path,
+    real: bool,
+    reports: Vec<(report::Format, &Path)>,
+) -> Result<()> {
     let test = read_test(options, file)?;
+    if let [(_, one), (_, other)] = reports[..] {
+        if one == other {
+            return Err(Failure::new(Exit::Usage, "both reports have the same name"));
+        }
+    }
+    // If the test does not start, nobody must take an old report for its result.
+    for (_, path) in &reports {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Failure(Exit::Other, format!("{}: {e}", path.display())));
+            }
+            _ => {}
+        }
+    }
     client.ensure(options)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -556,49 +594,40 @@ fn run_test(options: &Options, client: &Client, file: &Path, real: bool) -> Resu
             };
         }
         show(options, &run, || print_test(&run));
+        let mut written = Ok(());
+        for (format, path) in reports {
+            if let Err(error) = std::fs::write(path, format.report(&run)) {
+                let message = format!("the report is missing: {}: {error}", path.display());
+                eprintln!("{message}");
+                // Already shown, because the result of the test comes first.
+                written = Err(Failure::new(Exit::Other, ""));
+            }
+        }
         // The reason is already shown.
         match (run.progress, run.verdict) {
             (Progress::Completed, Verdict::Failed) => Err(Failure::new(Exit::Failed, "")),
-            (Progress::Completed, _) => Ok(()),
+            (Progress::Completed, _) => written,
             _ => Err(Failure::new(Exit::NotCarriedOut, "")),
         }
     })
 }
 
 fn print_check(check: &Check) {
-    let show = |value: f64| match check.quantity {
-        Quantity::Voltage => Volt(value).to_string(),
-        Quantity::Current => Ampere(value).to_string(),
-    };
-    let verdict = match check.verdict {
-        Verdict::Passed => "passed",
-        Verdict::Failed => "FAILED",
-        Verdict::NotEvaluated => "not evaluated",
-    };
-    let measured = match (check.lowest, check.highest) {
-        (Some(lowest), Some(highest)) => format!("{} to {}", show(lowest), show(highest)),
-        _ => "nothing".into(),
-    };
-    let limits = match (check.min, check.max) {
-        (Some(min), Some(max)) => format!("{} to {}", show(min), show(max)),
-        (Some(min), None) => format!("at least {}", show(min)),
-        (None, max) => format!("at most {}", max.map(show).unwrap_or_default()),
-    };
-    let mode = match check.mode {
-        Mode::DryRun => "dry run without a model",
-        Mode::Simulation => "simulation",
-        Mode::Real => "real instrument",
-    };
-    let quantity = match check.quantity {
-        Quantity::Voltage => "voltage",
-        Quantity::Current => "current",
-    };
     println!(
-        "  Step {}, {quantity} of {} from {} to {}: {verdict}, measured {measured}, expected {limits} ({mode})",
+        "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
         check.step,
+        check.quantity,
         check.signal,
         Second(check.from),
         Second(check.to),
+        match check.verdict {
+            Verdict::Passed => "passed",
+            Verdict::Failed => "FAILED",
+            Verdict::NotEvaluated => "not evaluated",
+        },
+        check.measured(),
+        check.expected(),
+        check.mode,
     );
 }
 

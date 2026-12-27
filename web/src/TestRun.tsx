@@ -60,7 +60,7 @@ function outcome({ progress, verdict, checks }: TestRun): string {
  * Shows in every view that a test is running, and its result until it is
  * closed. The test may also come from the command line.
  *
- * @relation(TST-008, TST-014, TST-015, scope=function)
+ * @relation(TST-008, TST-014, TST-015, TST-021, scope=function)
  */
 export function TestStatus({ run }: { run: TestRun }) {
   const [closed, setClosed] = useState<number | null>(null);
@@ -117,6 +117,16 @@ export function TestStatus({ run }: { run: TestRun }) {
       {/* Smaller ones are normal on a computer. */}
       {delay > 0.1 && (
         <p className="warning">A change came {delay.toFixed(1)} s too late.</p>
+      )}
+      {!running && (
+        <p>
+          Report:{" "}
+          {(["html", "junit"] as const).map((format) => (
+            <a key={format} href={`api/v1/test/${id}/${format}`} download>
+              {format === "html" ? "HTML" : "JUnit XML"}
+            </a>
+          ))}
+        </p>
       )}
       {checks.length > 0 && (
         <div className="checks">

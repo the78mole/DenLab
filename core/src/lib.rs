@@ -11,6 +11,7 @@ pub mod driver;
 pub mod mock;
 pub mod player;
 pub mod recording;
+pub mod report;
 pub mod service;
 pub mod session;
 pub mod setup;
