@@ -234,7 +234,7 @@ test("all instruments share one timeline", async () => {
   expect(signalsShown()).toEqual(["second"]);
 });
 
-/** @relation(TST-037, scope=function) */
+/** @relation(TST-032, scope=function) */
 test("a wrong value says what can be entered", async () => {
   await open();
   await enter("Duration", "abc");
@@ -253,8 +253,17 @@ test("closing the details returns to where they were opened", async () => {
   within(dialog).getByRole("button", { name: "Close" }).focus();
   await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
   expect(document.activeElement).toBe(details);
+  // Other details replace them.
+  await act(async () => fireEvent.click(details));
+  const others = within(screen.getByRole("article", { name: "second" }));
+  const second = others.getByRole("button", { name: "Details" });
+  second.focus();
+  await act(async () => fireEvent.click(second));
+  screen.getByRole("dialog", { name: "Details of second" });
+  expect(document.activeElement).toBe(second);
 });
 
+/** @relation(TST-037, scope=function) */
 test("a double click opens all events of an instrument", async () => {
   await open();
   await act(async () => {

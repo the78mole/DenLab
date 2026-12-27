@@ -700,15 +700,11 @@ impl Service {
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
-        // A protection may have tripped since the last look.
-        for (name, (_, settings)) in &signals {
-            if settings.output_on {
-                self.read_alone(name).await.map_err(|e| e.message)?;
-                self.still_on(name)?;
-            }
-        }
-        let instruments: Vec<String> = signals.keys().map(|name| name.to_string()).collect();
-        self.outputs_off(&instruments).await?;
+        let outputs = signals.iter();
+        let outputs: Vec<_> = outputs
+            .map(|(name, (_, settings))| (*name, settings.output_on))
+            .collect();
+        self.planned_off(&outputs).await?;
         for (_, receiver, states) in measurements.values_mut() {
             receive(receiver, states)?;
         }
@@ -767,12 +763,7 @@ impl Service {
         }
         let new = signal.settings(time);
         if settings.output_on && !new.output_on {
-            // A protection may have tripped since the last look. Switching off
-            // does not wait for an instrument that does not answer.
-            let _ = timeout(TICK, self.read_alone(name)).await;
-            let still_on = self.still_on(name);
-            self.outputs_off(&[name.to_string()]).await?;
-            still_on?;
+            self.planned_off(&[(name, true)]).await?;
         }
         let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);
         let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
@@ -790,6 +781,27 @@ impl Service {
         Ok(())
     }
 
+    /// Switches off outputs as a test wants it. `outputs` says which must have
+    /// been on until now. A protection may have tripped since the last look, so
+    /// the state that confirms the switching off is looked at too. Reading
+    /// before would delay it.
+    async fn planned_off(&self, outputs: &[(&str, bool)]) -> Result<(), String> {
+        let tripped = |name| self.view_of(name).state.and_then(|state| state.tripped);
+        let on = outputs.iter().filter(|(_, on)| *on);
+        let before: Vec<_> = on
+            .map(|(name, _)| (*name, self.still_on(name), tripped(name)))
+            .collect();
+        let names: Vec<_> = outputs.iter().map(|(name, _)| name.to_string()).collect();
+        self.outputs_off(&names).await?;
+        for (name, still_on, before) in before {
+            still_on?;
+            if let (None, Some(tripped)) = (before, tripped(name)) {
+                return Err(has_tripped(&tripped, name));
+            }
+        }
+        Ok(())
+    }
+
     /// An error if an output is off that must be on, for example because a
     /// protection has tripped.
     fn still_on(&self, name: &str) -> Result<(), String> {
@@ -797,13 +809,17 @@ impl Service {
         match view.state {
             Some(state) if state.output_on => Ok(()),
             Some(state) => Err(match state.tripped {
-                Some(tripped) => format!("{tripped} has switched off the output of {name}"),
+                Some(tripped) => has_tripped(&tripped, name),
                 None => format!("the output of {name} is off, but must be on"),
             }),
             None if view.connection == Connection::Connected => Ok(()),
             None => Err(format!("{name} is not connected any more")),
         }
     }
+}
+
+fn has_tripped(protection: &str, name: &str) -> String {
+    format!("{protection} has switched off the output of {name}")
 }
 
 /// Takes what has been measured since the last time.
