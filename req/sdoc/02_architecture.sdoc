@@ -347,7 +347,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e10806b66a274cf58fb602d2b7185a70
 UID: ARCH-014
-STATUS: Agreed
+STATUS: Verified
 STAGE: Base
 TITLE: Only open source components
 STATEMENT: >>>

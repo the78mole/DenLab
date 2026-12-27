@@ -28,10 +28,12 @@ beschreiben die
 | [`core`](core) | Programm `denlab` in Rust: Dienst, Kommandozeile und simuliertes Netzgerät |
 | [`proto`](proto) | Nachrichten zwischen Dienst und Treibern, siehe [Treiberprotokoll](docs/driver-protocol_de.md) |
 | [`drivers/python`](drivers/python) | Treiber in Python |
+| [`drivers/templates`](drivers/templates/README_de.md) | Vorlagen für eigene Treiber in Python oder Rust |
 | [`schema`](schema) | JSON-Schema der Aufbau-Datei |
 | [`examples`](examples) | Beispiel für einen Aufbau |
 | [`web`](web) | Weboberfläche in TypeScript mit React, gebaut mit Vite |
 | [`tools/build_site.py`](tools/build_site.py) | Baut die Übersichtsseite für GitHub Pages |
+| [`tools/check_licenses.py`](tools/check_licenses.py) | Prüft die Lizenzen aller Abhängigkeiten |
 | [`req`](req) | Anforderungen als StrictDoc-Dokumente |
 | [`tests`](tests) | Python-Tests für die Werkzeuge |
 
@@ -41,7 +43,7 @@ Du brauchst Rust (stable), Node.js 26 und Python 3.
 
 ```sh
 # Kern
-cargo test
+cargo test --workspace
 cargo run -- --setup examples/simulated.yaml status
 cargo run -- stop
 
@@ -55,7 +57,8 @@ cargo run -- --setup examples/simulated.yaml serve  # http://localhost:7370
 
 # Werkzeuge und Treiber in Python
 pip install -r requirements-dev.txt -e drivers/python
-pytest tests drivers/python/tests
+cargo build --workspace
+pytest tests drivers/python/tests drivers/templates/python
 ```
 
 ## Versionen und Releases

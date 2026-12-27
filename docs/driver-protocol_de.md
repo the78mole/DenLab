@@ -31,7 +31,9 @@ Der Dienst hängt ein weiteres Argument an:
 - `switch-off`: die Abschaltfunktion. Sie öffnet die Verbindung zum Gerät,
   schaltet den Ausgang ab, liest ihn zurück und endet, mit Exit-Code 0 nur,
   wenn der Ausgang aus ist. Das muss ohne den Dienst gehen und auch, nachdem
-  der Treiber selbst mitten in der Arbeit beendet wurde.
+  der Treiber selbst mitten in der Arbeit beendet wurde. Sie ist das letzte
+  Mittel: Versuche es etwa 2 Sekunden lang erneut, wenn es nicht klappt. Der
+  Dienst beendet sie nach 5 Sekunden.
 
 | Variable | Inhalt |
 | --- | --- |
@@ -63,7 +65,8 @@ Der Dienst hängt ein weiteres Argument an:
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.
 
-Zwei Bibliotheken erledigen das alles:
+Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
+zeigen, wie Du damit einen Treiber schreibst:
 
 - Python: [`drivers/python`](../drivers/python/README_de.md), mit dem Treiber
   für das FNIRSI DPS-150 als Beispiel

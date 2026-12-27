@@ -2,8 +2,8 @@ name: Build
 
 # Builds core and web UI of DenLab.
 #
-# Pull request:  tests, core for all platforms, requirements and overview page
-#                as artifacts. Nothing is published.
+# Pull request:  tests, licenses, core for all platforms, requirements and
+#                overview page as artifacts. Nothing is published.
 # Push to main:  additionally new version, tag, release and GitHub Pages
 #                (overview page at the root, requirements under
 #                /requirements/, test report under /tests/, coverage under
@@ -74,7 +74,7 @@ jobs:
         # core has no doctests that nextest would skip.
         run: |
           rustup component add llvm-tools-preview
-          cargo llvm-cov nextest --locked --profile ci --no-report
+          cargo llvm-cov nextest --workspace --locked --profile ci --no-report
       - name: Coverage of the Rust tests
         if: ${{ !cancelled() }}
         run: |
@@ -109,8 +109,8 @@ jobs:
         run: |
           mkdir -p reports
           # The tests of the drivers start the program.
-          cargo build --locked
-          coverage run -m pytest tests drivers/python/tests --junitxml=reports/python.xml
+          cargo build --workspace --locked
+          coverage run -m pytest tests drivers/python/tests drivers/templates/python --junitxml=reports/python.xml
       - name: Coverage of the Python tests
         if: ${{ !cancelled() }}
         run: |
@@ -165,7 +165,7 @@ jobs:
         # The job "Tests" runs them on Linux x86_64. Processes, connections and
         # signals differ on the others.
         if: matrix.platform != 'linux-x86_64'
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         if: matrix.platform != 'linux-x86_64'
         with:
@@ -176,8 +176,8 @@ jobs:
         run: |
           pip install --only-binary grpcio,grpcio-tools,pyzmq,protobuf \
             -r requirements-dev.txt -e drivers/python
-          cargo build --locked
-          pytest drivers/python/tests
+          cargo build --workspace --locked
+          pytest drivers/python/tests drivers/templates/python
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
@@ -227,6 +227,20 @@ jobs:
           name: core-${{ matrix.platform }}
           path: core-bin
           if-no-files-found: error
+
+  licenses:
+    name: Licenses
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+      - name: Install all packages in Python
+        # The check reads the licenses of what is installed.
+        run: pip install -r requirements-dev.txt -r req/requirements.txt -e drivers/python
+      - name: Check licenses
+        run: python tools/check_licenses.py
 
   requirements:
     name: Requirements (StrictDoc)
@@ -306,7 +320,7 @@ jobs:
 
   release:
     name: Release
-    needs: [version, core, test, requirements]
+    needs: [version, core, test, licenses, requirements]
     # A rerun on a commit that already has a release does not create a
     # second one.
     if: >-

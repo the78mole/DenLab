@@ -48,10 +48,11 @@ are welcome.
 You need Rust (stable), Node.js 26 and Python 3.
 
 ```sh
-cargo test
+cargo test --workspace
 (cd web && npm ci && npm test && npm run build)
 pip install -r requirements-dev.txt -e drivers/python
-pytest tests drivers/python/tests
+cargo build --workspace
+pytest tests drivers/python/tests drivers/templates/python
 ```
 
 `npm run dev` in `web` builds the web UI again after every change. A debug build
@@ -136,9 +137,9 @@ the browser.
 These are the commands the workflow runs as well. If they pass locally, the
 workflow should be green:
 
-- `cargo test --locked` passes
+- `cargo test --workspace --locked` passes
 - in `web`: `npm ci`, `npm test` and `npm run build` pass
-- `pytest tests drivers/python/tests` passes
+- `pytest tests drivers/python/tests drivers/templates/python` passes
 - for changes to the requirements or to `@relation` markers:
   `strictdoc export . --output-dir output`
 
@@ -146,6 +147,10 @@ The workflow does not check these yet, but they are expected anyway:
 
 - `cargo fmt --all -- --check` is clean
 - `cargo clippy --workspace --locked --all-targets -- -D warnings` is clean
+
+For changes to the dependencies: `python tools/check_licenses.py` passes. It
+needs the packages of `requirements-dev.txt`, `req/requirements.txt` and
+`drivers/python`.
 
 Also:
 
@@ -168,6 +173,12 @@ By contributing you confirm that you may submit it under the MIT License. Do
 not take code from a source whose license is incompatible with the MIT
 License (for example GPL). Re-creating the behaviour of another tool is fine;
 translating or copying its code is not.
+
+The same applies to dependencies. `tools/check_licenses.py` lists the allowed
+licenses, and the workflow fails for any other. Components of DenLab need a
+license without conditions for the code of DenLab, such as MIT, Apache-2.0 or
+BSD. Tools that only build or test DenLab may also be under the MPL-2.0. To
+allow another license, add it there and give the reason in the pull request.
 
 ## Security vulnerabilities
 

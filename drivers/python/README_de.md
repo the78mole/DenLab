@@ -77,14 +77,14 @@ ModemManager davon ab, Befehle an die Geräte zu senden.
 [`denlab_drivers/driver.py`](denlab_drivers/driver.py) kümmert sich um das
 [Treiberprotokoll](../../docs/driver-protocol_de.md), das Lebenszeichen und die
 Abschaltfunktion. Dein Treiber implementiert die Klasse `PowerSupply` und ruft
-`main` auf.
+`main` auf. Beginne mit der [Vorlage](../templates/README_de.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) ist ein
-Beispiel.
+Beispiel für ein Gerät mit binärem Protokoll.
 
 ## Tests
 
 ```sh
-cargo build
+cargo build --workspace
 pip install -r requirements-dev.txt -e drivers/python
 pytest drivers/python/tests
 ```

@@ -27,6 +27,8 @@ WELCOME_TIMEOUT = 10.0
 #: Seconds after which the driver starts its switch-off function instead of
 #: waiting any longer for its instrument.
 OFF_TIMEOUT = 0.5
+#: The switch-off function is the last resort, so it tries again for these seconds.
+RETRY = 2.0
 
 
 class Refused(Exception):
@@ -362,6 +364,17 @@ def command_line() -> list[str]:
     return [sys.executable, *sys.orig_argv[1:-1]]
 
 
+def switch_off(driver_class: type[PowerSupply], config: Config) -> str | None:
+    """One attempt, with a connection of its own. Returns why it has failed."""
+    driver = driver_class(config)
+    try:
+        driver.connect()
+        driver.switch(False)
+        return "the output is still on" if driver.read().output_on else None
+    except (Refused, Lost) as error:
+        return str(error)
+
+
 def main(driver_class: type[PowerSupply]) -> None:
     """Runs a driver as a program, see ``docs/driver-protocol.md``.
 
@@ -370,16 +383,15 @@ def main(driver_class: type[PowerSupply]) -> None:
     mode = sys.argv[-1]
     if mode not in ("run", "switch-off"):
         sys.exit("Usage: run | switch-off. The service of DenLab starts the drivers.")
-    driver = driver_class(Config.from_environment(mode == "switch-off"))
+    config = Config.from_environment(mode == "switch-off")
     if mode == "switch-off":
-        try:
-            driver.connect()
-            driver.switch(False)
-            code = 1 if driver.read().output_on else 0
-        except (Refused, Lost) as error:
-            print(f"{driver.config.name}: switching off failed: {error}", file=sys.stderr)
-            code = 1
-        sys.exit(code)
+        deadline = time.monotonic() + RETRY
+        while (reason := switch_off(driver_class, config)) is not None:
+            if time.monotonic() > deadline:
+                sys.exit(f"{config.name}: switching off failed: {reason}")
+            time.sleep(0.01)
+        sys.exit(0)
+    driver = driver_class(config)
     runner = Runner(driver)
     code = runner.run()
     # Sends what is still waiting, but does not wait for an instrument that

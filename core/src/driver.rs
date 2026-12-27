@@ -36,6 +36,8 @@ const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
 /// After that, the driver starts its switch-off function instead of waiting
 /// any longer for its instrument.
 const OFF_TIMEOUT: Duration = Duration::from_millis(500);
+/// The switch-off function is the last resort, so it tries again for this time.
+const RETRY: Duration = Duration::from_secs(2);
 
 /// What a driver needs to know about its instrument.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,20 +217,19 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
         }
     };
     if mode == "switch-off" {
-        let result = T::connect(&config).and_then(|(mut device, _)| {
-            device.switch(false)?;
-            match device.read()?.output_on {
-                true => Err(Failure::Refused("the output is still on".into())),
-                false => Ok(()),
+        let started = Instant::now();
+        loop {
+            match switch_off::<T>(&config) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(_) if started.elapsed() < RETRY => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(Failure::Refused(reason) | Failure::Lost(reason)) => {
+                    eprintln!("{}: switching off failed: {reason}", config.name);
+                    return ExitCode::FAILURE;
+                }
             }
-        });
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(Failure::Refused(reason) | Failure::Lost(reason)) => {
-                eprintln!("{}: switching off failed: {reason}", config.name);
-                ExitCode::FAILURE
-            }
-        };
+        }
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -244,6 +245,16 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
             eprintln!("{}: {error}", config.name);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// One attempt, with a connection of its own.
+fn switch_off<T: PowerSupply>(config: &Config) -> Outcome<()> {
+    let (mut device, _) = T::connect(config)?;
+    device.switch(false)?;
+    match device.read()?.output_on {
+        true => Err(Failure::Refused("the output is still on".into())),
+        false => Ok(()),
     }
 }
 

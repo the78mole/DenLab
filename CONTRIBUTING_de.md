@@ -50,10 +50,11 @@ willkommen.
 Du brauchst Rust (stable), Node.js 26 und Python 3.
 
 ```sh
-cargo test
+cargo test --workspace
 (cd web && npm ci && npm test && npm run build)
 pip install -r requirements-dev.txt -e drivers/python
-pytest tests drivers/python/tests
+cargo build --workspace
+pytest tests drivers/python/tests drivers/templates/python
 ```
 
 `npm run dev` in `web` baut die Weboberfläche nach jeder Änderung neu. Ein
@@ -141,9 +142,9 @@ Browser.
 Das sind die Befehle, die auch der Workflow ausführt. Laufen sie lokal durch,
 sollte der Workflow grün sein:
 
-- `cargo test --locked` läuft durch
+- `cargo test --workspace --locked` läuft durch
 - in `web`: `npm ci`, `npm test` und `npm run build` laufen durch
-- `pytest tests drivers/python/tests` läuft durch
+- `pytest tests drivers/python/tests drivers/templates/python` läuft durch
 - bei Änderungen an den Anforderungen oder an `@relation`-Markern:
   `strictdoc export . --output-dir output`
 
@@ -151,6 +152,10 @@ Der Workflow prüft sie noch nicht, erwartet werden sie trotzdem:
 
 - `cargo fmt --all -- --check` ist sauber
 - `cargo clippy --workspace --locked --all-targets -- -D warnings` ist sauber
+
+Bei geänderten Abhängigkeiten: `python tools/check_licenses.py` läuft durch.
+Dafür müssen die Pakete aus `requirements-dev.txt`, `req/requirements.txt` und
+`drivers/python` installiert sein.
 
 Außerdem:
 
@@ -175,6 +180,13 @@ Mit einem Beitrag bestätigst du, dass du ihn unter der MIT-Lizenz einreichen
 darfst. Übernimm keinen Code aus einer Quelle, deren Lizenz nicht zur
 MIT-Lizenz passt (zum Beispiel GPL). Das Verhalten eines anderen Werkzeugs
 nachzubauen ist in Ordnung, den Code zu übersetzen oder abzuschreiben nicht.
+
+Dasselbe gilt für Abhängigkeiten. `tools/check_licenses.py` enthält die
+erlaubten Lizenzen, bei jeder anderen schlägt der Workflow fehl. Bestandteile
+von DenLab brauchen eine Lizenz ohne Bedingungen für den Code von DenLab, etwa
+MIT, Apache-2.0 oder BSD. Werkzeuge, die DenLab nur bauen oder testen, dürfen
+auch unter der MPL-2.0 stehen. Um eine weitere Lizenz zu erlauben, trage sie
+dort ein und nenne im Pull Request den Grund.
 
 ## Sicherheitslücken
 
