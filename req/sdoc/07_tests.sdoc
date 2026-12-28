@@ -518,10 +518,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Export test results as ATML
 STATEMENT: >>>
-DenLab must export the result of a test as ATML test results (IEEE 1636.1), with limits, measured values and pass or fail. The export must state whether the result comes from a dry run, a simulation or real hardware according to [LINK: TST-015]. It must not export a dry run as passed or failed ([LINK: TST-014]), and it must mark a value that was not measured as missing.
+DenLab must export the result of a test as ATML test results (IEEE 1636.1), with limits, measured values and pass or fail. The export must state whether the result comes from a dry run, a simulation or real hardware according to [LINK: TST-015]. It must not export a dry run as passed or failed ([LINK: TST-014]), and it must mark a value that was not measured as missing. If the standard requires information that DenLab does not know, such as the operator or the identity of the device under test, the export must mark it as unknown and report it.
 <<<
 RATIONALE: >>>
-ATML has a part of its own for results. Programs that read ATML can then use the results together with the exported test ([LINK: TST-020]).
+ATML has a part of its own for results. Programs that read ATML can then use the results together with the exported test ([LINK: TST-020]). The schema of 2008 requires an operator and the device under test in every file of results, but DenLab does not record yet who ran a test or which unit was tested.
 <<<
 COMMENT: >>>
 [Claude] Proposal by Claude of 27.12.2026, entered at the request of the78mole, details not agreed yet.
@@ -529,9 +529,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Testergebnisse als ATML exportieren
 
-Aussage: DenLab muss das Ergebnis eines Tests als ATML-Testergebnis (IEEE 1636.1) exportieren, mit Grenzwerten, Messwerten und bestanden oder nicht bestanden. Der Export muss angeben, ob das Ergebnis aus einem Trockenlauf, einer Simulation oder von echter Hardware nach [LINK: TST-015] stammt. Er darf einen Trockenlauf nicht als bestanden oder nicht bestanden ausgeben ([LINK: TST-014]) und muss einen nicht gemessenen Wert als fehlend kennzeichnen.
+Aussage: DenLab muss das Ergebnis eines Tests als ATML-Testergebnis (IEEE 1636.1) exportieren, mit Grenzwerten, Messwerten und bestanden oder nicht bestanden. Der Export muss angeben, ob das Ergebnis aus einem Trockenlauf, einer Simulation oder von echter Hardware nach [LINK: TST-015] stammt. Er darf einen Trockenlauf nicht als bestanden oder nicht bestanden ausgeben ([LINK: TST-014]) und muss einen nicht gemessenen Wert als fehlend kennzeichnen. Verlangt die Norm Angaben, die DenLab nicht kennt, etwa den Bediener oder die Identität des Prüflings, muss der Export sie als unbekannt kennzeichnen und melden.
 
-Begründung: ATML hat für Ergebnisse einen eigenen Teil. Programme, die ATML lesen, können die Ergebnisse dann zusammen mit dem exportierten Test ([LINK: TST-020]) verwenden.
+Begründung: ATML hat für Ergebnisse einen eigenen Teil. Programme, die ATML lesen, können die Ergebnisse dann zusammen mit dem exportierten Test ([LINK: TST-020]) verwenden. Das Schema von 2008 verlangt in jeder Ergebnisdatei einen Bediener und den Prüfling, aber DenLab erfasst noch nicht, wer einen Test ausgeführt hat und welches Exemplar geprüft wurde.
 
 Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, auf Wunsch von the78mole eingetragen, Einzelheiten noch nicht abgestimmt.
 <<<
