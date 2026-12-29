@@ -4,7 +4,9 @@ import { Bench } from "./Bench";
 import { Tests, useEditor } from "./Editor";
 import { Panel } from "./Panel";
 import { Recorder, Recordings } from "./Recordings";
+import { ScopePanel } from "./ScopePanel";
 import {
+  isSupply,
   post,
   useLive,
   useServiceInfo,
@@ -30,6 +32,7 @@ type View = keyof typeof VIEWS;
 export function App() {
   const live = useLive();
   const instruments = live?.instruments ?? null;
+  const supplies = instruments?.filter(isSupply) ?? [];
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
@@ -82,7 +85,7 @@ export function App() {
             <code>denlab status</code>, starts the service.
           </p>
         ) : view === "bench" && setup ? (
-          <Bench instruments={instruments} setup={setup} />
+          <Bench instruments={supplies} setup={setup} />
         ) : view === "recordings" ? (
           // A new list when a recording starts or ends.
           <Recordings
@@ -95,16 +98,20 @@ export function App() {
         ) : view === "tests" ? (
           <Tests
             editor={editor}
-            instruments={instruments}
+            instruments={supplies}
             setup={setup}
             running={live?.test?.progress === "running"}
             // There are the live values.
             started={() => setChosen("bench")}
           />
         ) : (
-          instruments.map((instrument) => (
-            <Panel key={instrument.name} instrument={instrument} />
-          ))
+          instruments.map((instrument) =>
+            isSupply(instrument) ? (
+              <Panel key={instrument.name} instrument={instrument} />
+            ) : (
+              <ScopePanel key={instrument.name} instrument={instrument} />
+            ),
+          )
         )}
       </main>
     </DraftsContext>

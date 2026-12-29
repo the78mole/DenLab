@@ -16,7 +16,8 @@ Geräten, die Oberfläche läuft im Browser.
 **Stand:** In Entwicklung. Der Dienst, die Kommandozeile und eine einfache
 Weboberfläche bedienen ein simuliertes Netzgerät, siehe [Kommandozeile und
 Dienst](docs/cli_de.md). Für das [FNIRSI DPS-150](drivers/python/README_de.md)
-gibt es einen ersten Treiber für ein echtes Gerät. Was DenLab können soll,
+gibt es einen ersten Treiber für ein echtes Gerät, und einen für das Oszilloskop
+[Hantek 6254BC](drivers/hantek-6254bc/README_de.md). Was DenLab können soll,
 beschreiben die
 [Anforderungen](https://the78mole.github.io/DenLab/requirements/).
 
@@ -27,6 +28,7 @@ beschreiben die
 | [`core`](core) | Programm `denlab` in Rust: Dienst, Kommandozeile und simuliertes Netzgerät |
 | [`proto`](proto) | Nachrichten zwischen Dienst und Treibern, siehe [Treiberprotokoll](docs/driver-protocol_de.md) |
 | [`drivers/python`](drivers/python) | Treiber in Python |
+| [`drivers/hantek-6254bc`](drivers/hantek-6254bc/README_de.md) | Treiber für das Oszilloskop Hantek 6254BC in Rust |
 | [`drivers/templates`](drivers/templates/README_de.md) | Vorlagen für eigene Treiber in Python oder Rust |
 | [`schema`](schema) | JSON-Schemas der Aufbau-Datei und der Test-Datei |
 | [`examples`](examples) | Beispiel für einen Aufbau |

@@ -26,7 +26,7 @@ export interface SupplyState {
 export interface Instrument {
   /** Address of the output, such as `supply` or `supply.ch1`. */
   name: string;
-  class: string;
+  class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
   simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
@@ -53,9 +53,14 @@ export interface Instrument {
     /** DenLab cannot switch the output, so it may always be on. */
     unswitchable: boolean;
   } | null;
+  /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];
 }
+
+/** Whether it has an output. An oscilloscope only measures. */
+export const isSupply = (instrument: Instrument) =>
+  instrument.class === "PowerSupply";
 
 export interface ServiceInfo {
   version: string;

@@ -608,3 +608,29 @@ test("an output that cannot be switched is never shown as off", async () => {
   send(supply({ output_on: true }, { ratings }), supply({ output_on: true }, { name: "b" }));
   expect(screen.getByRole("status").textContent).toBe("");
 });
+
+// @relation(INS-025, scope=line)
+test("an oscilloscope has no controls of a power supply", async () => {
+  withLayout();
+  const scope = supply(null, { name: "scope", class: "Oscilloscope" });
+  setup = {
+    ...parts,
+    dut: { name: "" },
+    connections: { out: ["supply.+", "scope.CH1", "dut.OUT"] },
+  };
+  window.innerWidth = 1200;
+  render(<App />);
+  send(scope, supply());
+  await click("Panels");
+  const panel = screen.getByRole("region", { name: "scope" });
+  expect(panel.textContent).toContain("denlab capture scope");
+  expect(panel.textContent).not.toContain("still be on");
+  expect(within(panel).queryAllByRole("button")).toEqual([]);
+  // The bench only shows what feeds the device under test.
+  await click("Test bench");
+  screen.getByRole("article", { name: "supply" });
+  expect(screen.queryByRole("article", { name: "scope" })).toBe(null);
+  // Also without any power supply.
+  send(scope);
+  screen.getByRole("article", { name: "Device under test" });
+});

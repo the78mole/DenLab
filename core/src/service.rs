@@ -15,12 +15,13 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
 use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
+use crate::capture::{Capture, Waveforms};
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
@@ -45,6 +46,8 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(200);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 /// Starting a driver and connecting to the instrument.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Capturing and sending the samples, in addition to the wait for the trigger.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(6);
 /// Time until a lost instrument is tried again.
 const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -127,7 +130,7 @@ pub struct InstrumentView {
     /// @relation(INS-019, scope=line)
     #[serde(default)]
     pub ratings: Option<Ratings>,
-    /// `null` if the state is unknown.
+    /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
 }
@@ -202,6 +205,11 @@ pub struct State {
     pub(crate) time_ns: u64,
 }
 
+fn time_text(time_ns: u64) -> String {
+    let time = UNIX_EPOCH + Duration::from_nanos(time_ns);
+    humantime::format_rfc3339_millis(time).to_string()
+}
+
 impl State {
     /// What the driver has reported, and what the ratings say about the rest.
     ///
@@ -244,10 +252,9 @@ impl State {
             pb::Protection::OverTemperature => Some("OTP"),
             pb::Protection::Other => Some("other"),
         };
-        let time = UNIX_EPOCH + Duration::from_nanos(time_ns);
         let known = |value: f64| Some(value).filter(|value| !value.is_nan());
         Self {
-            time: humantime::format_rfc3339_millis(time).to_string(),
+            time: time_text(time_ns),
             output_on: state.output_on,
             set_volt: known(state.set_volt),
             set_ampere: known(state.set_ampere),
@@ -573,6 +580,8 @@ struct Instrument {
     greeting: Mutex<Option<Greeting>>,
     /// Held while it does, so that there is only one more process.
     checking: tokio::sync::Mutex<()>,
+    /// Token of a driver that failed during a capture, and why.
+    failed: watch::Sender<Option<(String, String)>>,
 }
 
 /// What a driver says about itself. It needs no instrument for this.
@@ -659,6 +668,10 @@ struct Process {
 }
 
 impl Instrument {
+    fn has_output(&self) -> bool {
+        self.config.class.has_output()
+    }
+
     fn token(&self) -> Option<String> {
         self.token.lock().unwrap().clone()
     }
@@ -687,9 +700,11 @@ impl Instrument {
     /// The outputs in an answer of the driver. Every output of the setup must
     /// be there, otherwise it would never be measured.
     fn states(&self, answer: pb::ToService) -> std::result::Result<Vec<Measured>, Failed> {
+        let supplies = self.has_output();
         let states = match answer.body {
-            Some(Answer::PowerSupply(state)) => vec![state],
-            Some(Answer::PowerSupplies(states)) => states.outputs,
+            Some(Answer::Oscilloscope(_)) if !supplies => return Ok(Vec::new()),
+            Some(Answer::PowerSupply(state)) if supplies => vec![state],
+            Some(Answer::PowerSupplies(states)) if supplies => states.outputs,
             Some(Answer::Failed(failed)) => {
                 return Err(Failed {
                     reason: failed.reason,
@@ -792,6 +807,23 @@ impl Instrument {
         }
     }
 
+    /// Waits until this driver fails during a capture. The next measurement
+    /// would notice that too, but captures may be waiting before it.
+    ///
+    /// @relation(SAF-008, scope=function)
+    async fn capture_failed(&self, token: &str) -> String {
+        let mut failed = self.failed.subscribe();
+        let own = |f: &Option<(String, String)>| f.as_ref().is_some_and(|f| f.0 == token);
+        let reason = match failed.wait_for(own).await {
+            Ok(failed) => failed.as_ref().map(|(_, reason)| reason.clone()),
+            Err(_) => None,
+        };
+        match reason {
+            Some(reason) => reason,
+            None => std::future::pending().await,
+        }
+    }
+
     fn greeting(&self) -> Option<Greeting> {
         self.greeting.lock().unwrap().clone()
     }
@@ -823,7 +855,7 @@ impl Instrument {
     /// Whether DenLab can switch at least one output.
     fn is_switchable(&self) -> bool {
         let outputs = self.greeting().map_or(0, |greeting| greeting.outputs.len());
-        outputs == 0 || self.unswitchable().len() < outputs
+        self.has_output() && (outputs == 0 || self.unswitchable().len() < outputs)
     }
 
     /// Address of one of its outputs.
@@ -935,6 +967,7 @@ impl Service {
                     recorder: recorder.clone(),
                     greeting: Mutex::default(),
                     checking: tokio::sync::Mutex::default(),
+                    failed: watch::Sender::default(),
                 };
                 (name.clone(), Arc::new(instrument))
             })
@@ -1305,9 +1338,15 @@ impl Service {
     async fn measure(&self, instrument: &Instrument, token: &str) -> String {
         loop {
             let started = Instant::now();
+            // A capture can take longer than an answer may take.
+            let capturing = match instrument.has_output() {
+                true => None,
+                false => Some(instrument.commands.lock().await),
+            };
             if let Err(error) = self.read(instrument, token).await {
                 return error;
             }
+            drop(capturing);
             sleep(MEASURING.saturating_sub(started.elapsed())).await;
         }
     }
@@ -1346,6 +1385,7 @@ impl Service {
                         reason = self.measure(&instrument, &token) => reason,
                         reason = self.heartbeat(&token) => reason,
                         reason = self.ended(&instrument) => reason,
+                        reason = instrument.capture_failed(&token) => reason,
                     };
                     self.lost(&instrument, &token, reason).await;
                 }
@@ -1380,6 +1420,9 @@ impl Service {
     /// @relation(SAF-007, SAF-008, scope=function)
     async fn lost(self: &Arc<Self>, instrument: &Arc<Instrument>, token: &str, reason: String) {
         instrument.disconnected(Connection::Lost, reason.clone());
+        // Nobody answers these requests any more. A capture would wait for
+        // seconds and keep the next driver from being read.
+        self.waiting.lock().unwrap().retain(|key, _| key.0 != token);
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
@@ -1407,7 +1450,9 @@ impl Service {
             }
             Err(error) => may_be_on(instrument, &error),
         };
-        instrument.disconnected(Connection::Lost, format!("{reason}; {result}"));
+        if instrument.has_output() {
+            instrument.disconnected(Connection::Lost, format!("{reason}; {result}"));
+        }
         while let Some(result) = others.join_next().await {
             if let Ok(result) = result {
                 let message = format!("switched off with {}: {}", instrument.name, result.detail);
@@ -1416,7 +1461,8 @@ impl Service {
         }
     }
 
-    /// Ends the driver and starts its switch-off function.
+    /// Ends the driver and starts its switch-off function, if the instrument
+    /// has an output.
     ///
     /// @relation(SAF-010, scope=function)
     async fn force_off(
@@ -1432,6 +1478,9 @@ impl Service {
         }
         if let Some(mut child) = process.child.take() {
             child.kill().await.map_err(|e| e.to_string())?;
+        }
+        if !instrument.has_output() {
+            return Ok(());
         }
         let run = async {
             let mut child = self
@@ -1675,9 +1724,9 @@ impl Service {
         Ok(vec![target])
     }
 
-    /// Exactly one output.
+    /// Exactly one output that can be set and switched.
     fn target(&self, name: &str) -> Result<Target<'_>> {
-        let targets = self.targets(name)?;
+        let targets = self.supplies(name)?;
         match targets[..] {
             [target] => Ok(target),
             _ => {
@@ -1690,6 +1739,52 @@ impl Service {
         }
     }
 
+    /// Like `targets`, for outputs that can be set and switched.
+    fn supplies(&self, name: &str) -> Result<Vec<Target<'_>>> {
+        let targets = self.targets(name)?;
+        match targets[0].instrument.config.class {
+            Class::PowerSupply => Ok(targets),
+            Class::Oscilloscope => Err(rejected(format!(
+                "{name} is an oscilloscope, use \"denlab capture {name}\""
+            ))),
+        }
+    }
+
+    /// Captures signals with an oscilloscope.
+    ///
+    /// @relation(INS-025, scope=function)
+    pub async fn capture(&self, name: &str, settings: &Capture) -> Result<Waveforms> {
+        let instrument = self.targets(name)?[0].instrument;
+        if instrument.config.class != Class::Oscilloscope {
+            return Err(rejected(format!("{name} is not an oscilloscope")));
+        }
+        settings.check().map_err(rejected)?;
+        let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        let request = Request::Capture(settings.into());
+        let limit = settings.waits() + CAPTURE_TIMEOUT;
+        let failed = |reason: String| {
+            let failed = Some((token.clone(), reason.clone()));
+            instrument.failed.send_replace(failed);
+            not_carried_out(reason)
+        };
+        // It is about to be ended, so another capture would only wait in vain.
+        if let Some((_, reason)) = instrument.failed.borrow().as_ref().filter(|f| f.0 == token) {
+            return Err(not_carried_out(reason.clone()));
+        }
+        let answer = self.request(&token, request, limit).await;
+        let answer = answer.map_err(failed)?;
+        let time = time_text(answer.service_time_ns);
+        match answer.body {
+            Some(Answer::Waveforms(waveforms)) => {
+                Waveforms::new(name, time, settings, waveforms).map_err(not_carried_out)
+            }
+            Some(Answer::Failed(answer)) if answer.connection_lost => Err(failed(answer.reason)),
+            Some(Answer::Failed(answer)) => Err(not_carried_out(answer.reason)),
+            _ => Err(failed("the driver gave a wrong answer".into())),
+        }
+    }
+
     /// Waits while the driver of an instrument is starting.
     async fn settle(&self, output: &Output) -> InstrumentView {
         let deadline = Instant::now() + 2 * CONNECT_TIMEOUT;
@@ -1697,7 +1792,7 @@ impl Service {
             let view = output.view();
             let waiting = match view.connection {
                 Connection::Connecting => true,
-                Connection::Connected => view.state.is_none(),
+                Connection::Connected => view.class.has_output() && view.state.is_none(),
                 Connection::Lost | Connection::Rejected => false,
             };
             if !waiting || Instant::now() > deadline {
@@ -1785,7 +1880,7 @@ impl Service {
 
     /// Reads the instrument now.
     pub async fn read_now(&self, name: &str) -> Result<Views> {
-        self.command_to_all(name, &self.targets(name)?, Request::Read(pb::Read {}))
+        self.command_to_all(name, &self.supplies(name)?, Request::Read(pb::Read {}))
             .await
     }
 
@@ -2095,7 +2190,7 @@ impl Service {
     ///
     /// @relation(INS-017, SAF-016, scope=function)
     pub async fn switch_off_one(&self, name: &str) -> Result<Views> {
-        let targets = self.targets(name)?;
+        let targets = self.supplies(name)?;
         let unswitchable = targets[0].instrument.unswitchable();
         let is_one = |target: &Target| unswitchable.contains(&target.output.output);
         if !targets[0].instrument.is_switchable()
@@ -2124,7 +2219,7 @@ impl Service {
     ///
     /// @relation(INS-012, scope=function)
     pub async fn release(&self, name: &str) -> Result<Views> {
-        let targets = self.targets(name)?;
+        let targets = self.supplies(name)?;
         let instrument = targets[0].instrument;
         let begin = |output: &Output| {
             let nothing = (None, None);

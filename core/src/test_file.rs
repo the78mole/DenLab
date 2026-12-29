@@ -461,8 +461,9 @@ impl Signal {
         };
         let connected: Vec<&str> = setup
             .outputs
-            .keys()
-            .map(String::as_str)
+            .iter()
+            .filter(|(_, output)| setup.instruments[&output.instrument].class.has_output())
+            .map(|(name, _)| name.as_str())
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
             .collect();
         let place = format!("{} and {}", self.hi, self.lo);
@@ -680,6 +681,22 @@ connections:
         assert_eq!(at(20.0), (24.0, 0.8, true));
         assert_eq!(at(29.0), (24.0, 0.8, false));
         assert_eq!(checked(&[("vin", signal)]), Ok(()));
+    }
+
+    #[test]
+    fn oscilloscope_cannot_provide_a_signal() {
+        let setup = "
+instruments:
+  scope: {class: Oscilloscope, driver: simulated}
+connections:
+  out: [scope.CH1, dut.VIN]
+  ground: [scope.GND, dut.GND]
+";
+        let mut signal = signal(RAMP);
+        (signal.hi, signal.lo) = ("scope.+".into(), "scope.-".into());
+        signal
+            .instrument(&Setup::parse(setup).unwrap())
+            .unwrap_err();
     }
 
     /// @relation(TST-001, TST-002, scope=function)

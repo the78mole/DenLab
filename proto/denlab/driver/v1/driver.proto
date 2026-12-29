@@ -30,6 +30,7 @@ message ToDriver {
     SwitchOff switch_off = 23;
     Release release = 24;
     Simulate simulate = 25;
+    Capture capture = 26;
   }
 }
 
@@ -45,6 +46,8 @@ message ToService {
     Connected connected = 11;
     Failed failed = 12;
     PowerSupplyState power_supply = 20;
+    OscilloscopeState oscilloscope = 21;
+    Waveforms waveforms = 22;
     PowerSupplyStates power_supplies = 23;
   }
 }
@@ -146,11 +149,11 @@ message Failed {
   bool connection_lost = 2;
 }
 
-// The requests below are those of the class PowerSupply. The driver answers
-// each of them with PowerSupplyState, read from the instrument after the
-// request was carried out, or with Failed. If the outputs have names, it answers
-// with PowerSupplyStates instead, and `output` in a request is one of the names.
-// Otherwise `output` is empty.
+// The requests below, up to Simulate, are those of the class PowerSupply. The
+// driver answers each of them with PowerSupplyState, read from the instrument
+// after the request was carried out, or with Failed. If the outputs have names,
+// it answers with PowerSupplyStates instead, and `output` in a request is one of
+// the names. Otherwise `output` is empty.
 
 message Read {}
 
@@ -231,4 +234,53 @@ enum Protection {
   PROTECTION_OVER_POWER = 3;
   PROTECTION_OVER_TEMPERATURE = 4;
   PROTECTION_OTHER = 5;
+}
+
+// The class Oscilloscope only gets Read and Capture. It has no output, so there
+// is nothing to switch off. The driver answers Read with OscilloscopeState,
+// Capture with Waveforms, or both with Failed.
+
+// The instrument answers.
+message OscilloscopeState {}
+
+// Captures all given channels at the same time (INS-025). The driver refuses
+// settings that the instrument does not have, instead of choosing others. It
+// may take the timeout of the trigger and 6 seconds more to answer. The service
+// does not send Read meanwhile.
+message Capture {
+  repeated CaptureChannel channels = 1;
+  double second_per_div = 2;
+  // Without it, the capture starts at once.
+  optional Trigger trigger = 3;
+}
+
+message CaptureChannel {
+  // As on the instrument, the first one is 1.
+  uint32 number = 1;
+  double volt_per_div = 2;
+}
+
+// Starts the capture when the signal crosses a level. The driver answers Failed
+// if that does not happen in time.
+message Trigger {
+  uint32 channel = 1;
+  double volt = 2;
+  // On the falling edge instead of the rising one.
+  bool falling = 3;
+  double timeout_second = 4;
+}
+
+message Waveforms {
+  double sample_interval_second = 1;
+  // One for every channel of the request, all with the same number of samples.
+  repeated Waveform waveforms = 2;
+  // Index of the sample at which the trigger fired.
+  optional uint32 trigger_sample = 3;
+}
+
+message Waveform {
+  uint32 channel = 1;
+  repeated float volt = 2;
+  // The signal was outside the range of the instrument.
+  bool clipped = 3;
 }
