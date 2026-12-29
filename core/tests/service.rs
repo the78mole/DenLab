@@ -1923,7 +1923,11 @@ connections:
     while too_high(&lab) != "lost" {
         assert!(Instant::now() < deadline, "the connection is not lost");
     }
-    assert!(!lab.instrument("supply.ch1").output_on);
+    // Only now, the service switches off the others.
+    while lab.instrument("supply.ch1").output_on {
+        assert!(Instant::now() < deadline, "the other output is still on");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // The unnamed one is still shown while its instrument is not connected.
     let deadline = Instant::now() + Duration::from_secs(5);
     lab.fault("supply", "lost");
