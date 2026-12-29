@@ -45,6 +45,8 @@ Gut zu wissen:
   ab, als das Gerät nach eigener Angabe erreichen kann. Mit einer
   USB-C-Versorgung von 20 V sind das etwa 19,8 V. Beim Bearbeiten eines Tests
   prüft der Treiber nur 30 V und 5,1 A, weil er dann nicht das Gerät fragt.
+- DenLab lehnt Sollwerte ab, die zusammen mehr als 150 W zulassen, etwa 30 V und
+  5,1 A. Das Gerät würde bei dieser Leistung abschalten.
 - Das Protokoll stammt aus
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.
@@ -58,7 +60,8 @@ ModemManager davon ab, Befehle an das Gerät zu senden.
 [`denlab_drivers/driver.py`](denlab_drivers/driver.py) kümmert sich um das
 [Treiberprotokoll](../../docs/driver-protocol_de.md), das Lebenszeichen und die
 Abschaltfunktion. Dein Treiber implementiert die Klasse `PowerSupply` und ruft
-`main` auf. Beginne mit der [Vorlage](../templates/README_de.md).
+`main` auf. Bei einem Gerät mit mehreren Ausgängen implementiert er stattdessen
+`PowerSupplies`, wie in [`tests/two_outputs.py`](tests/two_outputs.py). Beginne mit der [Vorlage](../templates/README_de.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) ist ein
 Beispiel für ein Gerät mit binärem Protokoll.
 

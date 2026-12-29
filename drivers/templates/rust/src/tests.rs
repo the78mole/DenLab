@@ -76,13 +76,15 @@ fn serve(instrument: &Mutex<Instrument>, stream: TcpStream) -> std::io::Result<(
 }
 
 fn config(port: &str) -> Config {
-    Config {
-        name: "supply".into(),
-        class: Class::PowerSupply,
-        state_dir: std::env::temp_dir(),
-        simulation: Default::default(),
-        connection: Some(Connection::Port(port.into())),
-    }
+    // As the service sends it, so it also fits the next version of DenLab.
+    let config = serde_json::json!({
+        "name": "supply",
+        "class": "PowerSupply",
+        "state_dir": std::env::temp_dir(),
+        "simulation": {},
+        "connection": {"port": port},
+    });
+    serde_json::from_value(config).unwrap()
 }
 
 fn connect(instrument: Instrument) -> (Arc<Mutex<Instrument>>, MySupply, Connected) {
@@ -115,7 +117,16 @@ fn new() -> Instrument {
 
 #[test]
 fn values_are_checked_without_the_instrument() {
-    let check = |volt, ampere| MySupply::check(&config("missing"), Values { volt, ampere });
+    let check = |volt, ampere| {
+        MySupply::check(
+            &config("missing"),
+            Values {
+                volt,
+                ampere,
+                ..Values::default()
+            },
+        )
+    };
     assert_eq!(check(Some(30.0), Some(5.0)), Ok(()));
     assert_eq!(check(None, None), Ok(()));
     let error = check(Some(31.0), None).unwrap_err();

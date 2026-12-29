@@ -93,6 +93,7 @@ impl PowerSupply for MySupply {
             // CHANGE: does the output stay on if the cable is pulled? Try it.
             // Say true as long as you do not know.
             output_stays_on: true,
+            ..Connected::default()
         };
         let locked = false;
         Ok((Self { link, locked }, info))
@@ -118,6 +119,7 @@ impl PowerSupply for MySupply {
             regulation: Regulation::Unspecified.into(),
             tripped: tripped.into(),
             controls_locked: self.locked,
+            ..PowerSupplyState::default()
         })
     }
 

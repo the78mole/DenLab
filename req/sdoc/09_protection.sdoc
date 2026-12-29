@@ -411,7 +411,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 6b6ce77451744a93b13bbf9d314f8d72
 UID: SAF-016
-STATUS: Proposed
+STATUS: Verified
 STAGE: Later
 TITLE: Switch off the whole instrument
 STATEMENT: >>>
@@ -421,7 +421,7 @@ RATIONALE: >>>
 Somebody may have switched on an output on the instrument itself. When in doubt, off is the safer state.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Das ganze Gerät abschalten
@@ -430,7 +430,7 @@ Aussage: Schalten DenLab oder ein Treiber Ausgänge nach [LINK: SAF-004], [LINK:
 
 Begründung: Jemand kann einen Ausgang am Gerät selbst eingeschaltet haben. Im Zweifel ist ausgeschaltet der sicherere Zustand.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -439,7 +439,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: fa78b3f1e11c473897e64b2a7ee0ce96
 UID: SAF-017
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Outputs that only switch together
 STATEMENT: >>>
@@ -449,7 +449,7 @@ RATIONALE: >>>
 Otherwise, switching on one output would put an unchecked voltage on another one.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ausgänge, die nur gemeinsam schalten
@@ -458,7 +458,7 @@ Aussage: Kann ein Gerät mehrere Ausgänge nur gemeinsam schalten, muss sein Tre
 
 Begründung: Sonst würde das Einschalten eines Ausgangs eine ungeprüfte Spannung an einen anderen legen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -467,7 +467,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 86cdf2b8b89a480c96b7e8aaceb19183
 UID: SAF-018
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Outputs that cannot be switched remotely
 STATEMENT: >>>
@@ -477,7 +477,7 @@ RATIONALE: >>>
 The user must know which voltages stay on and be able to provide a switch in hardware.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Nicht fernschaltbare Ausgänge
@@ -486,7 +486,7 @@ Aussage: Kann DenLab einen Ausgang nicht schalten, muss der Treiber das angeben.
 
 Begründung: Der Nutzer muss wissen, welche Spannungen anliegen bleiben, und einen Schalter in Hardware vorsehen können.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -495,7 +495,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d142609895524c4c83957b546c98da96
 UID: SAF-019
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Fixed values above the limit
 STATEMENT: >>>
@@ -505,7 +505,7 @@ RATIONALE: >>>
 The user cannot lower such a value in DenLab, and a switch on the instrument may be in the wrong position.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Feste Werte über der Grenze
@@ -514,7 +514,7 @@ Aussage: DenLab darf einen Ausgang nicht einschalten, dessen feste Spannung übe
 
 Begründung: Der Nutzer kann einen solchen Wert in DenLab nicht verringern, und ein Schalter am Gerät kann falsch stehen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -523,7 +523,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: bf03243b4cd041c298ee479c16567f54
 UID: SAF-025
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Negative voltage only if the setup allows it
 STATEMENT: >>>
@@ -533,7 +533,7 @@ RATIONALE: >>>
 A wrong polarity destroys many devices under test. A typing error in the sign must not be enough for that.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Negative Spannung nur, wenn der Aufbau sie erlaubt
@@ -542,7 +542,7 @@ Aussage: DenLab darf an einem Ausgang nur dann eine negative Spannung einstellen
 
 Begründung: Eine falsche Polarität zerstört viele Prüflinge. Ein Tippfehler im Vorzeichen darf dafür nicht reichen.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -551,7 +551,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 38d78d9520d544b98ac7b81c4ab7e66e
 UID: SAF-026
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: State of an output that is switched off
 STATEMENT: >>>
@@ -561,7 +561,7 @@ RATIONALE: >>>
 Some bipolar power supplies hold 0 V when they are switched off. A connected battery is then short-circuited through the instrument. If the output is disconnected, the voltage of the battery remains at the terminals.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude and not agreed yet.
+[Claude] Wish of the78mole of 27.12.2026 (four-quadrant power supplies), details proposed by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Zustand eines ausgeschalteten Ausgangs
@@ -570,7 +570,7 @@ Aussage: Der Treiber muss angeben, ob ein ausgeschalteter Ausgang getrennt ist, 
 
 Begründung: Manche bipolaren Netzteile halten ausgeschaltet 0 V. Ein angeschlossener Akku wird dann über das Gerät kurzgeschlossen. Ist der Ausgang getrennt, bleibt die Spannung des Akkus an den Klemmen.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen und noch nicht abgestimmt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (Vierquadranten-Netzteile), Einzelheiten von Claude vorgeschlagen, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -579,7 +579,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e96f7a541d8646d7998cc9c1c508f19d
 UID: SAF-027
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Voltage limit for a set current
 STATEMENT: >>>
@@ -589,7 +589,7 @@ RATIONALE: >>>
 With a set current and an open circuit, the voltage always rises to its limit. If the set current is negative, it can also become negative and reverse the polarity at the device under test. Some instruments only have one voltage limit for both polarities.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 27.12.2026, not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 27.12.2026.
 <<<
 COMMENT: >>>
 [DE] Spannungsgrenze bei einem Sollstrom
@@ -598,7 +598,7 @@ Aussage: Bevor DenLab einen Ausgang mit einem Sollstrom einschaltet, muss der Tr
 
 Begründung: Bei einem Sollstrom und offenem Stromkreis steigt die Spannung immer bis zu ihrer Grenze. Ist der Sollstrom negativ, kann sie auch negativ werden und den Prüfling verpolen. Manche Geräte haben nur eine Spannungsgrenze für beide Polaritäten.
 
-Kommentar: [Claude] Vorschlag von Claude vom 27.12.2026, noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

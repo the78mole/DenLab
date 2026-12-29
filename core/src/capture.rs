@@ -168,6 +168,9 @@ impl Waveforms {
         let length = channels[0].volt.len();
         let interval = answer.sample_interval_second;
         let trigger = answer.trigger_sample;
+        if asked.trigger.is_some() && trigger.is_none() {
+            return Err("the driver has not sent the position of the trigger".into());
+        }
         if length == 0
             || channels.iter().any(|channel| channel.volt.len() != length)
             || channels
@@ -327,13 +330,14 @@ mod tests {
 
     #[test]
     fn wrong_answer_of_a_driver_is_an_error() {
-        let wrong: [fn(&mut pb::Waveforms); 6] = [
+        let wrong: [fn(&mut pb::Waveforms); 7] = [
             |a| a.waveforms.truncate(1),
             |a| a.waveforms[0].volt.truncate(1),
             |a| a.waveforms.iter_mut().for_each(|w| w.volt.clear()),
             |a| a.waveforms[1].volt[0] = f32::NAN,
             |a| a.sample_interval_second = 0.0,
             |a| a.trigger_sample = Some(2),
+            |a| a.trigger_sample = None,
         ];
         for change in wrong {
             let mut answer = answer();

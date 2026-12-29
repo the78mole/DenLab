@@ -1,7 +1,7 @@
-//! Driver "simulated": a simulated power supply with an ohmic load.
+//! Driver "simulated": a simulated power supply with an ohmic load at every output.
 //! [`crate::mock_scope`] is the one for an oscilloscope.
 //!
-//! The simulated instrument is a file. It keeps its state when the driver
+//! Every simulated output is a file. It keeps its state when the driver
 //! ends, like a real power supply keeps its output on. A second file makes the
 //! instrument fail, see [`fault`].
 //!
@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver::{self, Config, Failure, PowerSupply};
+use crate::driver::{self, Config, Failure, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
-use crate::setup::Class;
+use crate::setup::{Class, SimulatedOutput, SimulatedRatings};
+use crate::units::Ohm;
 
 /// Runs the driver for the class of the instrument.
 pub fn main(mode: &str) -> ExitCode {
@@ -25,13 +26,13 @@ pub fn main(mode: &str) -> ExitCode {
             driver::oscilloscope::<mock_scope::Simulated>(mode)
         }
         // It also says what is wrong with the configuration.
-        _ => driver::main::<Simulated>(Class::PowerSupply, mode),
+        _ => driver::main_outputs::<Simulated>(Class::PowerSupply, mode),
     }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct Instrument {
+pub struct Output {
     pub output_on: bool,
     pub set_volt: f64,
     pub set_ampere: f64,
@@ -49,14 +50,16 @@ pub enum Trip {
     Opp,
 }
 
-/// File of the simulated instrument `name`.
+/// File of the simulated output with the address `name`, such as `supply` or
+/// `supply.ch1`.
 pub fn file(state_dir: &Path, name: &str) -> PathBuf {
     state_dir.join("simulated").join(format!("{name}.json"))
 }
 
 /// File that makes the instrument `name` fail while it exists. It contains
 /// `hang` (does not answer), `lost` (connection lost), `ignore-set` (accepts
-/// set values, but does not apply them) or `crash` (the driver crashes).
+/// set values, but does not apply them), `lost-capture` (an oscilloscope loses
+/// the connection only when it captures) or `crash` (the driver crashes).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
 }
@@ -73,8 +76,8 @@ pub(crate) fn fail(fault: &Path) -> Result<(), Failure> {
     }
 }
 
-impl Instrument {
-    /// State of the instrument. One that was never used is switched off.
+impl Output {
+    /// State of the output. One that was never used is switched off.
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read(path) {
             Ok(json) => serde_json::from_slice(&json).map_err(|e| e.to_string()),
@@ -125,36 +128,141 @@ impl Instrument {
     }
 }
 
-pub struct Simulated {
+/// An output with its file and its load.
+struct Channel {
+    name: String,
     path: PathBuf,
-    fault: PathBuf,
     load: Option<f64>,
 }
 
+pub struct Simulated {
+    channels: Vec<Channel>,
+    fault: PathBuf,
+}
+
 impl Simulated {
-    fn access(&self) -> Result<Instrument, Failure> {
-        fail(&self.fault)?;
-        Instrument::load(&self.path).map_err(Failure::Lost)
+    /// Fails like a broken instrument, if a test wants that.
+    fn access(&self) -> Result<(), Failure> {
+        fail(&self.fault)
     }
 
-    fn change(&self, change: impl FnOnce(&mut Instrument)) -> Result<(), Failure> {
-        let mut instrument = self.access()?;
-        instrument.controls_locked = true;
-        change(&mut instrument);
-        instrument.store(&self.path).map_err(Failure::Lost)
+    fn channel(&mut self, name: &str) -> Result<&mut Channel, Failure> {
+        self.access()?;
+        let mut channels = self.channels.iter_mut();
+        channels
+            .find(|channel| channel.name == name)
+            .ok_or_else(|| Failure::Refused(format!("there is no output {name}")))
+    }
+
+    fn change(&mut self, name: &str, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+        self.channel(name)?.change(change)
     }
 }
 
-impl PowerSupply for Simulated {
-    const RESOLUTION: (f64, f64) = (0.001, 0.0001);
-    /// It accepts every value.
+impl Channel {
+    fn change(&self, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+        let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        output.controls_locked = true;
+        change(&mut output);
+        output.store(&self.path).map_err(Failure::Lost)
+    }
+
+    fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
+        let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        let before = output.clone();
+        let (volt, ampere, limited) = output.measure(self.load);
+        if output != before {
+            output.store(&self.path).map_err(Failure::Lost)?;
+        }
+        let regulation = match (output.output_on, limited) {
+            (false, _) => pb::Regulation::Unspecified,
+            (true, false) => pb::Regulation::ConstantVoltage,
+            (true, true) => pb::Regulation::ConstantCurrent,
+        };
+        let tripped = match output.tripped {
+            None => pb::Protection::Unspecified,
+            Some(Trip::Ovp) => pb::Protection::OverVoltage,
+            Some(Trip::Ocp) => pb::Protection::OverCurrent,
+            Some(Trip::Opp) => pb::Protection::OverPower,
+        };
+        Ok(pb::PowerSupplyState {
+            output_on: output.output_on,
+            set_volt: output.set_volt,
+            set_ampere: output.set_ampere,
+            volt,
+            ampere,
+            regulation: regulation.into(),
+            tripped: tripped.into(),
+            controls_locked: output.controls_locked,
+            output: self.name.clone(),
+        })
+    }
+}
+
+/// The outputs of the instrument by name. One without a name if neither the
+/// simulation nor the setup names any.
+fn simulated(config: &Config) -> Vec<(String, SimulatedOutput)> {
+    let simulation = &config.simulation;
+    if !simulation.outputs.is_empty() {
+        return simulation.outputs.clone().into_iter().collect();
+    }
+    if !config.outputs.is_empty() {
+        let names = config.outputs.iter();
+        return names
+            .map(|name| (name.clone(), SimulatedOutput::default()))
+            .collect();
+    }
+    let (load, ratings) = (simulation.load, simulation.ratings.clone());
+    vec![(String::new(), SimulatedOutput { load, ratings })]
+}
+
+fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
+    pb::Ratings {
+        min_volt: Some(0.0),
+        max_volt: ratings.voltage.map(|v| v.0),
+        max_ampere: ratings.current.map(|a| a.0),
+        max_watt: ratings.power.map(|w| w.0),
+        limits_power: false,
+    }
+}
+
+/// @relation(INS-017, scope=class)
+impl PowerSupplies for Simulated {
+    /// It accepts every value. The service checks the ratings.
     const CHECKS_VALUES: bool = true;
+
+    /// @relation(INS-019, scope=function)
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        let outputs = simulated(config).into_iter();
+        outputs
+            .map(|(name, output)| pb::Output {
+                name,
+                ratings: output.ratings.as_ref().map(ratings),
+            })
+            .collect()
+    }
+
+    fn resolution(&self, _output: &str) -> (f64, f64) {
+        (0.001, 0.0001)
+    }
 
     fn connect(config: &Config) -> Result<(Self, pb::Connected), Failure> {
         let simulated = Self {
-            path: file(&config.state_dir, &config.name),
+            channels: simulated(config)
+                .into_iter()
+                .map(|(name, output)| {
+                    let address = match name.is_empty() {
+                        true => config.name.clone(),
+                        false => format!("{}.{name}", config.name),
+                    };
+                    Channel {
+                        path: file(&config.state_dir, &address),
+                        load: output.load.map(|Ohm(load)| load),
+                        name,
+                    }
+                })
+                .collect(),
             fault: fault(&config.state_dir, &config.name),
-            load: config.simulation.load.map(|load| load.0),
         };
         // The switch-off function opens a connection of its own, which works
         // although the driver hangs or has crashed.
@@ -172,75 +280,62 @@ impl PowerSupply for Simulated {
         Ok((simulated, info()))
     }
 
-    fn read(&mut self) -> Result<pb::PowerSupplyState, Failure> {
-        let mut instrument = self.access()?;
-        let before = instrument.clone();
-        let (volt, ampere, limited) = instrument.measure(self.load);
-        if instrument != before {
-            instrument.store(&self.path).map_err(Failure::Lost)?;
-        }
-        let regulation = match (instrument.output_on, limited) {
-            (false, _) => pb::Regulation::Unspecified,
-            (true, false) => pb::Regulation::ConstantVoltage,
-            (true, true) => pb::Regulation::ConstantCurrent,
-        };
-        let tripped = match instrument.tripped {
-            None => pb::Protection::Unspecified,
-            Some(Trip::Ovp) => pb::Protection::OverVoltage,
-            Some(Trip::Ocp) => pb::Protection::OverCurrent,
-            Some(Trip::Opp) => pb::Protection::OverPower,
-        };
-        Ok(pb::PowerSupplyState {
-            output_on: instrument.output_on,
-            set_volt: instrument.set_volt,
-            set_ampere: instrument.set_ampere,
-            volt,
-            ampere,
-            regulation: regulation.into(),
-            tripped: tripped.into(),
-            controls_locked: instrument.controls_locked,
-        })
+    fn read(&mut self) -> Result<Vec<pb::PowerSupplyState>, Failure> {
+        self.access()?;
+        self.channels.iter().map(Channel::read).collect()
     }
 
-    fn set(&mut self, volt: Option<f64>, ampere: Option<f64>) -> Result<(), Failure> {
+    fn set(&mut self, output: &str, volt: Option<f64>, ampere: Option<f64>) -> Result<(), Failure> {
         if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
             return Ok(());
         }
-        self.change(|instrument| {
-            instrument.set_volt = volt.unwrap_or(instrument.set_volt);
-            instrument.set_ampere = ampere.unwrap_or(instrument.set_ampere);
+        self.change(output, |output| {
+            output.set_volt = volt.unwrap_or(output.set_volt);
+            output.set_ampere = ampere.unwrap_or(output.set_ampere);
         })
     }
 
     fn set_protection(
         &mut self,
+        output: &str,
         volt: Option<f64>,
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Result<(), Failure> {
-        self.change(|instrument| {
-            instrument.ovp_volt = volt.or(instrument.ovp_volt);
-            instrument.ocp_ampere = ampere.or(instrument.ocp_ampere);
-            instrument.opp_watt = watt.or(instrument.opp_watt);
+        self.change(output, |output| {
+            output.ovp_volt = volt.or(output.ovp_volt);
+            output.ocp_ampere = ampere.or(output.ocp_ampere);
+            output.opp_watt = watt.or(output.opp_watt);
         })
     }
 
-    fn switch(&mut self, on: bool) -> Result<(), Failure> {
-        self.change(|instrument| {
-            instrument.output_on = on;
+    fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {
+        self.change(output, |output| {
+            output.output_on = on;
             if on {
-                instrument.tripped = None;
+                output.tripped = None;
             }
         })
     }
 
+    /// @relation(SAF-016, scope=function)
+    fn switch_all_off(&mut self) -> Result<(), Failure> {
+        self.access()?;
+        let off = |channel: &Channel| channel.change(|output| output.output_on = false);
+        // Every one, also if another one fails.
+        let results: Vec<_> = self.channels.iter().map(off).collect();
+        results.into_iter().collect()
+    }
+
     fn release(&mut self) -> Result<(), Failure> {
-        self.change(|instrument| instrument.controls_locked = false)
+        self.access()?;
+        let release = |channel: &Channel| channel.change(|output| output.controls_locked = false);
+        self.channels.iter().try_for_each(release)
     }
 
     /// @relation(TST-016, scope=function)
-    fn simulate(&mut self, load_ohm: Option<f64>) -> Result<(), Failure> {
-        self.load = load_ohm;
+    fn simulate(&mut self, output: &str, load_ohm: Option<f64>) -> Result<(), Failure> {
+        self.channel(output)?.load = load_ohm;
         Ok(())
     }
 }
@@ -251,6 +346,7 @@ fn info() -> pb::Connected {
         model: "Simulated power supply".into(),
         serial_number: String::new(),
         output_stays_on: true,
+        ..Default::default()
     }
 }
 
@@ -258,8 +354,8 @@ fn info() -> pb::Connected {
 mod tests {
     use super::*;
 
-    fn on(set_volt: f64, set_ampere: f64) -> Instrument {
-        Instrument {
+    fn on(set_volt: f64, set_ampere: f64) -> Output {
+        Output {
             output_on: true,
             set_volt,
             set_ampere,
@@ -273,15 +369,15 @@ mod tests {
         assert_eq!(on(5.0, 0.1).measure(Some(10.0)), (1.0, 0.1, true));
         assert_eq!(on(5.0, 1.0).measure(None), (5.0, 0.0, false));
         assert_eq!(on(0.0, 1.0).measure(Some(0.0)), (0.0, 0.0, false));
-        assert_eq!(Instrument::default().measure(Some(10.0)), (0.0, 0.0, false));
+        assert_eq!(Output::default().measure(Some(10.0)), (0.0, 0.0, false));
     }
 
     #[test]
     fn protection_switches_off() {
-        let mut instrument = on(5.0, 1.0);
-        instrument.ovp_volt = Some(4.0);
-        assert_eq!(instrument.measure(None), (0.0, 0.0, false));
-        assert_eq!(instrument.tripped, Some(Trip::Ovp));
-        assert!(!instrument.output_on);
+        let mut output = on(5.0, 1.0);
+        output.ovp_volt = Some(4.0);
+        assert_eq!(output.measure(None), (0.0, 0.0, false));
+        assert_eq!(output.tripped, Some(Trip::Ovp));
+        assert!(!output.output_on);
     }
 }

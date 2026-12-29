@@ -3,6 +3,7 @@
  * such as `12 V`, because the service writes them all in the base unit.
  */
 import type { Unit } from "./quantity";
+import { split } from "./layout";
 import type { Setup } from "./service";
 
 export interface Test {
@@ -194,7 +195,7 @@ export function instrumentOf(
 function providers(hi: string, lo: string, names: string[], setup: Setup) {
   const nets = Object.values(setup.connections);
   const joined = (terminal: string, own: string) =>
-    names.includes(terminal.slice(0, terminal.indexOf(".")))
+    names.includes(split(terminal).part)
       ? terminal === own
       : nets.some((net) => net.includes(own) && net.includes(terminal));
   return names.filter(

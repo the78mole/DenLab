@@ -12,6 +12,7 @@ pub mod driver;
 pub mod mock;
 pub mod mock_scope;
 pub mod player;
+pub mod ratings;
 pub mod recording;
 pub mod report;
 pub mod service;
@@ -33,6 +34,12 @@ pub mod protocol {
     ///
     /// @relation(ARCH-012, scope=line)
     pub const VERSION: u32 = 1;
+
+    /// Version of a driver whose outputs have names. The service understands
+    /// both, and a service that only knows the first one rejects the driver.
+    ///
+    /// @relation(ARCH-012, INS-017, scope=line)
+    pub const VERSION_OUTPUTS: u32 = 2;
 }
 
 /// Version of the core, set at build time (see `build.rs`).

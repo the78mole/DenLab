@@ -24,6 +24,7 @@ export interface SupplyState {
 
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
+  /** Address of the output, such as `supply` or `supply.ch1`. */
   name: string;
   class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
@@ -37,6 +38,14 @@ export interface Instrument {
     output_stays_on: boolean;
   } | null;
   limits: { volt: number; ampere: number | null; watt: number | null };
+  /** What it can do, `Ratings` in `core/src/ratings.rs`. `null`: unknown. */
+  ratings: {
+    min_volt: number | null;
+    max_volt: number | null;
+    max_ampere: number | null;
+    max_watt: number | null;
+    limits_power: boolean;
+  } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];

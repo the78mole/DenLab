@@ -14,6 +14,8 @@ use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
+use crate::driver::Values;
+use crate::ratings::Ratings;
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
@@ -440,6 +442,16 @@ fn checks(
     checks
 }
 
+/// Says which set value of a test an instrument cannot reach.
+///
+/// @relation(INS-019, scope=function)
+fn outside_ratings(name: &str, places: &[(String, Values)], ratings: Ratings) -> Option<String> {
+    places.iter().find_map(|(place, values)| {
+        let reason = ratings.check(values.volt, values.ampere).err()?;
+        Some(format!("{place}: {name}: {reason}"))
+    })
+}
+
 /// Whether something is expected of a measurement.
 fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
     let time = state.time_ns as f64 - started_ns as f64;
@@ -449,7 +461,7 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 impl Service {
     /// Checks a test without setting anything on an instrument.
     ///
-    /// @relation(TST-034, TST-035, scope=function)
+    /// @relation(TST-034, TST-035, INS-019, scope=function)
     pub async fn check_test(&self, test: &Test) -> TestCheck {
         let setup = &self.setup.setup;
         if let Err(problem) = test.check(setup) {
@@ -462,11 +474,19 @@ impl Service {
             .values(setup)
             .into_iter()
             .map(|(name, places)| async move {
-                let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
-                (name, places, self.check_values(name, &values).await)
+                let values: Vec<_> = places.iter().map(|(_, values)| values.clone()).collect();
+                let ratings = self.ratings(name).await;
+                (
+                    name,
+                    places,
+                    ratings,
+                    self.check_values(name, &values).await,
+                )
             });
         let (mut problem, mut unchecked) = (None, Vec::new());
-        for (name, places, reasons) in join_all(checks).await {
+        for (name, places, ratings, reasons) in join_all(checks).await {
+            // Also if the driver cannot check values itself.
+            problem = problem.or_else(|| outside_ratings(name, &places, ratings?));
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
                 continue;
@@ -542,8 +562,15 @@ impl Service {
             (run, receiver)
         };
         // From here on, nobody else can set these instruments or switch them on.
+        let values = test.values(setup);
         for name in &instruments {
-            if let Err(error) = self.free(name).await {
+            // Now it is connected, so these are the ratings of the instrument.
+            let possible = self.free(name).await.and_then(|()| {
+                let ratings = self.view_of(name).ratings;
+                let problem = ratings.and_then(|r| outside_ratings(name, &values[&name[..]], r));
+                problem.map_or(Ok(()), |problem| Err(rejected(problem)))
+            });
+            if let Err(error) = possible {
                 // The test has switched nothing.
                 let errors = vec![error.message.clone()];
                 self.player
@@ -559,7 +586,12 @@ impl Service {
             let result = tokio::spawn(work)
                 .await
                 .unwrap_or_else(|e| Err(format!("error in DenLab: {e}")));
-            let off = service.outputs_off(&instruments).await;
+            // When in doubt, the whole instruments.
+            let whole = result.is_err() || aborted(&abort).is_err();
+            let off = match whole {
+                true => service.instruments_off(&instruments).await,
+                false => service.outputs_off(&instruments).await,
+            };
             let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
@@ -598,7 +630,7 @@ impl Service {
         };
         // At once, not only after the command that is just running. If it
         // fails, the end of the test tries it again and reports it.
-        let _ = self.outputs_off(&instruments).await;
+        let _ = self.instruments_off(&instruments).await;
         let ended = run.wait_for(|run| run.progress != Progress::Running);
         let ended = timeout(END_TIMEOUT, ended).await;
         let ended = ended.ok().and_then(Result::ok).map(|run| run.clone());
@@ -617,14 +649,14 @@ impl Service {
     }
 
     fn simulated(&self, name: &str) -> bool {
-        self.setup.setup.instruments[name].driver.is_simulated()
+        self.view_of(name).simulated
     }
 
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
         let mut errors = Vec::new();
         for name in instruments.iter().filter(|name| self.simulated(name)) {
-            let load = &self.setup.setup.instruments[name].simulation.load;
+            let load = &self.setup.setup.outputs[name].load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
                 if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
@@ -640,16 +672,15 @@ impl Service {
 
     /// @relation(TST-008, scope=function)
     async fn outputs_off(&self, instruments: &[String]) -> Result<(), String> {
-        let results = join_all(instruments.iter().map(|name| self.switch_off_named(name))).await;
-        let failed: Vec<String> = results
-            .iter()
-            .filter(|result| !result.off)
-            .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
-            .collect();
-        match failed.is_empty() {
-            true => Ok(()),
-            false => Err(failed.join("; ")),
-        }
+        let off = instruments.iter().map(|name| self.switch_off_named(name));
+        all_off(&join_all(off).await)
+    }
+
+    /// Like `outputs_off`, but also the other outputs of the same instruments.
+    ///
+    /// @relation(TST-008, SAF-016, scope=function)
+    async fn instruments_off(&self, outputs: &[String]) -> Result<(), String> {
+        all_off(&self.switch_off_instruments(outputs).await)
     }
 
     async fn play(
@@ -724,7 +755,7 @@ impl Service {
             let name = signal.instrument(setup)?;
             let load = match model {
                 Some(model) => test_file::load(model, signal),
-                None => setup.instruments[name].simulation.load.map(|load| load.0),
+                None => setup.outputs[name].load.map(|load| load.0),
             };
             if self.simulated(name) {
                 let simulate = self.simulate(name, load);
@@ -885,6 +916,18 @@ impl Service {
             None if view.connection == Connection::Connected => Ok(()),
             None => Err(format!("{name} is not connected any more")),
         }
+    }
+}
+
+fn all_off(results: &[OffResult]) -> Result<(), String> {
+    let failed: Vec<String> = results
+        .iter()
+        .filter(|result| !result.off)
+        .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
+        .collect();
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed.join("; ")),
     }
 }
 

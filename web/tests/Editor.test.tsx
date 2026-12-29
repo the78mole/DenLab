@@ -12,6 +12,7 @@ const INSTRUMENT = {
   error: null,
   info: { manufacturer: "", model: "Simulated", serial_number: "1", output_stays_on: false },
   limits: { volt: 30, ampere: null, watt: null },
+  ratings: null,
   state: {
     time: "2026-12-27T00:00:00Z",
     output_on: false,

@@ -209,7 +209,7 @@ impl<T: Transport> Scope<T> {
             manufacturer: "Hantek".into(),
             model: format!("6254BC (PCB {})", info.pcb_version),
             serial_number: info.serial.clone(),
-            output_stays_on: false,
+            ..Default::default()
         }
     }
 

@@ -26,6 +26,7 @@ import {
   DEVICE,
   DUT_WIDTH,
   layout,
+  split,
   type Pad,
 } from "./layout";
 import { Field, Panel } from "./Panel";
@@ -78,7 +79,7 @@ export function Bench(props: {
   const joined = new Set(
     Object.values(setup.connections)
       .filter((net) => net.some((terminal) => terminal.startsWith("dut.")))
-      .flatMap((net) => net.map((terminal) => terminal.split(".")[0])),
+      .flatMap((net) => net.map((terminal) => split(terminal).part)),
   );
   // By default, parts that cannot be moved do not react to the pointer.
   const fixed = { className: "nopan", style: { pointerEvents: "all" } } as const;

@@ -30,7 +30,7 @@ denlab stop
 | `denlab measure NAME` | measures voltage and current now |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
-| `denlab all-off` | switches off all outputs of the setup |
+| `denlab all-off` | switches off all outputs of all instruments in the setup |
 | `denlab capture NAME --channel 1 --time "500 us"` | [captures signals](#oscilloscope) with an oscilloscope |
 | `denlab release NAME` | unlocks the controls on the instrument |
 | `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
@@ -45,6 +45,10 @@ denlab stop
 | `denlab schema` | shows the JSON Schema of the setup file |
 | `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
 | `denlab stop` | switches off all outputs and stops the service |
+
+For an instrument with [several outputs](#several-outputs), `NAME` is one of
+them, such as `supply.ch1`. `status`, `measure`, `off` and `release` also accept
+the instrument.
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
@@ -210,6 +214,10 @@ instruments:
       power: 10 W     # no limit if not stated
     simulation:       # only for the driver "simulated"
       load: 10 Ohm
+      ratings:        # what the instrument can do, unknown if not stated
+        voltage: 30 V
+        current: 5 A
+        power: 100 W
 ```
 
 All other parts are optional. They describe what is connected, and the web UI
@@ -235,6 +243,46 @@ only.
 
 ![Test bench with a needle bed between two power supplies and the device under test](images/test-adapter.png)
 
+#### Several outputs
+
+If an instrument has several outputs, the setup names those that it uses.
+Every one has its own limits and terminals:
+
+```yaml
+instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:            # instead of limits
+      ch1: {limits: {voltage: 12 V}}
+      ch2: {limits: {voltage: 5 V, current: 1 A}}
+    simulation:         # only for the driver "simulated"
+      outputs:          # all outputs of the instrument, otherwise those above
+        ch1: {load: 10 Ohm}
+        ch2: {ratings: {voltage: 6 V}}
+        ch3: {}
+connections:
+  vin: [supply.ch1.+, dut.VIN]
+  logic: [supply.ch2.+, dut.VDD]
+  ground: [supply.ch1.-, supply.ch2.-, dut.GND]
+```
+
+![Test bench with two outputs of one power supply; a third one is on that the setup does not name](images/several-outputs.png)
+
+The driver determines the names. If the setup does not fit, the state of the
+instrument shows the names that are possible. In commands, tests and recordings,
+and in the web UI, an output is called `supply.ch1`.
+
+DenLab does not set an output that the setup does not name and does not switch
+it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
+output. `denlab off supply` and `denlab all-off` switch off all outputs of the
+instrument, also those that the setup does not name. The same happens in
+[every case of doubt](#what-the-service-does-by-itself), for example when a test
+is aborted or the driver does not confirm that a single output is off.
+`release` always unlocks the controls of the whole instrument.
+
+#### Oscilloscope in the setup
+
 An oscilloscope has no output, so it cannot have limits. The simulated one sees
 a square wave of 0 V to 2 V, with 1 kHz on channel 1, 2 kHz on channel 2 and so
 on:
@@ -245,6 +293,8 @@ instruments:
     class: Oscilloscope
     driver: simulated   # or a command, see drivers/hantek-6254bc
 ```
+
+#### Real instruments
 
 A driver for a real instrument is a command, for example
 `driver: [denlab-fnirsi-dps-150]` (see
@@ -259,7 +309,9 @@ instrument to use, with exactly one of these:
 ```
 
 The power is checked as set voltage times set current, the highest power that
-the values allow. A changed file applies after `denlab stop`.
+the values allow. A driver can state the ratings of its instrument, which
+`denlab status` shows. DenLab then also rejects set values outside of them,
+even if the limits in the setup are higher. A changed file applies after `denlab stop`.
 
 ## Test file
 
@@ -295,7 +347,8 @@ steps:
 
 - **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
   STD (IEEE 1641). DenLab finds the instrument through the `connections` of the
-  setup. If several can provide the signal, `instrument: NAME` chooses one.
+  setup. If several can provide the signal, `instrument: NAME` chooses one, or
+  one output such as `supply.ch1`.
 - **Events:** each states what changes at its time, everything else stays as it
   is. With `transition: linear`, voltage and current limit change evenly from
   the last event that states them. In the example, the voltage rises from 12 V at
@@ -345,7 +398,7 @@ says. DenLab ignores the model there and does not run the variants.
   or release them. Everybody can switch them off, and that aborts the test.
 - The test is also aborted if a command fails, a protection trips or the
   connection to an instrument of the setup is lost. DenLab then switches off all
-  outputs of the test.
+  outputs of the instruments in the test.
 - If a change came more than 0.1 s too late, for example because the computer was
   busy, the result says so.
 
@@ -374,9 +427,9 @@ both reports below the result of the last test.
   against the limits. The driver then sets OVP, OCP and OPP to the limits, reads the
   set values back and switches on.
 - **Connection lost or driver failed:** the state is unknown, the service tries
-  to switch off this output and switches off all others. Then it tries to
+  to switch off this instrument and switches off all others. Then it tries to
   connect again every 2 seconds.
-- **Service gone:** every driver switches off its output after 1 second.
+- **Service gone:** every driver switches off its outputs after 1 second.
 - **Stopping**, also with Ctrl+C, switches off all outputs first.
 
 ## REST interface
@@ -388,9 +441,9 @@ and watts.
 | Address | Effect |
 | --- | --- |
 | `GET /api/v1/service` | version and setup |
-| `GET /api/v1/status` | all instruments |
+| `GET /api/v1/status` | all instruments, with one entry for every output that the setup names |
 | `GET /api/v1/setup` | test station, test adapter, device under test and connections |
-| `GET /api/v1/instruments/NAME` | one instrument |
+| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |

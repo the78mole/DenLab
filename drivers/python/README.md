@@ -45,6 +45,8 @@ Good to know:
   more than the instrument says it can reach. With a USB-C supply of 20 V, that
   is about 19.8 V. While a test is edited, the driver only checks 30 V and 5.1 A,
   because it does not ask the instrument then.
+- DenLab rejects set values that together allow more than 150 W, such as 30 V and
+  5.1 A. The instrument would switch off at this power.
 - The protocol comes from
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) and own
   measurements, not from the manufacturer.
@@ -58,7 +60,8 @@ from sending commands to the instrument.
 [`denlab_drivers/driver.py`](denlab_drivers/driver.py) takes care of the
 [driver protocol](../../docs/driver-protocol.md), the sign of life and the
 switch-off function. Your driver implements the class `PowerSupply` and calls
-`main`.
+`main`. For an instrument with several outputs, it implements `PowerSupplies`
+instead, as in [`tests/two_outputs.py`](tests/two_outputs.py).
 Start with the [template](../templates/README.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) is an
 example for an instrument with a binary protocol.

@@ -430,6 +430,7 @@ name = "denlab-my-supply"
 version = "0.1.0"
 dependencies = [
  "denlab-core",
+ "serde_json",
  "serial2",
 ]
 

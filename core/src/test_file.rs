@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::driver::Values;
-use crate::setup::{place, stated, Class, Limits, Setup};
+use crate::setup::{place, stated, Limits, Setup};
 use crate::units::{Ampere, Ohm, Second, Volt};
 
 /// Test for DenLab, in YAML or JSON. It names no commands of instruments, so
@@ -180,8 +180,8 @@ pub struct Signal {
     pub hi: String,
     /// Negative terminal, such as "dut.GND".
     pub lo: String,
-    /// Name of the instrument in the setup. Only needed if more than one can
-    /// provide the signal.
+    /// Name of the instrument in the setup, or of its output such as
+    /// "supply.ch1". Only needed if more than one can provide the signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instrument: Option<String>,
     /// What changes, in the order of time.
@@ -301,20 +301,25 @@ impl Test {
                 let all = values.entry(instrument).or_default();
                 let (mut last, mut before) = (0.0, None);
                 for event in &signal.events {
-                    for part in 1..=PARTS {
-                        let at = match part {
-                            // Calculated, it could be just before the event.
-                            PARTS => event.at,
-                            _ => {
-                                let part = part as f64 / PARTS as f64;
-                                Second(last + (event.at.0 - last) * part)
-                            }
-                        };
+                    let part = |part| last + (event.at.0 - last) * part as f64 / PARTS as f64;
+                    let mut times: Vec<f64> = (1..PARTS).map(part).collect();
+                    times.extend(signal.power_peak(last, event.at.0));
+                    times.sort_by(f64::total_cmp);
+                    // Calculated, it could be just before the event.
+                    times.push(event.at.0);
+                    for at in times.into_iter().map(Second) {
                         let Settings { volt, ampere, .. } = signal.settings(at.0);
                         if before.replace((volt, ampere)) != Some((volt, ampere)) {
                             let place =
                                 format!("step \"{}\": signal \"{name}\": at {at}", step.name);
-                            all.push((place, Values { volt, ampere }));
+                            all.push((
+                                place,
+                                Values {
+                                    volt,
+                                    ampere,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     }
                     last = event.at.0;
@@ -352,7 +357,7 @@ impl Step {
                     "{instrument} already provides the signal \"{other}\""
                 )));
             }
-            let limits = &setup.instruments[instrument].limits;
+            let limits = &setup.outputs[instrument].limits;
             signal.check(self.duration, limits).map_err(error)?;
         }
         for expected in &self.expected {
@@ -441,8 +446,8 @@ impl<T: PartialOrd + fmt::Display> Range<T> {
 }
 
 impl Signal {
-    /// The instrument that provides this signal: the one that is connected to
-    /// both terminals.
+    /// Address of the output that provides this signal: the one that is
+    /// connected to both terminals.
     ///
     /// @relation(TST-002, scope=function)
     pub fn instrument<'a>(&self, setup: &'a Setup) -> Result<&'a str, String> {
@@ -455,9 +460,9 @@ impl Signal {
             }
         };
         let connected: Vec<&str> = setup
-            .instruments
+            .outputs
             .iter()
-            .filter(|(_, instrument)| instrument.class == Class::PowerSupply)
+            .filter(|(_, output)| setup.instruments[&output.instrument].class.has_output())
             .map(|(name, _)| name.as_str())
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
             .collect();
@@ -538,18 +543,22 @@ impl Signal {
             };
             let end = self.settings_before(next);
             check(next, end.volt, end.ampere)?;
-            if let (Some(v), Some(a), Some(v_end), Some(a_end)) =
-                (start.volt, start.ampere, end.volt, end.ampere)
-            {
-                let (dv, da) = (v_end - v, a_end - a);
-                let peak = -(v * da + a * dv) / (2.0 * dv * da);
-                if dv * da < 0.0 && (0.0..1.0).contains(&peak) {
-                    let time = at + peak * (next - at);
-                    check(time, Some(v + peak * dv), Some(a + peak * da))?;
-                }
+            if let Some(time) = self.power_peak(at, next) {
+                let peak = self.settings(time);
+                check(time, peak.volt, peak.ampere)?;
             }
         }
         Ok(())
+    }
+
+    /// When the power is highest between two events, if that is not at one of
+    /// them.
+    fn power_peak(&self, at: f64, next: f64) -> Option<f64> {
+        let (start, end) = (self.settings(at), self.settings_before(next));
+        let (v, a) = (start.volt?, start.ampere?);
+        let (dv, da) = (end.volt? - v, end.ampere? - a);
+        let peak = -(v * da + a * dv) / (2.0 * dv * da);
+        (dv * da < 0.0 && peak > 0.0 && peak < 1.0).then_some(at + peak * (next - at))
     }
 
     /// What applies at a time in seconds.

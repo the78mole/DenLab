@@ -12,7 +12,7 @@
       }
     },
     "connections": {
-      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument, \"adapter.X1\" for the test adapter or\n\"dut.VIN\" for the device under test.",
+      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument, \"supply.ch1.+\" for one of its outputs,\n\"adapter.X1\" for the test adapter or \"dut.VIN\" for the device under test.",
       "type": "object",
       "additionalProperties": {
         "type": "array",
@@ -189,10 +189,18 @@
           "$ref": "#/$defs/Driver"
         },
         "limits": {
-          "description": "The service rejects every set value above a limit.",
-          "$ref": "#/$defs/Limits",
-          "default": {
-            "voltage": "60 V"
+          "description": "The service rejects every set value above a limit. For an instrument\nwith several outputs, every output has its own limits instead.",
+          "$ref": "#/$defs/Limits"
+        },
+        "outputs": {
+          "description": "The outputs that are used, by the name that the driver gives them. Only\nfor an instrument with several outputs. DenLab does not set or switch on\nan output that is missing here.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Output"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
           }
         },
         "simulation": {
@@ -230,12 +238,72 @@
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?Ohm\\s*$"
     },
+    "Output": {
+      "description": "One of several outputs of an instrument.",
+      "type": "object",
+      "properties": {
+        "limits": {
+          "description": "The service rejects every set value above a limit.",
+          "$ref": "#/$defs/Limits",
+          "default": {
+            "voltage": "60 V"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SimulatedOutput": {
+      "description": "One of several outputs of a simulated instrument.",
+      "type": "object",
+      "properties": {
+        "load": {
+          "description": "Resistance of the load at the output. No load if not stated.",
+          "$ref": "#/$defs/Ohm"
+        },
+        "ratings": {
+          "description": "Ratings of the output. It accepts every value if not stated.",
+          "$ref": "#/$defs/SimulatedRatings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SimulatedRatings": {
+      "description": "Highest values of a simulated instrument. One that is not stated is unknown.",
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/Ampere"
+        },
+        "power": {
+          "$ref": "#/$defs/Watt"
+        },
+        "voltage": {
+          "$ref": "#/$defs/Volt"
+        }
+      },
+      "additionalProperties": false
+    },
     "Simulation": {
       "type": "object",
       "properties": {
         "load": {
           "description": "Resistance of the load at the output. No load if not stated.",
           "$ref": "#/$defs/Ohm"
+        },
+        "outputs": {
+          "description": "All outputs of an instrument with several ones. If not stated, it has\nthose that the setup uses.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SimulatedOutput"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "ratings": {
+          "description": "Ratings of the instrument. It accepts every value if not stated.",
+          "$ref": "#/$defs/SimulatedRatings"
         }
       },
       "additionalProperties": false

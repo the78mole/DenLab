@@ -36,6 +36,18 @@ test("instruments can be joined without the device under test", () => {
   expect(dut.pads).toEqual([]);
 });
 
+/** @relation(INS-017, MOD-010, scope=function) */
+test("every output of an instrument is a part of its own", () => {
+  const { cables } = layout([{ name: "a.ch1" }, { name: "a.ch2" }], {
+    ...parts, dut: { name: "" },
+    connections: { vin: ["a.ch1.+", "dut.J1.2"], ground: ["a.ch1.-", "a.ch2.-"] },
+  });
+  expect(cables.map(({ from, to }) => [from, to])).toEqual([
+    [{ part: "a.ch1", terminal: "+" }, { part: "dut", terminal: "J1.2" }],
+    [{ part: "a.ch2", terminal: "-" }, { part: "a.ch1", terminal: "-" }],
+  ]);
+});
+
 /** @relation(MOD-003, scope=function) */
 test("cables run through the test adapter", () => {
   const { adapter, cables, dut } = layout(instruments, {
