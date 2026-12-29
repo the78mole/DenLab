@@ -24,8 +24,9 @@ export interface SupplyState {
 
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
+  /** Address of the output, such as `supply` or `supply.ch1`. */
   name: string;
-  class: string;
+  class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
   simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
@@ -44,10 +45,20 @@ export interface Instrument {
     max_ampere: number | null;
     max_watt: number | null;
     limits_power: boolean;
+    /** The only possible voltages. Empty: every one between min and max. */
+    volts: number[];
+    /** DenLab cannot set them. */
+    fixed_volt: boolean;
+    fixed_ampere: boolean;
   } | null;
+  /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];
 }
+
+/** Whether it has an output. An oscilloscope only measures. */
+export const isSupply = (instrument: Instrument) =>
+  instrument.class === "PowerSupply";
 
 export interface ServiceInfo {
   version: string;

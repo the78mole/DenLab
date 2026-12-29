@@ -29,8 +29,8 @@ Der Dienst hängt ein weiteres Argument an:
 
 - `run`: mit dem Dienst verbinden und bis `Stop` arbeiten.
 - `switch-off`: die Abschaltfunktion. Sie öffnet die Verbindung zum Gerät,
-  schaltet den Ausgang ab, liest ihn zurück und endet, mit Exit-Code 0 nur,
-  wenn der Ausgang aus ist. Das muss ohne den Dienst gehen und auch, nachdem
+  schaltet alle seine Ausgänge ab, liest sie zurück und endet, mit Exit-Code 0
+  nur, wenn alle aus sind. Das muss ohne den Dienst gehen und auch, nachdem
   der Treiber selbst mitten in der Arbeit beendet wurde. Sie ist das letzte
   Mittel: Versuche es etwa 2 Sekunden lang erneut, wenn es nicht klappt. Der
   Dienst beendet sie nach 5 Sekunden.
@@ -47,7 +47,7 @@ Der Dienst hängt ein weiteres Argument an:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ-Adresse des Dienstes (nur bei `run`) |
 | `DENLAB_DRIVER_TOKEN` | Geheimnis, an dem der Dienst den Treiber erkennt; es muss die Identität des DEALER-Sockets sein (nur bei `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau |
+| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau, `outputs` mit den Namen der Ausgänge, die der Aufbau verwendet, falls er welche nennt |
 
 ## Ablauf
 
@@ -58,10 +58,16 @@ Der Dienst hängt ein weiteres Argument an:
 3. Der Dienst liest das Gerät etwa 10-mal pro Sekunde. Der Treiber beantwortet
    jede Anfrage innerhalb von 1 Sekunde. Sonst gilt er als ausgefallen.
 
+Die Klasse `Oscilloscope` bekommt nur `Read`, das fragt, ob das Gerät noch
+antwortet, und `Capture`. Eine Aufnahme darf 6 Sekunden länger dauern als die
+Wartezeit auf den Trigger. Hängt ein Treiber während einer Aufnahme, fällt das erst
+danach auf. Ein Oszilloskop hat keinen Ausgang: Die Regeln zum
+Abschalten gelten nicht, und der Dienst startet `switch-off` nicht.
+
 ## Regeln für jeden Treiber
 
 - **Lebenszeichen:** Kommt für die Zeit aus `Welcome` keine Nachricht an,
-  schaltet der Treiber seinen Ausgang selbst ab und endet. Das muss auch
+  schaltet der Treiber alle seine Ausgänge selbst ab und endet. Das muss auch
   gehen, während das Gerät nicht antwortet. Überwache es deshalb in einem
   eigenen Thread.
 - **Abschalten hat Vorrang** vor allen wartenden Anfragen und muss innerhalb
@@ -73,9 +79,39 @@ Der Dienst hängt ein weiteres Argument an:
   in `Connected` die Werte, in denen das tatsächliche Gerät abweicht. Der Dienst
   lehnt dann   Sollwerte außerhalb davon ab, auch während jemand einen Test ohne das Gerät
   bearbeitet.
+- **Gib an, was DenLab nicht kann**, in denselben Nenndaten: `volts`, wenn nur
+  bestimmte Spannungen möglich sind, `fixed_volt` und `fixed_ampere` für das, was
+  sich nicht einstellen lässt, `unmeasured_volt` und `unmeasured_ampere` für das,
+  was nicht gemessen wird. Unbekannte Werte im Zustand sind "keine Zahl" (NaN).
+  Für einen festen Wert schickt der Dienst kein `Set`. In `SwitchOn` kann er
+  "keine Zahl" sein: Dann vergleiche ihn nicht. Ist der Strom fest, gib auch an, ob das Gerät OCP (`has_ocp`) und OPP
+  (`has_opp`) hat: Sonst müssen sein höchster Strom und seine höchste Leistung
+  innerhalb der Grenzen liegen.
 - **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.
+
+## Mehrere Ausgänge
+
+Die Ausgänge eines Geräts können Namen haben. Der Treiber
+
+- sendet dann in `Hello` die Version 2 des Protokolls und alle Ausgänge mit ihren
+  Nenndaten, auch die, die der Aufbau nicht verwendet. Der Dienst weist den
+  Treiber ab, wenn der Aufbau einen anderen Ausgang oder gar keinen nennt.
+- beantwortet jede Anfrage mit `PowerSupplyStates`, das alle Ausgänge enthält.
+- findet den Namen in `output` von `Set`, `SwitchOn`, `SwitchOff` und `Simulate`
+  und als `"output": "ch1"` in der Liste für `check`.
+- schaltet **alle** Ausgänge des Geräts ab, auch die, die der Aufbau nicht
+  verwendet, wenn `output` in `SwitchOff` leer ist, ohne Lebenszeichen und in der
+  Funktion `switch-off`. Schlägt einer fehl, versucht er trotzdem die anderen.
+- ersetzt bei `SwitchOff` für einen Ausgang nur wartende `Set` und `SwitchOn` für
+  denselben Ausgang.
+
+Ausgänge, die sich nicht aus der Ferne schalten lassen, werden noch nicht
+unterstützt. Lass sie deshalb weg.
+
+Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
+Version 1. So läuft er auch mit einem älteren Dienst.
 
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
@@ -83,11 +119,12 @@ zeigen, wie Du damit einen Treiber schreibst:
 - Python: [`drivers/python`](../drivers/python/README_de.md), mit dem Treiber
   für das FNIRSI DPS-150 als Beispiel
 - Rust: [`core/src/driver.rs`](../core/src/driver.rs), mit
-  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel
+  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel. Für ein Oszilloskop
+  siehe [`drivers/hantek-6254bc`](../drivers/hantek-6254bc/README_de.md)
 
 ## Fehler simulieren
 
 Der Treiber `simulated` speichert sein Gerät in `simulated/NAME.json` im
-Ordner für den Zustand. Solange daneben `simulated/NAME.fault` existiert, fällt
-das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash` oder
-`ignore-set`.
+Ordner für den Zustand, oder jeden Ausgang in `simulated/NAME.AUSGANG.json`. Solange daneben `simulated/NAME.fault` existiert, fällt
+das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash`,
+`ignore-set` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.

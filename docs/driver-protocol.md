@@ -28,8 +28,8 @@ The service adds one more argument:
 
 - `run`: connect to the service and work until `Stop`.
 - `switch-off`: the switch-off function. Open the connection to the instrument,
-  switch off the output, read it back and end, with exit code 0 only if the
-  output is off. This must work without the service, and also after the driver
+  switch off all its outputs, read them back and end, with exit code 0 only if
+  all are off. This must work without the service, and also after the driver
   itself was ended in the middle of its work. It is the last resort, so try
   again for about 2 seconds if it fails. The service ends it after 5 seconds.
 - `check`: only if the driver sets `checks_values` in `Hello`, which is
@@ -44,7 +44,7 @@ The service adds one more argument:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
 | `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
 
 ## Course
 
@@ -55,10 +55,15 @@ The service adds one more argument:
 3. The service reads the instrument about 10 times per second. The driver
    answers every request, within 1 second. Otherwise it counts as failed.
 
+The class `Oscilloscope` only gets `Read`, which asks whether the instrument still
+answers, and `Capture`. A capture may take 6 seconds longer than the time to wait
+for the trigger. A driver that hangs during a capture is only noticed after that. An oscilloscope has no output: the rules about switching off do
+not apply, and the service does not start `switch-off`.
+
 ## Rules for every driver
 
 - **Sign of life:** if no message arrives for the time in `Welcome`, the driver
-  switches off its output by itself and ends. This has to work while the
+  switches off all its outputs by itself and ends. This has to work while the
   instrument does not answer, so watch it in a thread of its own.
 - **Switching off has priority** over all requests that are still waiting, and
   must be confirmed within 200 ms. Otherwise the service ends the driver and
@@ -69,9 +74,39 @@ The service adds one more argument:
   `Hello`, and in `Connected` those values in which the actual instrument
   differs. The service then rejects set values outside of them, also while somebody edits a
   test without the instrument.
+- **State what DenLab cannot do** with an output, in the same ratings: `volts` if
+  only certain voltages are possible, `fixed_volt` and `fixed_ampere` for what
+  cannot be set, `unmeasured_volt` and `unmeasured_ampere` for what is not
+  measured. Unknown values in the state are "not a number". The service does not
+  send `Set` for a fixed value. In `SwitchOn`, it can be "not a number": then do
+  not compare it. If the
+  current is fixed, also state whether the instrument has OCP (`has_ocp`) and OPP
+  (`has_opp`): otherwise its highest current and power must be within the limits.
 - **OVP, OCP and OPP** are set when switching on, not when connecting.
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then
   switches off the other outputs too.
+
+## Several outputs
+
+The outputs of an instrument can have names. The driver then
+
+- sends version 2 of the protocol in `Hello` and all outputs with their ratings,
+  also those that the setup does not use. The service rejects the driver if the
+  setup names another output or none at all.
+- answers every request with `PowerSupplyStates`, which contains all outputs.
+- finds the name in `output` of `Set`, `SwitchOn`, `SwitchOff` and `Simulate`,
+  and as `"output": "ch1"` in the list for `check`.
+- switches off **all** outputs of the instrument, also those that the setup does
+  not use, if `output` is empty in `SwitchOff`, without a sign of life and in the
+  function `switch-off`. If one of them fails, it still tries the others.
+- lets `SwitchOff` for one output only replace waiting `Set` and `SwitchOn` for
+  the same output.
+
+Outputs that cannot be switched remotely are not supported yet, so leave them
+out.
+
+A driver for an instrument with one output leaves all this out and sends version
+1, so it also works with an older service.
 
 Two libraries do all this. [Templates](../drivers/templates/README.md) show how
 to write a driver with them:
@@ -79,10 +114,12 @@ to write a driver with them:
 - Python: [`drivers/python`](../drivers/python/README.md), with the driver for
   the FNIRSI DPS-150 as example
 - Rust: [`core/src/driver.rs`](../core/src/driver.rs), with
-  [`core/src/mock.rs`](../core/src/mock.rs) as example
+  [`core/src/mock.rs`](../core/src/mock.rs) as example. For an oscilloscope, see
+  [`drivers/hantek-6254bc`](../drivers/hantek-6254bc/README.md)
 
 ## Simulate errors
 
 The driver `simulated` stores its instrument in `simulated/NAME.json` in the
-state folder. While `simulated/NAME.fault` exists next to it, the instrument
-fails: `hang`, `lost`, `crash` or `ignore-set` as content of the file.
+state folder, or every output in `simulated/NAME.OUTPUT.json`. While `simulated/NAME.fault` exists next to it, the instrument
+fails: `hang`, `lost`, `crash`, `ignore-set` or, for an oscilloscope,
+`lost-capture` or `crash-capture` as content of the file.

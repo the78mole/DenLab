@@ -44,7 +44,7 @@ export const CommandContext =
   );
 
 /** Entries and commands for one power supply, the same in every view. */
-export function useSupply({ name, state }: Instrument) {
+export function useSupply({ name, state, ratings }: Instrument) {
   const [drafts, setDrafts] = useContext(DraftsContext);
   const command = useContext(CommandContext);
   const { volt, ampere } = drafts[name] ?? NOTHING;
@@ -91,10 +91,24 @@ export function useSupply({ name, state }: Instrument) {
     });
   }
 
+  // In the editor, the value must be stated, although it cannot be another one.
+  const live = command === toService;
+  const volts = ratings?.volts ?? [];
+
   return {
     volt,
     ampere,
-    enterVolt: (volt: string | null) => change(() => ({ volt })),
+    voltFixed: live && !!ratings?.fixed_volt,
+    ampereFixed: live && !!ratings?.fixed_ampere,
+    /** What can be entered, if not every value is possible. */
+    voltHint: ratings?.fixed_volt
+      ? volts.length === 1
+        ? "Fixed"
+        : "Fixed or selected on the instrument"
+      : volts.length > 0
+        ? `Only ${volts.map(brief).join(" or ")} V`
+        : "",
+    ampereHint: ratings?.fixed_ampere ? "Fixed" : "",    enterVolt: (volt: string | null) => change(() => ({ volt })),
     enterAmpere: (ampere: string | null) => change(() => ({ ampere })),
     voltInvalid: voltValue === null,
     ampereInvalid: ampereValue === null,

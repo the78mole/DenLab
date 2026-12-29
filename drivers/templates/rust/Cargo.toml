@@ -10,3 +10,6 @@ publish = false
 # driver protocol.
 denlab-core = { git = "https://github.com/the78mole/DenLab", tag = "v0.17.0" }
 serial2 = "0.2"
+
+[dev-dependencies]
+serde_json = "1"

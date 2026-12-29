@@ -26,6 +26,7 @@ import {
   DEVICE,
   DUT_WIDTH,
   layout,
+  split,
   type Pad,
 } from "./layout";
 import { Field, Panel } from "./Panel";
@@ -70,7 +71,7 @@ export function Bench(props: {
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
   const plan = useMemo(
-    () => layout(names.split(" ").map((name) => ({ name })), setup),
+    () => layout(names.split(" ").filter(Boolean).map((name) => ({ name })), setup),
     [names, setup],
   );
   const part = (name: string) => instruments.find((i) => i.name === name)!;
@@ -78,7 +79,7 @@ export function Bench(props: {
   const joined = new Set(
     Object.values(setup.connections)
       .filter((net) => net.some((terminal) => terminal.startsWith("dut.")))
-      .flatMap((net) => net.map((terminal) => terminal.split(".")[0])),
+      .flatMap((net) => net.map((terminal) => split(terminal).part)),
   );
   // By default, parts that cannot be moved do not react to the pointer.
   const fixed = { className: "nopan", style: { pointerEvents: "all" } } as const;
@@ -315,6 +316,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.volt}
             current={state?.set_volt}
             invalid={supply.voltInvalid}
+            fixed={supply.voltFixed}
+            hint={supply.voltHint}
             onChange={supply.enterVolt}
           />
           <Field
@@ -323,6 +326,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.ampere}
             current={state?.set_ampere}
             invalid={supply.ampereInvalid}
+            fixed={supply.ampereFixed}
+            hint={supply.ampereHint}
             onChange={supply.enterAmpere}
           />
           <button

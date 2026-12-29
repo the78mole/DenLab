@@ -4,7 +4,7 @@
 """
 
 import pytest
-from denlab_drivers.driver import Config, Lost, Refused, carry_out
+from denlab_drivers.driver import Config, Lost, Refused, Single, carry_out
 from denlab_drivers.driver_pb2 import SwitchOn
 from denlab_drivers.ea_ps_2000_b import ACTUAL_VALUES, CONTROL, QUERY, SEND, EaPs2000B, Receiver, telegram
 from simulated_ea_ps import SimulatedEaPs
@@ -124,7 +124,7 @@ def test_switching_on_is_fast_enough_for_the_service(instrument):
         set_volt=state.set_volt, set_ampere=state.set_ampere, ovp_volt=12, ocp_ampere=2, opp_watt=10
     )
     before = len(instrument.received)
-    assert carry_out(driver, "switch_on", request).output_on
+    assert carry_out(Single(driver), "switch_on", request)[""].output_on
     # The service waits for 1 s, and every telegram takes 50 ms.
     assert len(instrument.received) - before <= 12
 

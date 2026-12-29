@@ -32,7 +32,8 @@ denlab stop
 | `denlab measure NAME` | misst Spannung und Strom sofort |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | stellt einen oder beide Werte ein |
 | `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
-| `denlab all-off` | schaltet alle Ausgänge des Aufbaus ab |
+| `denlab all-off` | schaltet alle Ausgänge aller Geräte im Aufbau ab |
+| `denlab capture NAME --channel 1 --time "500 us"` | [zeichnet Signale](#oszilloskop) mit einem Oszilloskop auf |
 | `denlab release NAME` | gibt die Bedienung am Gerät frei |
 | `denlab record start`, `denlab record stop` | startet und beendet eine [Aufzeichnung](#aufzeichnungen) aller Geräte |
 | `denlab record list` | zeigt alle Aufzeichnungen |
@@ -46,6 +47,10 @@ denlab stop
 | `denlab schema` | zeigt das JSON-Schema der Aufbau-Datei |
 | `denlab serve` | führt den Dienst in diesem Terminal aus, mit `--no-web` ohne Weboberfläche |
 | `denlab stop` | schaltet alle Ausgänge ab und beendet den Dienst |
+
+Bei einem Gerät mit [mehreren Ausgängen](#mehrere-ausgänge) ist `NAME` einer
+davon, etwa `supply.ch1`. `status`, `measure`, `off` und `release` nehmen auch
+das Gerät an.
 
 | Option | Variable | Bedeutung |
 | --- | --- | --- |
@@ -120,6 +125,33 @@ Läuft ein Test, auch einer von der Kommandozeile, zeigt ihn jede Ansicht mit
 **Stop test**. Sein Ergebnis bleibt, bis es geschlossen wird:
 
 ![Ergebnis eines Tests in der Simulation über dem Prüfplatz](images/test-result.png)
+
+## Oszilloskop
+
+Ein Gerät der Klasse `Oscilloscope` zeichnet Signale auf:
+
+```sh
+denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger "1.5 V" -o capture.csv
+```
+
+- `--channel` kann mehrfach vorkommen. Die Skala ist die Spannung pro
+  Skalenteil, ohne Angabe 1 V. `--time` ist die Zeit pro Skalenteil. Der Treiber
+  lehnt Werte ab, die das Gerät nicht hat.
+- Mit `--trigger` beginnt die Aufnahme, wenn das Signal diesen Pegel mit
+  steigender Flanke kreuzt, mit `--falling` mit fallender. `--trigger-channel`
+  wählt einen anderen Kanal als den ersten. Ohne Trigger innerhalb von 2 s, oder
+  innerhalb von `--timeout` bis 10 s, schlägt der Befehl fehl.
+- `-o` schreibt alle Abtastwerte als CSV, oder als JSON, wenn der Name mit
+  `.json` endet. In CSV zählt die Zeit ab dem Trigger. Eine vorhandene Datei wird
+  nicht überschrieben.
+- Liegt ein Signal außerhalb des Bereichs, erscheint eine Warnung, und in JSON
+  `clipped`.
+- Die Spannungen sind die am Eingang des Oszilloskops. Bei einem 10:1-Tastkopf
+  müssen sie mit 10 multipliziert werden.
+
+Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich. Sie
+ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
+zeigt nur, ob das Oszilloskop verbunden ist.
 
 ## Aufzeichnungen
 
@@ -213,12 +245,91 @@ connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüs
   ground: [supply.-, dut.GND]
 ```
 
-Ein Netzgerät hat die Anschlüsse `+` und `-`. Die Namen der Anschlüsse am
+Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Oszilloskop `CH1` bis `CH4`
+und `GND`. Der gezeichnete Prüfplatz zeigt ein Oszilloskop noch nicht. Die Namen der Anschlüsse am
 Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
 Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
 Anschluss gehört nur zu einem Netz.
 
 ![Prüfplatz mit einem Nadelbett zwischen zwei Netzgeräten und dem Prüfling](images/test-adapter.png)
+
+#### Mehrere Ausgänge
+
+Hat ein Gerät mehrere Ausgänge, nennt der Aufbau die, die er verwendet. Jeder hat
+eigene Limits und Anschlüsse:
+
+```yaml
+instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:            # statt limits
+      ch1: {limits: {voltage: 12 V}}
+      ch2: {limits: {voltage: 5 V, current: 1 A}}
+    simulation:         # nur für den Treiber "simulated"
+      outputs:          # alle Ausgänge des Geräts, sonst die von oben
+        ch1: {load: 10 Ohm}
+        ch2: {ratings: {voltage: 6 V}}
+        ch3: {}
+connections:
+  vin: [supply.ch1.+, dut.VIN]
+  logik: [supply.ch2.+, dut.VDD]
+  masse: [supply.ch1.-, supply.ch2.-, dut.GND]
+```
+
+![Prüfplatz mit zwei Ausgängen eines Netzgeräts; ein dritter ist an, den der Aufbau nicht nennt](images/several-outputs.png)
+
+Die Namen bestimmt der Treiber. Passt der Aufbau nicht dazu, zeigt der Zustand
+des Geräts, welche Namen möglich sind. In Befehlen, Tests und Aufzeichnungen und
+in der Weboberfläche heißt ein Ausgang `supply.ch1`.
+
+Manche Ausgänge haben eine feste Spannung oder nur bestimmte, und manche werden
+nicht gemessen. Das gibt der Treiber an. DenLab lehnt dann jede andere Spannung
+ab, auch in einem Test, und zeigt die Messwerte als unbekannt. Ein Test muss die
+festen Werte nennen, kann also keinen Ausgang verwenden, der seine gewählte
+Spannung nicht meldet. DenLab schaltet keinen Ausgang ein, der seine Grenze
+überschreiten kann: Wählt ein Schalter am Gerät die Spannung und meldet das
+Gerät die gewählte nicht, zählt die höchste. Ein fester Strom muss innerhalb der
+Grenze liegen, außer das Gerät hat eine OCP. Ein unbekannter zählt als über der
+Grenze. Dasselbe gilt für die Leistung. Auch die Simulation kann das:
+
+```yaml
+    simulation:
+      outputs:
+        logic:
+          ratings:
+            voltages: [3.3 V, 5 V]    # nur diese, statt voltage
+            current: 3 A
+            fixed_voltage: true       # wird am Gerät gewählt
+            fixed_current: true       # immer auf 3 A begrenzt
+            not_measured: true
+            without_thresholds: true  # weder OCP noch OPP
+```
+
+![Prüfplatz mit einem Netzgerät, das einen einstellbaren Ausgang hat, einen festen ohne Messung und einen mit zwei möglichen Spannungen](images/fixed-voltage.png)
+
+Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
+ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
+einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge
+des Geräts ab, auch die, die der Aufbau nicht nennt. Dasselbe geschieht
+[in jedem Zweifelsfall](#was-der-dienst-von-selbst-tut), zum Beispiel wenn ein
+Test abgebrochen wird oder der Treiber das Abschalten eines einzelnen Ausgangs
+nicht bestätigt. `release` gibt immer die Bedienung des ganzen Geräts frei.
+
+#### Oszilloskop im Aufbau
+
+Ein Oszilloskop hat keinen Ausgang und kann deshalb keine Limits haben. Das
+simulierte sieht ein Rechtecksignal von 0 V bis 2 V, an Kanal 1 mit 1 kHz, an
+Kanal 2 mit 2 kHz und so weiter:
+
+```yaml
+instruments:
+  scope:
+    class: Oscilloscope
+    driver: simulated   # oder ein Befehl, siehe drivers/hantek-6254bc
+```
+
+#### Echte Geräte
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
 `driver: [denlab-fnirsi-dps-150]` (siehe
@@ -272,7 +383,8 @@ steps:
 
 - **Anschlüsse:** `hi` und `lo` sind der positive und der negative Anschluss, wie
   in STD (IEEE 1641). DenLab findet das Gerät über die `connections` des Aufbaus.
-  Können mehrere das Signal liefern, wählt `instrument: NAME` eines aus.
+  Können mehrere das Signal liefern, wählt `instrument: NAME` eines aus,
+  oder einen Ausgang wie `supply.ch1`.
 - **Ereignisse:** Jedes nennt, was sich zu seiner Zeit ändert, alles andere
   bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
   gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
@@ -325,7 +437,7 @@ steht. Das Modell ignoriert DenLab dort, und die Varianten laufen nicht.
   freigeben. Abschalten kann sie jeder, und das bricht den Test ab.
 - Der Test wird auch abgebrochen, wenn ein Befehl fehlschlägt, ein Schutz auslöst
   oder die Verbindung zu einem Gerät des Aufbaus verloren geht. DenLab schaltet
-  dann alle Ausgänge des Tests ab.
+  dann alle Ausgänge der Geräte im Test ab.
 - Kam eine Änderung mehr als 0,1 s zu spät, etwa weil der Rechner ausgelastet war,
   steht das im Ergebnis.
 
@@ -355,10 +467,10 @@ Ergebnis des letzten Tests an.
   Limits. Der Treiber setzt dann OVP, OCP und OPP auf die Limits, liest die
   Sollwerte zurück und schaltet ein.
 - **Verbindung verloren oder Treiber ausgefallen:** Der Zustand ist unbekannt,
-  der Dienst versucht diesen Ausgang abzuschalten und schaltet alle anderen
+  der Dienst versucht dieses Gerät abzuschalten und schaltet alle anderen
   ab. Danach versucht er alle 2 Sekunden, sich neu zu verbinden.
-- **Dienst ausgefallen:** Jeder Treiber schaltet seinen Ausgang nach 1 Sekunde
-  ab.
+- **Dienst ausgefallen:** Jeder Treiber schaltet seine Ausgänge nach 1
+  Sekunde ab.
 - **Beenden**, auch mit Strg+C, schaltet zuerst alle Ausgänge ab.
 
 ## REST-Schnittstelle
@@ -372,10 +484,11 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
 | `GET /api/v1/setup` | Prüfplatz, Prüfadapter, Prüfling und Verbindungen |
-| `GET /api/v1/instruments/NAME` | ein Gerät |
+| `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
+| `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` auch mit `falling` und `timeout_second` |
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |

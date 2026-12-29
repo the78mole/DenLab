@@ -15,7 +15,7 @@ const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, SAF-014, SAF-015, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { name, info, limits, state } = instrument;
@@ -94,6 +94,8 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           entry={volt}
           current={state?.set_volt}
           invalid={supply.voltInvalid}
+          fixed={supply.voltFixed}
+          hint={supply.voltHint}
           onChange={supply.enterVolt}
         />
         <Field
@@ -102,6 +104,8 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           entry={ampere}
           current={state?.set_ampere}
           invalid={supply.ampereInvalid}
+          fixed={supply.ampereFixed}
+          hint={supply.ampereHint}
           onChange={supply.enterAmpere}
         />
         <button disabled={busy || !entered || !state || !valid}>Set</button>
@@ -168,9 +172,12 @@ export function Field(props: {
   entry: string | null;
   current: number | null | undefined;
   invalid: boolean;
+  /** DenLab cannot set it. */
+  fixed: boolean;
+  hint: string;
   onChange: (entry: string | null) => void;
 }) {
-  const { label, unit, entry, current, invalid } = props;
+  const { label, unit, entry, current, invalid, fixed, hint } = props;
   return (
     <label className="field" data-entered={entry !== null}>
       {label}
@@ -182,7 +189,7 @@ export function Field(props: {
           aria-invalid={invalid}
           value={entry ?? (current == null ? "" : brief(current))}
           placeholder={current === null ? "–" : undefined}
-          disabled={current === undefined}
+          disabled={fixed || current === undefined}
           onChange={(event) => props.onChange(event.target.value)}
           onKeyDown={(event) => event.key === "Escape" && props.onChange(null)}
         />
@@ -193,7 +200,7 @@ export function Field(props: {
           ? `Not a value in ${unit}`
           : entry !== null && current !== undefined
             ? `Now ${brief(current)} ${unit}`
-            : ""}
+            : hint}
       </small>
     </label>
   );

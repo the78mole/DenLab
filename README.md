@@ -16,7 +16,8 @@ runs in the browser.
 **Status:** In development. The service, the command line and a simple web UI
 operate a simulated power supply, see [Command line and service](docs/cli.md).
 There are [drivers](drivers/python/README.md) for the FNIRSI DPS-150 and, not
-tested with a real instrument yet, for the EA-PS 2084-10B. What DenLab is meant
+tested with a real instrument yet, for the EA-PS 2084-10B, and one for the
+oscilloscope [Hantek 6254BC](drivers/hantek-6254bc/README.md). What DenLab is meant
 to do is described in the
 [requirements](https://the78mole.github.io/DenLab/requirements/).
 
@@ -27,6 +28,7 @@ to do is described in the
 | [`core`](core) | Program `denlab` in Rust: service, command line and simulated power supply |
 | [`proto`](proto) | Messages between the service and the drivers, see [Driver protocol](docs/driver-protocol.md) |
 | [`drivers/python`](drivers/python) | Drivers in Python |
+| [`drivers/hantek-6254bc`](drivers/hantek-6254bc/README.md) | Driver for the oscilloscope Hantek 6254BC in Rust |
 | [`drivers/templates`](drivers/templates/README.md) | Templates for your own driver in Python or Rust |
 | [`schema`](schema) | JSON Schemas of the setup file and the test file |
 | [`examples`](examples) | Example of a setup |

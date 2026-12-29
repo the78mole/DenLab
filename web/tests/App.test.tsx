@@ -112,6 +112,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** @relation(INS-018, scope=function) */
+test("a fixed value cannot be entered, and possible ones are shown", () => {
+  const ratings = {
+    min_volt: 3.3,
+    max_volt: 5,
+    max_ampere: 3,
+    max_watt: null,
+    limits_power: false,
+    volts: [3.3, 5],
+    fixed_volt: false,
+    fixed_ampere: true,
+  };
+  render(<App />);
+  send(supply({ volt: null }, { ratings }));
+  expect(field("Voltage in V").disabled).toBe(false);
+  expect(field("Current in A").disabled).toBe(true);
+  screen.getByText("Only 3.3 or 5 V");
+  screen.getByText("Fixed");
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  send(supply({ set_volt: null }, { ratings: { ...ratings, fixed_volt: true } }));
+  expect(field("Voltage in V").disabled).toBe(true);
+  screen.getByText("Fixed or selected on the instrument");
+});
+
 /** @relation(OPS-004, scope=function) */
 test("every instrument in the setup has a panel", async () => {
   render(<App />);
@@ -555,4 +579,30 @@ test("a running test can be stopped and its result is shown", async () => {
   expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);
   live({ id: 3 });
   result();
+});
+
+// @relation(INS-025, scope=line)
+test("an oscilloscope has no controls of a power supply", async () => {
+  withLayout();
+  const scope = supply(null, { name: "scope", class: "Oscilloscope" });
+  setup = {
+    ...parts,
+    dut: { name: "" },
+    connections: { out: ["supply.+", "scope.CH1", "dut.OUT"] },
+  };
+  window.innerWidth = 1200;
+  render(<App />);
+  send(scope, supply());
+  await click("Panels");
+  const panel = screen.getByRole("region", { name: "scope" });
+  expect(panel.textContent).toContain("denlab capture scope");
+  expect(panel.textContent).not.toContain("still be on");
+  expect(within(panel).queryAllByRole("button")).toEqual([]);
+  // The bench only shows what feeds the device under test.
+  await click("Test bench");
+  screen.getByRole("article", { name: "supply" });
+  expect(screen.queryByRole("article", { name: "scope" })).toBe(null);
+  // Also without any power supply.
+  send(scope);
+  screen.getByRole("article", { name: "Device under test" });
 });

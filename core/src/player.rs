@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
 use crate::driver::Values;
-use crate::ratings::Ratings;
+use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
@@ -432,11 +432,12 @@ fn checks(
         };
         if let Some(Range { min, max }) = &expected.voltage {
             let check = check(Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0));
-            checks.push(check.evaluated(states.clone().map(|state| state.volt)));
+            checks
+                .push(check.evaluated(states.clone().map(|state| state.volt.unwrap_or(f64::NAN))));
         }
         if let Some(Range { min, max }) = &expected.current {
             let check = check(Quantity::Current, min.map(|a| a.0), max.map(|a| a.0));
-            checks.push(check.evaluated(states.map(|state| state.ampere)));
+            checks.push(check.evaluated(states.map(|state| state.ampere.unwrap_or(f64::NAN))));
         }
     }
     checks
@@ -445,11 +446,62 @@ fn checks(
 /// Says which set value of a test an instrument cannot reach.
 ///
 /// @relation(INS-019, scope=function)
-fn outside_ratings(name: &str, places: &[(String, Values)], ratings: Ratings) -> Option<String> {
+fn outside_ratings(name: &str, places: &[(String, Values)], ratings: &Ratings) -> Option<String> {
     places.iter().find_map(|(place, values)| {
         let reason = ratings.check(values.volt, values.ampere).err()?;
         Some(format!("{place}: {name}: {reason}"))
     })
+}
+
+/// Says which voltage of a test is not the one of an output whose voltage DenLab
+/// cannot set. Only the connected instrument can tell what is selected.
+///
+/// @relation(INS-018, scope=function)
+fn not_selected(
+    name: &str,
+    places: &[(String, Values)],
+    ratings: &Ratings,
+    selected: Option<f64>,
+) -> Option<String> {
+    let mut places = places.iter().filter(|_| ratings.fixed_volt);
+    places.find_map(|(place, values)| {
+        let is_selected = |volt| selected.is_some_and(|selected| same(selected, volt));
+        let volt = values.volt.filter(|volt| !is_selected(*volt))?;
+        let now = selected.map_or("an unknown voltage".into(), |now| Volt(now).to_string());
+        Some(format!(
+            "{place}: {name}: DenLab cannot set {}, the output has {now}",
+            Volt(volt)
+        ))
+    })
+}
+
+/// Says which expected value an instrument does not measure.
+///
+/// @relation(INS-018, scope=function)
+fn not_measured(
+    test: &Test,
+    setup: &crate::setup::Setup,
+    name: &str,
+    ratings: &Ratings,
+) -> Option<String> {
+    let of_step = |step: &Step| {
+        step.expected.iter().find_map(|expected| {
+            let signal = step.signals.get(&expected.signal)?;
+            if signal.instrument(setup).ok()? != name {
+                return None;
+            }
+            let what = match expected {
+                _ if expected.voltage.is_some() && ratings.unmeasured_volt => "voltage",
+                _ if expected.current.is_some() && ratings.unmeasured_ampere => "current",
+                _ => return None,
+            };
+            Some(format!(
+                "step \"{}\": signal \"{}\": {name} does not measure the {what}",
+                step.name, expected.signal
+            ))
+        })
+    };
+    test.steps.iter().find_map(of_step)
 }
 
 /// Whether something is expected of a measurement.
@@ -474,7 +526,7 @@ impl Service {
             .values(setup)
             .into_iter()
             .map(|(name, places)| async move {
-                let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
+                let values: Vec<_> = places.iter().map(|(_, values)| values.clone()).collect();
                 let ratings = self.ratings(name).await;
                 (
                     name,
@@ -486,7 +538,11 @@ impl Service {
         let (mut problem, mut unchecked) = (None, Vec::new());
         for (name, places, ratings, reasons) in join_all(checks).await {
             // Also if the driver cannot check values itself.
-            problem = problem.or_else(|| outside_ratings(name, &places, ratings?));
+            problem = problem.or_else(|| {
+                let ratings = ratings?;
+                outside_ratings(name, &places, &ratings)
+                    .or_else(|| not_measured(test, setup, name, &ratings))
+            });
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
                 continue;
@@ -567,7 +623,12 @@ impl Service {
             // Now it is connected, so these are the ratings of the instrument.
             let possible = self.free(name).await.and_then(|()| {
                 let ratings = self.view_of(name).ratings;
-                let problem = ratings.and_then(|r| outside_ratings(name, &values[&name[..]], r));
+                let problem = ratings.and_then(|ratings| {
+                    let selected = self.view_of(name).state.and_then(|state| state.set_volt);
+                    outside_ratings(name, &values[&name[..]], &ratings)
+                        .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
+                        .or_else(|| not_measured(&test, setup, name, &ratings))
+                });
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
@@ -586,7 +647,12 @@ impl Service {
             let result = tokio::spawn(work)
                 .await
                 .unwrap_or_else(|e| Err(format!("error in DenLab: {e}")));
-            let off = service.outputs_off(&instruments).await;
+            // When in doubt, the whole instruments.
+            let whole = result.is_err() || aborted(&abort).is_err();
+            let off = match whole {
+                true => service.instruments_off(&instruments).await,
+                false => service.outputs_off(&instruments).await,
+            };
             let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
@@ -625,7 +691,7 @@ impl Service {
         };
         // At once, not only after the command that is just running. If it
         // fails, the end of the test tries it again and reports it.
-        let _ = self.outputs_off(&instruments).await;
+        let _ = self.instruments_off(&instruments).await;
         let ended = run.wait_for(|run| run.progress != Progress::Running);
         let ended = timeout(END_TIMEOUT, ended).await;
         let ended = ended.ok().and_then(Result::ok).map(|run| run.clone());
@@ -644,14 +710,14 @@ impl Service {
     }
 
     fn simulated(&self, name: &str) -> bool {
-        self.setup.setup.instruments[name].driver.is_simulated()
+        self.view_of(name).simulated
     }
 
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
         let mut errors = Vec::new();
         for name in instruments.iter().filter(|name| self.simulated(name)) {
-            let load = &self.setup.setup.instruments[name].simulation.load;
+            let load = &self.setup.setup.outputs[name].load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
                 if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
@@ -667,16 +733,15 @@ impl Service {
 
     /// @relation(TST-008, scope=function)
     async fn outputs_off(&self, instruments: &[String]) -> Result<(), String> {
-        let results = join_all(instruments.iter().map(|name| self.switch_off_named(name))).await;
-        let failed: Vec<String> = results
-            .iter()
-            .filter(|result| !result.off)
-            .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
-            .collect();
-        match failed.is_empty() {
-            true => Ok(()),
-            false => Err(failed.join("; ")),
-        }
+        let off = instruments.iter().map(|name| self.switch_off_named(name));
+        all_off(&join_all(off).await)
+    }
+
+    /// Like `outputs_off`, but also the other outputs of the same instruments.
+    ///
+    /// @relation(TST-008, SAF-016, scope=function)
+    async fn instruments_off(&self, outputs: &[String]) -> Result<(), String> {
+        all_off(&self.switch_off_instruments(outputs).await)
     }
 
     async fn play(
@@ -751,7 +816,7 @@ impl Service {
             let name = signal.instrument(setup)?;
             let load = match model {
                 Some(model) => test_file::load(model, signal),
-                None => setup.instruments[name].simulation.load.map(|load| load.0),
+                None => setup.outputs[name].load.map(|load| load.0),
             };
             if self.simulated(name) {
                 let simulate = self.simulate(name, load);
@@ -915,6 +980,18 @@ impl Service {
     }
 }
 
+fn all_off(results: &[OffResult]) -> Result<(), String> {
+    let failed: Vec<String> = results
+        .iter()
+        .filter(|result| !result.off)
+        .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
+        .collect();
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed.join("; ")),
+    }
+}
+
 fn has_tripped(protection: &str, name: &str) -> String {
     format!("{protection} has switched off the output of {name}")
 }
@@ -968,11 +1045,11 @@ mod tests {
         let state = |ms: u64, volt, ampere| State {
             time: String::new(),
             output_on: true,
-            set_volt: 0.0,
-            set_ampere: 0.0,
-            volt,
-            ampere,
-            watt: 0.0,
+            set_volt: None,
+            set_ampere: None,
+            volt: Some(volt),
+            ampere: Some(ampere),
+            watt: None,
             regulation: None,
             tripped: None,
             controls_locked: false,

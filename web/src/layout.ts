@@ -43,9 +43,14 @@ export interface Pad {
   top: number;
 }
 
-const split = (text: string) => {
-  // The terminal may contain a dot, the name of an instrument may not.
-  const dot = text.indexOf(".");
+/**
+ * An instrument is named by the address of its output, such as "supply" or
+ * "supply.ch1".
+ */
+export const split = (text: string) => {
+  // Terminals of instruments have no dot, those of the other parts may.
+  const board = /^(dut|adapter)\./.test(text);
+  const dot = board ? text.indexOf(".") : text.lastIndexOf(".");
   return { part: text.slice(0, dot), terminal: text.slice(dot + 1) };
 };
 

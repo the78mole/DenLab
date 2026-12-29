@@ -1,7 +1,7 @@
 """What every driver in Python has in common.
 
-A driver implements :class:`PowerSupply` and calls :func:`main`. This module
-takes care of the driver protocol, the sign of life and the switch-off
+A driver implements :class:`PowerSupply`, or :class:`PowerSupplies` for several
+outputs, and calls :func:`main`. This module takes care of the driver protocol, the sign of life and the switch-off
 function. ``docs/driver-protocol.md`` describes the rules.
 
 @relation(ARCH-008, ARCH-009, INS-004, SAF-009, scope=file)
@@ -10,6 +10,7 @@ function. ``docs/driver-protocol.md`` describes the rules.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -20,6 +21,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 PROTOCOL_VERSION = 1
+#: Version of a driver whose outputs have names. A service that only knows the
+#: first one then rejects the driver.
+PROTOCOL_VERSION_OUTPUTS = 2
 EXIT_REJECTED = 3
 
 #: Seconds until the service has answered the greeting.
@@ -56,6 +60,20 @@ class Ratings:
     #: lowering the voltage. Switching off because of too much power does not
     #: count.
     limits_power: bool = False
+    #: The only voltages that the output can have, such as 3.3 V and 5 V.
+    volts: list[float] = field(default_factory=list)
+    #: DenLab cannot set the voltage or the current. The current is then limited
+    #: to ``max_ampere``. The driver never gets such a value in ``set``.
+    fixed_volt: bool = False
+    fixed_ampere: bool = False
+    #: The instrument does not measure the voltage or the current.
+    unmeasured_volt: bool = False
+    unmeasured_ampere: bool = False
+    #: The instrument switches the output off by itself above the thresholds for
+    #: the current and the power in ``set_protection``. Only matters if
+    #: ``fixed_ampere`` is stated (SAF-019).
+    has_ocp: bool = False
+    has_opp: bool = False
 
 
 @dataclass
@@ -66,8 +84,12 @@ class Info:
     #: The output stays on if the driver loses the connection (SAF-015).
     output_stays_on: bool = True
     #: Ratings of this instrument, if they differ from those of the model. What
-    #: is None in them is as for the model.
+    #: is None in them is as for the model, and so are ``fixed_...`` and
+    #: ``unmeasured_...`` if they are False. ``limits_power``, ``has_ocp`` and
+    #: ``has_opp`` always apply as stated here.
     ratings: Ratings | None = None
+    #: The same by name for an instrument with several outputs.
+    outputs: dict[str, Ratings] = field(default_factory=dict)
 
 
 @dataclass
@@ -75,10 +97,13 @@ class State:
     """What a power supply reports, in volts and amperes."""
 
     output_on: bool
-    set_volt: float
-    set_ampere: float
-    volt: float
-    ampere: float
+    #: ``None`` if DenLab cannot set the value and the instrument does not tell
+    #: it, for example which voltage a switch on it selects.
+    set_volt: float | None
+    set_ampere: float | None
+    #: ``None`` if the instrument does not measure it.
+    volt: float | None
+    ampere: float | None
     #: "CV" or "CC", None if unknown or switched off.
     regulation: str | None = None
     #: "OVP", "OCP", "OPP", "OTP" or another name, None if nothing has tripped.
@@ -96,6 +121,8 @@ class Config:
     connection: dict[str, str] = field(default_factory=dict)
     #: The program runs as switch-off function.
     switch_off: bool = False
+    #: Names of the outputs that the setup uses. Empty if it names none.
+    outputs: list[str] = field(default_factory=list)
 
     @classmethod
     def from_environment(cls, switch_off: bool) -> Config:
@@ -103,7 +130,7 @@ class Config:
         if text is None:
             sys.exit("DENLAB_DRIVER_CONFIG is not set. The service starts the drivers.")
         values = json.loads(text)
-        return cls(values["name"], values.get("connection") or {}, switch_off)
+        return cls(values["name"], values.get("connection") or {}, switch_off, values.get("outputs") or [])
 
 
 class PowerSupply:
@@ -164,39 +191,181 @@ class PowerSupply:
         """Unlocks the controls on the instrument."""
 
 
-def compare(driver: PowerSupply, state: State, volt: float | None, ampere: float | None) -> None:
+class PowerSupplies:
+    """Driver for a power supply with several outputs. Every output has a name.
+
+    The rules for the methods are the same as in :class:`PowerSupply`.
+
+    @relation(INS-017, scope=class)
+    """
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        #: See :class:`PowerSupply`. It also counts if only one output is to be
+        #: switched off.
+        self.hurry: Callable[[], bool] = lambda: False
+
+    def checks_values(self) -> bool:
+        """Whether :meth:`check` is implemented."""
+        return type(self).check is not PowerSupplies.check
+
+    def check(self, output: str, volt: float | None, ampere: float | None) -> None:
+        """Raises :class:`Refused` if the instrument would not accept these set
+        values. It must not use the instrument.
+
+        @relation(INS-013, scope=function)
+        """
+        raise NotImplementedError
+
+    def outputs(self) -> dict[str, Ratings | None]:
+        """All outputs by name, also those that the setup does not use, with the
+        ratings of the model, or None if they are unknown.
+
+        It runs before :meth:`connect` and must not use the instrument.
+
+        @relation(INS-019, scope=function)
+        """
+        raise NotImplementedError
+
+    def resolution(self, output: str) -> tuple[float, float]:
+        """Resolution of the set values in volts and amperes."""
+        return (0.001, 0.001)
+
+    def connect(self) -> Info:
+        """Opens the connection without changing anything on the instrument."""
+        raise NotImplementedError
+
+    def read(self) -> dict[str, State]:
+        """The state of all outputs, also those that the setup does not use."""
+        raise NotImplementedError
+
+    def set(self, output: str, volt: float | None, ampere: float | None) -> None:
+        raise NotImplementedError
+
+    def set_protection(self, output: str, volt: float | None, ampere: float | None, watt: float | None) -> None:
+        raise NotImplementedError
+
+    def switch(self, output: str, on: bool) -> None:
+        raise NotImplementedError
+
+    def switch_all_off(self) -> None:
+        """Switches off all outputs, also those that the setup does not use. If
+        one fails, it must still try the others.
+
+        @relation(SAF-016, scope=function)
+        """
+        raise NotImplementedError
+
+    def release(self) -> None:
+        """Unlocks the controls on the instrument."""
+
+
+class Single(PowerSupplies):
+    """An instrument with one output, which has no name."""
+
+    def __init__(self, driver: PowerSupply) -> None:
+        self.driver = driver
+        super().__init__(driver.config)
+
+    @property
+    def hurry(self) -> Callable[[], bool]:
+        return self.driver.hurry
+
+    @hurry.setter
+    def hurry(self, hurry: Callable[[], bool]) -> None:
+        # The driver must not refer to this object. In a cycle, a failed driver
+        # would keep its port open, and the switch-off function tries again.
+        self.driver.hurry = hurry
+
+    def checks_values(self) -> bool:
+        return type(self.driver).check is not PowerSupply.check
+
+    def check(self, output: str, volt: float | None, ampere: float | None) -> None:
+        self.driver.check(volt, ampere)
+
+    def outputs(self) -> dict[str, Ratings | None]:
+        return {"": self.driver.ratings()}
+
+    def resolution(self, output: str) -> tuple[float, float]:
+        return self.driver.RESOLUTION
+
+    def connect(self) -> Info:
+        return self.driver.connect()
+
+    def read(self) -> dict[str, State]:
+        return {"": self.driver.read()}
+
+    def set(self, output: str, volt: float | None, ampere: float | None) -> None:
+        self.driver.set(volt, ampere)
+
+    def set_protection(self, output: str, volt: float | None, ampere: float | None, watt: float | None) -> None:
+        self.driver.set_protection(volt, ampere, watt)
+
+    def switch(self, output: str, on: bool) -> None:
+        self.driver.switch(on)
+
+    def switch_all_off(self) -> None:
+        self.driver.switch(False)
+
+    def release(self) -> None:
+        self.driver.release()
+
+
+DriverClass = type[PowerSupply] | type[PowerSupplies]
+
+
+def create(driver_class: DriverClass, config: Config) -> PowerSupplies:
+    driver = driver_class(config)
+    return driver if isinstance(driver, PowerSupplies) else Single(driver)
+
+
+def compare(
+    driver: PowerSupplies, states: dict[str, State], output: str, volt: float | None, ampere: float | None
+) -> None:
     """Compares set values with the ones read back from the instrument.
 
     @relation(INS-016, scope=function)
     """
+    if output not in states:
+        raise Refused(f"there is no output {output}")
+    state = states[output]
+    volt_step, ampere_step = driver.resolution(output)
     for wanted, actual, resolution, unit in (
-        (volt, state.set_volt, driver.RESOLUTION[0], "V"),
-        (ampere, state.set_ampere, driver.RESOLUTION[1], "A"),
+        (volt, state.set_volt, volt_step, "V"),
+        (ampere, state.set_ampere, ampere_step, "A"),
     ):
         # Instruments often calculate with 32 bit, so a little more than half.
-        if wanted is not None and not abs(wanted - actual) <= resolution * 0.51:
-            raise Refused(f"the instrument is set to {actual:g} {unit} instead of {wanted:g} {unit}")
+        # Not a number: DenLab cannot set it.
+        if wanted is None or math.isnan(wanted):
+            continue
+        if actual is None or not abs(wanted - actual) <= resolution * 0.51:
+            found = "an unknown value" if actual is None else f"{actual:g} {unit}"
+            raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
-def carry_out(driver: PowerSupply, name: str, request: Any) -> State:
-    """Carries out one request and returns the state after it."""
+def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State]:
+    """Carries out one request and returns the state of all outputs after it."""
 
     def value(key: str) -> float | None:
         return getattr(request, key) if request.HasField(key) else None
 
     if name == "set":
         volt, ampere = value("volt"), value("ampere")
-        driver.set(volt, ampere)
-        state = driver.read()
-        compare(driver, state, volt, ampere)
-        return state
+        driver.set(request.output, volt, ampere)
+        states = driver.read()
+        compare(driver, states, request.output, volt, ampere)
+        return states
     if name == "switch_on":
         # @relation(SAF-003, INS-016, scope=line)
-        driver.set_protection(value("ovp_volt"), value("ocp_ampere"), value("opp_watt"))
-        compare(driver, driver.read(), request.set_volt, request.set_ampere)
-        driver.switch(True)
+        output = request.output
+        driver.set_protection(output, value("ovp_volt"), value("ocp_ampere"), value("opp_watt"))
+        compare(driver, driver.read(), output, request.set_volt, request.set_ampere)
+        driver.switch(output, True)
+    elif name == "switch_off" and request is not None and request.output:
+        driver.switch(request.output, False)
     elif name == "switch_off":
-        driver.switch(False)
+        # @relation(SAF-016, scope=line)
+        driver.switch_all_off()
     elif name in ("release", "stop"):
         driver.release()
     elif name != "read":
@@ -213,6 +382,12 @@ class Job:
     done: threading.Event = field(default_factory=threading.Event)
     succeeded: bool = False
 
+    def is_replaced(self, output: str) -> bool:
+        """Whether switching off `output` replaces this job. An empty name stands
+        for all outputs."""
+        switches = self.name in ("set", "switch_on", "switch_off")
+        return not output or (switches and self.request is not None and self.request.output == output)
+
 
 class Queue:
     """Requests for the thread of the instrument. Switching off goes first."""
@@ -226,9 +401,12 @@ class Queue:
         replaced = []
         with self._changed:
             if job.name == "switch_off":
-                replaced = [old.id for old in self._jobs if old.id is not None]
-                self._jobs.clear()
-            self._jobs.append(job)
+                output = "" if job.request is None else job.request.output
+                replaced = [old.id for old in self._jobs if old.id is not None and old.is_replaced(output)]
+                self._jobs = deque(old for old in self._jobs if not old.is_replaced(output))
+                self._jobs.appendleft(job)
+            else:
+                self._jobs.append(job)
             self._changed.notify()
         return replaced
 
@@ -243,10 +421,15 @@ class Queue:
             return any(job.name == "switch_off" for job in self._jobs)
 
 
+def known(value: float | None) -> float:
+    """In the messages, "not a number" stands for an unknown value."""
+    return math.nan if value is None else value
+
+
 class Runner:
     """Connects a driver to the service."""
 
-    def __init__(self, driver: PowerSupply) -> None:
+    def __init__(self, driver: PowerSupplies) -> None:
         # Imported here, so that the switch-off function starts quickly.
         import zmq
 
@@ -294,7 +477,14 @@ class Runner:
         reason = str(error) if isinstance(error, (Refused, Lost)) else repr(error)
         return {"failed": self.pb.Failed(reason=reason, connection_lost=lost)}
 
-    def state(self, state: State) -> dict[str, Any]:
+    def states(self, states: dict[str, State]) -> dict[str, Any]:
+        """The answer with the state of the outputs."""
+        messages = [self.state(output, state) for output, state in states.items()]
+        if list(states) == [""]:
+            return {"power_supply": messages[0]}
+        return {"power_supplies": self.pb.PowerSupplyStates(outputs=messages)}
+
+    def state(self, output: str, state: State) -> Any:
         pb = self.pb
         regulation = {
             None: pb.REGULATION_UNSPECIFIED,
@@ -308,18 +498,20 @@ class Runner:
             "OPP": pb.PROTECTION_OVER_POWER,
             "OTP": pb.PROTECTION_OVER_TEMPERATURE,
         }.get(state.tripped, pb.PROTECTION_OTHER)
-        return {
-            "power_supply": pb.PowerSupplyState(
-                output_on=state.output_on,
-                set_volt=state.set_volt,
-                set_ampere=state.set_ampere,
-                volt=state.volt,
-                ampere=state.ampere,
-                regulation=regulation,
-                tripped=tripped,
-                controls_locked=state.controls_locked,
-            )
-        }
+        return pb.PowerSupplyState(
+            output=output,
+            output_on=state.output_on,
+            set_volt=known(state.set_volt),
+            set_ampere=known(state.set_ampere),
+            volt=known(state.volt),
+            ampere=known(state.ampere),
+            regulation=regulation,
+            tripped=tripped,
+            controls_locked=state.controls_locked,
+        )
+
+    def outputs(self, outputs: dict[str, Ratings | None]) -> list[Any]:
+        return [self.pb.Output(name=name, ratings=self.ratings(ratings)) for name, ratings in outputs.items()]
 
     def ratings(self, ratings: Ratings | None) -> Any:
         return None if ratings is None else self.pb.Ratings(**asdict(ratings))
@@ -340,14 +532,16 @@ class Runner:
             serial_number=info.serial_number,
             output_stays_on=info.output_stays_on,
             ratings=self.ratings(info.ratings),
+            outputs=self.outputs(info.outputs),
         )
         answers.send(self.message(welcome_id, connected=connected))
         while True:
             job = self.queue.next()
             at = None
             try:
-                state = carry_out(self.driver, job.name, job.request)
-                at, body = state.read_at, self.state(state)
+                states = carry_out(self.driver, job.name, job.request)
+                at = min(state.read_at for state in states.values())
+                body = self.states(states)
                 job.succeeded = True
             except Exception as error:  # noqa: BLE001
                 body = self.failed(error)
@@ -363,12 +557,18 @@ class Runner:
     def run(self) -> int:
         zmq, pb = self.zmq, self.pb
         self.service.connect(os.environ["DENLAB_DRIVER_ENDPOINT"])
+        outputs = self.driver.outputs()
         hello = pb.Hello(
             protocol_version=PROTOCOL_VERSION,
             instrument_class="PowerSupply",
-            checks_values=type(self.driver).check is not PowerSupply.check,
-            ratings=self.ratings(self.driver.ratings()),
+            checks_values=self.driver.checks_values(),
         )
+        # @relation(ARCH-012, INS-019, scope=line)
+        if list(outputs) == [""]:
+            hello.MergeFrom(pb.Hello(ratings=self.ratings(outputs[""])))
+        else:
+            hello.protocol_version = PROTOCOL_VERSION_OUTPUTS
+            hello.outputs.extend(self.outputs(outputs))
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)
@@ -427,23 +627,28 @@ def command_line() -> list[str]:
     return [sys.executable, *sys.orig_argv[1:-1]]
 
 
-def switch_off(driver_class: type[PowerSupply], config: Config) -> str | None:
+def switch_off(driver_class: DriverClass, config: Config) -> str | None:
     """One attempt, with a connection of its own. Returns why it has failed."""
-    driver = driver_class(config)
     try:
+        driver = create(driver_class, config)
         driver.connect()
-        driver.switch(False)
-        return "the output is still on" if driver.read().output_on else None
+        driver.switch_all_off()
+        on = [name for name, state in driver.read().items() if state.output_on]
+        return f"the output {on[0]}".rstrip() + " is still on" if on else None
     except (Refused, Lost) as error:
         return str(error)
+    except Exception as error:  # noqa: BLE001
+        # This is the last resort, so it must try again after an error in the
+        # driver too.
+        return repr(error)
 
 
-def check(driver: PowerSupply, values: list[dict[str, float]]) -> list[str | None]:
+def check(driver: PowerSupplies, values: list[dict[str, Any]]) -> list[str | None]:
     """Says for each of the set values why it is not valid."""
 
-    def reason(volt: float | None = None, ampere: float | None = None) -> str | None:
+    def reason(volt: float | None = None, ampere: float | None = None, output: str = "") -> str | None:
         try:
-            driver.check(volt, ampere)
+            driver.check(output, volt, ampere)
         except Refused as error:
             return str(error)
         return None
@@ -451,7 +656,7 @@ def check(driver: PowerSupply, values: list[dict[str, float]]) -> list[str | Non
     return [reason(**each) for each in values]
 
 
-def main(driver_class: type[PowerSupply]) -> None:
+def main(driver_class: DriverClass) -> None:
     """Runs a driver as a program, see ``docs/driver-protocol.md``.
 
     @relation(SAF-010, scope=function)
@@ -461,7 +666,7 @@ def main(driver_class: type[PowerSupply]) -> None:
         sys.exit("Usage: run | switch-off | check. The service of DenLab starts the drivers.")
     config = Config.from_environment(mode == "switch-off")
     if mode == "check":
-        print(json.dumps(check(driver_class(config), json.load(sys.stdin))))
+        print(json.dumps(check(create(driver_class, config), json.load(sys.stdin))))
         return
     if mode == "switch-off":
         deadline = time.monotonic() + RETRY
@@ -470,8 +675,7 @@ def main(driver_class: type[PowerSupply]) -> None:
                 sys.exit(f"{config.name}: switching off failed: {reason}")
             time.sleep(0.01)
         sys.exit(0)
-    driver = driver_class(config)
-    runner = Runner(driver)
+    runner = Runner(create(driver_class, config))
     code = runner.run()
     # Sends what is still waiting, but does not wait for an instrument that
     # hangs in its thread.

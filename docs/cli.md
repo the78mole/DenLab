@@ -30,7 +30,8 @@ denlab stop
 | `denlab measure NAME` | measures voltage and current now |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
-| `denlab all-off` | switches off all outputs of the setup |
+| `denlab all-off` | switches off all outputs of all instruments in the setup |
+| `denlab capture NAME --channel 1 --time "500 us"` | [captures signals](#oscilloscope) with an oscilloscope |
 | `denlab release NAME` | unlocks the controls on the instrument |
 | `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
 | `denlab record list` | shows all recordings |
@@ -44,6 +45,10 @@ denlab stop
 | `denlab schema` | shows the JSON Schema of the setup file |
 | `denlab serve` | runs the service in this terminal, with `--no-web` without web UI |
 | `denlab stop` | switches off all outputs and stops the service |
+
+For an instrument with [several outputs](#several-outputs), `NAME` is one of
+them, such as `supply.ch1`. `status`, `measure`, `off` and `release` also accept
+the instrument.
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
@@ -113,6 +118,31 @@ While a test is running, also one from the command line, every view shows it wit
 **Stop test**. Its result stays until it is closed:
 
 ![Result of a test in a simulation above the test bench](images/test-result.png)
+
+## Oscilloscope
+
+An instrument of the class `Oscilloscope` captures signals:
+
+```sh
+denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger "1.5 V" -o capture.csv
+```
+
+- `--channel` can be stated several times. The scale is the voltage per
+  division, 1 V if not stated. `--time` is the time per division. The driver
+  rejects values that the instrument does not have.
+- With `--trigger`, the capture starts when the signal crosses this level on the
+  rising edge, or on the falling one with `--falling`. `--trigger-channel`
+  chooses another channel than the first one. Without a trigger within 2 s, or
+  within `--timeout` up to 10 s, the command fails.
+- `-o` writes all samples as CSV, or as JSON if the name ends with `.json`. In
+  CSV, the time counts from the trigger. An existing file is not overwritten.
+- If a signal is outside the range, there is a warning, and `clipped` in JSON.
+- The voltages are those at the input of the oscilloscope. With a 10:1 probe,
+  multiply them by 10.
+
+A capture changes no output and is also possible while a test is running. It is
+not part of a [recording](#recordings) yet, and the web UI only shows whether the
+oscilloscope is connected.
 
 ## Recordings
 
@@ -205,12 +235,90 @@ connections:        # nets by name, each joins two or more terminals
   ground: [supply.-, dut.GND]
 ```
 
-A power supply has the terminals `+` and `-`. The names of the terminals of the
+A power supply has the terminals `+` and `-`, an oscilloscope `CH1` to `CH4` and
+`GND`. The test bench does not draw an oscilloscope yet. The names of the terminals of the
 test adapter and of the device under test are free. The test adapter only passes
 signals on: its terminals in a net are joined. A terminal belongs to one net
 only.
 
 ![Test bench with a needle bed between two power supplies and the device under test](images/test-adapter.png)
+
+#### Several outputs
+
+If an instrument has several outputs, the setup names those that it uses.
+Every one has its own limits and terminals:
+
+```yaml
+instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:            # instead of limits
+      ch1: {limits: {voltage: 12 V}}
+      ch2: {limits: {voltage: 5 V, current: 1 A}}
+    simulation:         # only for the driver "simulated"
+      outputs:          # all outputs of the instrument, otherwise those above
+        ch1: {load: 10 Ohm}
+        ch2: {ratings: {voltage: 6 V}}
+        ch3: {}
+connections:
+  vin: [supply.ch1.+, dut.VIN]
+  logic: [supply.ch2.+, dut.VDD]
+  ground: [supply.ch1.-, supply.ch2.-, dut.GND]
+```
+
+![Test bench with two outputs of one power supply; a third one is on that the setup does not name](images/several-outputs.png)
+
+The driver determines the names. If the setup does not fit, the state of the
+instrument shows the names that are possible. In commands, tests and recordings,
+and in the web UI, an output is called `supply.ch1`.
+
+Some outputs have a fixed voltage or only certain ones, and some are not
+measured. The driver states this. DenLab then rejects every other voltage, also
+in a test, and shows the measurements as unknown. A test must state the fixed
+values, so it cannot use an output that does not tell its selected voltage. DenLab does not switch on an output that can exceed its limit: if a
+switch on the instrument selects the voltage and the instrument does not tell
+which one, the highest one counts. A fixed current must be within the limit,
+unless the instrument has OCP. An unknown one counts as above the limit. The same
+applies to the power. The simulation can do this too:
+
+```yaml
+    simulation:
+      outputs:
+        logic:
+          ratings:
+            voltages: [3.3 V, 5 V]    # only these, instead of voltage
+            current: 3 A
+            fixed_voltage: true       # selected on the instrument
+            fixed_current: true       # always limited to 3 A
+            not_measured: true
+            without_thresholds: true  # neither OCP nor OPP
+```
+
+![Test bench with a power supply that has an adjustable output, a fixed one that is not measured, and one with two possible voltages](images/fixed-voltage.png)
+
+DenLab does not set an output that the setup does not name and does not switch
+it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
+output. `denlab off supply` and `denlab all-off` switch off all outputs of the
+instrument, also those that the setup does not name. The same happens in
+[every case of doubt](#what-the-service-does-by-itself), for example when a test
+is aborted or the driver does not confirm that a single output is off.
+`release` always unlocks the controls of the whole instrument.
+
+#### Oscilloscope in the setup
+
+An oscilloscope has no output, so it cannot have limits. The simulated one sees
+a square wave of 0 V to 2 V, with 1 kHz on channel 1, 2 kHz on channel 2 and so
+on:
+
+```yaml
+instruments:
+  scope:
+    class: Oscilloscope
+    driver: simulated   # or a command, see drivers/hantek-6254bc
+```
+
+#### Real instruments
 
 A driver for a real instrument is a command, for example
 `driver: [denlab-fnirsi-dps-150]` (see
@@ -263,7 +371,8 @@ steps:
 
 - **Terminals:** `hi` and `lo` are the positive and the negative terminal, as in
   STD (IEEE 1641). DenLab finds the instrument through the `connections` of the
-  setup. If several can provide the signal, `instrument: NAME` chooses one.
+  setup. If several can provide the signal, `instrument: NAME` chooses one, or
+  one output such as `supply.ch1`.
 - **Events:** each states what changes at its time, everything else stays as it
   is. With `transition: linear`, voltage and current limit change evenly from
   the last event that states them. In the example, the voltage rises from 12 V at
@@ -313,7 +422,7 @@ says. DenLab ignores the model there and does not run the variants.
   or release them. Everybody can switch them off, and that aborts the test.
 - The test is also aborted if a command fails, a protection trips or the
   connection to an instrument of the setup is lost. DenLab then switches off all
-  outputs of the test.
+  outputs of the instruments in the test.
 - If a change came more than 0.1 s too late, for example because the computer was
   busy, the result says so.
 
@@ -342,9 +451,9 @@ both reports below the result of the last test.
   against the limits. The driver then sets OVP, OCP and OPP to the limits, reads the
   set values back and switches on.
 - **Connection lost or driver failed:** the state is unknown, the service tries
-  to switch off this output and switches off all others. Then it tries to
+  to switch off this instrument and switches off all others. Then it tries to
   connect again every 2 seconds.
-- **Service gone:** every driver switches off its output after 1 second.
+- **Service gone:** every driver switches off its outputs after 1 second.
 - **Stopping**, also with Ctrl+C, switches off all outputs first.
 
 ## REST interface
@@ -356,12 +465,13 @@ and watts.
 | Address | Effect |
 | --- | --- |
 | `GET /api/v1/service` | version and setup |
-| `GET /api/v1/status` | all instruments |
+| `GET /api/v1/status` | all instruments, with one entry for every output that the setup names |
 | `GET /api/v1/setup` | test station, test adapter, device under test and connections |
-| `GET /api/v1/instruments/NAME` | one instrument |
+| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
+| `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` also with `falling` and `timeout_second` |
 | `GET /api/v1/recordings` | all recordings and the one that is running |
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |

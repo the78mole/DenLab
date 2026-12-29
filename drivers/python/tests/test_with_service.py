@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import two_outputs
 from denlab_drivers.fnirsi_dps_150 import SET
 from simulated_dps_150 import SimulatedDps150
 from simulated_ea_ps import SimulatedEaPs
@@ -213,6 +214,87 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
         result = lab.run("set", "supply", "--voltage", "5 V")
         assert result.returncode == 4
         assert "more than the 4 V of the instrument" in result.stdout + result.stderr
+    finally:
+        lab.run("stop")
+
+
+def test_outputs_of_one_instrument(tmp_path):
+    """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"ch2": {"limits": {"voltage": "5 V"}}}
+    setup["connections"] = {"a": ["supply.ch2.+", "dut.A"], "ground": ["supply.ch2.-", "dut.GND"]}
+    file.write_text(json.dumps(setup))
+
+    def on():
+        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
+
+    try:
+        service = lab.start("serve")
+        lab.wait_for_service()
+        assert lab.ok("status", "supply.ch2")["ratings"]["max_ampere"] == 3
+        lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
+        assert lab.ok("on", "supply.ch2")["state"]["volt"] == 5
+        events = [{"at": "0 s", "voltage": "4 V", "current_limit": "1 A", "output": True}]
+        signal = {"type": "dc_supply", "hi": "dut.A", "lo": "dut.GND", "events": events}
+        test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}
+        assert "ch2 only has 3.3 V and 5 V" in lab.check(test)["problem"]
+        # Somebody switches on the other output on the instrument itself.
+        outputs = two_outputs.load(state)
+        outputs["ch1"]["output_on"] = True
+        two_outputs.store(state, outputs, suffix=".changed")
+        assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
+        lab.ok("off", "supply.ch2")
+        assert on() == ["ch1"]
+        lab.ok("on", "supply.ch2")
+        service.kill()
+        service.wait()
+        deadline = time.monotonic() + 5
+        while on():
+            assert time.monotonic() < deadline, "an output is still on"
+            time.sleep(0.01)
+    finally:
+        lab.run("stop")
+
+
+def test_output_with_a_fixed_voltage(tmp_path):
+    """@relation(INS-018, SAF-019, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"aux": {"limits": {"voltage": "5 V", "current": "2 A"}}}
+    setup["connections"] = {}
+
+    def start(**limits):
+        supply["outputs"]["aux"]["limits"].update(limits)
+        file.write_text(json.dumps(setup))
+
+    try:
+        start()
+        view = lab.ok("on", "supply.aux")
+        values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
+        assert values == [None, 2, None, None, None]
+        assert view["state"]["output_on"] and view["warnings"] == []
+        assert two_outputs.load(state)["aux"]["output_on"]
+        # Nobody knows whether 5 V is selected.
+        result = lab.run("set", "supply.aux", "--voltage", "5 V")
+        assert result.returncode == 4
+        assert "DenLab cannot set the voltage" in result.stdout + result.stderr
+        lab.ok("off", "supply.aux")
+        lab.run("stop")
+        # The switch may be at 5 V.
+        start(voltage="4 V")
+        result = lab.run("on", "supply.aux")
+        assert result.returncode == 4
+        assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
+        assert not two_outputs.load(state)["aux"]["output_on"]
     finally:
         lab.run("stop")
 

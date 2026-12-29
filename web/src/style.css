@@ -334,6 +334,10 @@ form {
   background: var(--ground);
 }
 
+.field input:disabled {
+  border-style: dashed;
+}
+
 .field[data-entered="true"] input {
   border-color: var(--changed);
 }
