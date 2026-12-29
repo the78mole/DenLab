@@ -247,6 +247,8 @@ def test_outputs_of_one_instrument(tmp_path, state):
         assert "ch1 is on" in warnings[0]
         # @relation(SAF-018, scope=line)
         assert "always may be on: DenLab cannot switch it" in warnings[1]
+        # @relation(INS-021, scope=line)
+        assert "cannot tell whether outputs are coupled" in warnings[2]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
         results = lab.ok("all-off")
@@ -254,7 +256,13 @@ def test_outputs_of_one_instrument(tmp_path, state):
         # Otherwise, the driver was ended.
         assert results["outputs"][0]["detail"] == "confirmed by the instrument"
         assert on() == []
-        lab.ok("on", "supply.ch2")
+        # @relation(INS-021, scope=line)
+        events[0]["voltage"], test["steps"][0]["duration"] = "5 V", "0.2 s"
+        (tmp_path / "test.yaml").write_text(json.dumps(test))
+        for arguments in (["test", "run", "test.yaml", "--real"], ["on", "supply.ch2"]):
+            result = lab.run(*arguments)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert "supply.ch2: The driver cannot tell whether outputs are coupled" in result.stderr
         service.kill()
         service.wait()
         deadline = time.monotonic() + 5
@@ -286,7 +294,7 @@ def test_output_with_a_fixed_voltage(tmp_path, state):
         values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
         assert values == [None, 2, None, None, None]
         assert view["state"]["output_on"]
-        assert ["always may be on" in warning for warning in view["warnings"]] == [True]
+        assert ["always may be on" in warning for warning in view["warnings"]] == [True, False]
         assert two_outputs.load(state)["aux"]["output_on"]
         # Nobody knows whether 5 V is selected.
         result = lab.run("set", "supply.aux", "--voltage", "5 V")

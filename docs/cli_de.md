@@ -328,6 +328,16 @@ die Nenndaten jedes Ausgangs die anderen, zum Beispiel `switched_with: [ch2]`.
 
 ![Prüfplatz mit zwei Ausgängen, die nur gemeinsam schalten](images/switch-together.png)
 
+Ausgänge können auch am Gerät selbst gekoppelt sein: in Reihe, parallel oder durch
+Tracking. Ein Sollwert für einen ändert dann auch einen anderen. Solche Ausgänge
+stellt DenLab nicht ein und schaltet sie nicht ein. Werden sie gekoppelt, während
+einer davon an ist, warnt es. Das Abschalten funktioniert immer. Kann ein Treiber
+nicht erkennen, ob Ausgänge gekoppelt sind, gibt es eine Warnung; prüfe es dann am
+Gerät. In der Simulation schreibst Du `"coupled_with":["ch2"]` in die Datei eines
+Ausgangs, siehe [Treiberprotokoll](driver-protocol_de.md#fehler-simulieren).
+
+![Prüfplatz mit zwei Ausgängen, die gekoppelt wurden, während einer davon an ist](images/coupled.png)
+
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
 einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge

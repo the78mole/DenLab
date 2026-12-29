@@ -69,6 +69,22 @@ message Hello {
   // All outputs, if they have names (INS-017). `ratings` is then missing. An
   // instrument with one output may leave out its name.
   repeated Output outputs = 5;
+  // Whether the driver notices that outputs are coupled (INS-021). Only matters
+  // for an instrument with several outputs.
+  Coupling coupling = 7;
+}
+
+// Outputs are coupled if the instrument has connected them in series or in
+// parallel, or if one follows the set values of another one (tracking).
+enum Coupling {
+  // The driver cannot tell. DenLab then shows a warning.
+  COUPLING_UNSPECIFIED = 0;
+  // The instrument cannot couple its outputs.
+  COUPLING_IMPOSSIBLE = 1;
+  // The driver reads it from the instrument and reports it in `coupled_with`. It
+  // also reads it directly before it carries out Set and SwitchOn, and answers
+  // with Failed if the output is coupled.
+  COUPLING_DETECTED = 2;
 }
 
 // One of several outputs of a power supply.
@@ -227,6 +243,9 @@ message PowerSupplyState {
   bool controls_locked = 8;
   // Only within PowerSupplyStates.
   string output = 9;
+  // Names of the outputs that are coupled with this one now (INS-021), also for
+  // outputs that are off. Each of them names the others.
+  repeated string coupled_with = 10;
 }
 
 // All outputs of the instrument, also those that the setup does not use.

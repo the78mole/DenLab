@@ -41,6 +41,8 @@ pub struct Output {
     pub opp_watt: Option<f64>,
     pub tripped: Option<Trip>,
     pub controls_locked: bool,
+    /// Somebody has coupled it with these outputs on the instrument (INS-021).
+    pub coupled_with: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -233,6 +235,7 @@ impl Channel {
             tripped: tripped.into(),
             controls_locked: output.controls_locked,
             output: self.name.clone(),
+            coupled_with: output.coupled_with,
         })
     }
 }
@@ -277,6 +280,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
 impl PowerSupplies for Simulated {
     /// It accepts every value. The service checks the ratings.
     const CHECKS_VALUES: bool = true;
+    const COUPLING: pb::Coupling = pb::Coupling::Detected;
 
     /// @relation(INS-019, scope=function)
     fn outputs(config: &Config) -> Vec<pb::Output> {

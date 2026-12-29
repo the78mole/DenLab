@@ -127,6 +127,12 @@ pub trait PowerSupply: Sized + Send + 'static {
 pub trait PowerSupplies: Sized + Send + 'static {
     /// Whether `check` is implemented. That is recommended (INS-013).
     const CHECKS_VALUES: bool = false;
+    /// Whether the driver notices that outputs are coupled in series, in parallel
+    /// or by tracking. If it does, `read` states them in `coupled_with`. If it
+    /// does not, DenLab shows a warning.
+    ///
+    /// @relation(INS-021, scope=line)
+    const COUPLING: pb::Coupling = pb::Coupling::Unspecified;
 
     /// Says why the instrument would not accept set values for `values.output`.
     /// This works without the instrument, so it has no access to one.
@@ -246,6 +252,7 @@ pub trait Oscilloscope: Sized + Send + 'static {
 /// What the program of a driver needs, for every class of instruments.
 trait Device: Sized + Send + 'static {
     const CHECKS_VALUES: bool = false;
+    const COUPLING: pb::Coupling = pb::Coupling::Unspecified;
     /// The driver has to switch off by itself when the service is gone.
     const HAS_OUTPUT: bool;
 
@@ -264,6 +271,7 @@ struct Supplies<T>(T);
 
 impl<T: PowerSupplies> Device for Supplies<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const COUPLING: pb::Coupling = T::COUPLING;
     const HAS_OUTPUT: bool = true;
 
     fn check(config: &Config, values: Values) -> Result<(), String> {
@@ -368,6 +376,24 @@ fn compare<T: PowerSupplies>(
     Ok(())
 }
 
+/// Refuses an output that is coupled with another one: a set value would change
+/// both, and nobody has checked the limits of the other one.
+///
+/// @relation(INS-021, scope=function)
+fn uncoupled(states: &[pb::PowerSupplyState], output: &str) -> Outcome<()> {
+    let Some((one, other)) = states.iter().find_map(|state| {
+        let mut others = state.coupled_with.iter();
+        let other = others.find(|other| state.output == output || *other == output)?;
+        Some((&state.output, other))
+    }) else {
+        return Ok(());
+    };
+    Err(Failure::Refused(format!(
+        "the outputs {one} and {other} are coupled on the instrument. DenLab only sets and \
+         switches on outputs that are not coupled"
+    )))
+}
+
 fn carry_out<T: PowerSupplies>(
     device: &mut T,
     request: Request,
@@ -375,6 +401,9 @@ fn carry_out<T: PowerSupplies>(
     match request {
         Request::Read(_) => {}
         Request::Set(set) => {
+            if T::COUPLING == pb::Coupling::Detected {
+                uncoupled(&device.read()?, &set.output)?;
+            }
             device.set(&set.output, set.volt, set.ampere)?;
             let states = device.read()?;
             compare(device, &states, &set.output, set.volt, set.ampere)?;
@@ -383,11 +412,17 @@ fn carry_out<T: PowerSupplies>(
         // @relation(SAF-003, SAF-017, INS-016, scope=line)
         Request::SwitchOn(on) => {
             let all = || std::iter::once(&on).chain(&on.together);
+            if T::COUPLING == pb::Coupling::Detected {
+                // The thresholds could change those of the other output too.
+                let states = device.read()?;
+                all().try_for_each(|on| uncoupled(&states, &on.output))?;
+            }
             for on in all() {
                 device.set_protection(&on.output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
             }
             let states = device.read()?;
             for on in all() {
+                uncoupled(&states, &on.output)?;
                 let (volt, ampere) = (Some(on.set_volt), Some(on.set_ampere));
                 compare(device, &states, &on.output, volt, ampere)?;
             }
@@ -420,6 +455,7 @@ fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.to_string(),
         checks_values: T::CHECKS_VALUES,
+        coupling: T::COUPLING.into(),
         ..Default::default()
     };
     let all_switchable = !outputs.iter().any(is_unswitchable);
