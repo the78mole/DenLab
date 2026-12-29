@@ -1,4 +1,5 @@
 //! Driver "simulated": a simulated power supply with an ohmic load.
+//! [`crate::mock_scope`] is the one for an oscilloscope.
 //!
 //! The simulated instrument is a file. It keeps its state when the driver
 //! ends, like a real power supply keeps its output on. A second file makes the
@@ -7,12 +8,26 @@
 //! @relation(INS-011, scope=file)
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver::{Config, Failure, PowerSupply};
+use crate::driver::{self, Config, Failure, PowerSupply};
+use crate::mock_scope;
 use crate::protocol as pb;
+use crate::setup::Class;
+
+/// Runs the driver for the class of the instrument.
+pub fn main(mode: &str) -> ExitCode {
+    match driver::config() {
+        Ok(config) if config.class == Class::Oscilloscope => {
+            driver::oscilloscope::<mock_scope::Simulated>(mode)
+        }
+        // It also says what is wrong with the configuration.
+        _ => driver::main::<Simulated>(Class::PowerSupply, mode),
+    }
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -44,6 +59,18 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 /// set values, but does not apply them) or `crash` (the driver crashes).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
+}
+
+/// Fails as the file says, see [`fault`].
+pub(crate) fn fail(fault: &Path) -> Result<(), Failure> {
+    match std::fs::read_to_string(fault).as_deref().map(str::trim) {
+        Ok("hang") => loop {
+            std::thread::sleep(Duration::from_secs(60));
+        },
+        Ok("crash") => std::process::abort(),
+        Ok("lost") => Err(Failure::Lost("the instrument does not answer".into())),
+        _ => Ok(()),
+    }
 }
 
 impl Instrument {
@@ -106,17 +133,7 @@ pub struct Simulated {
 
 impl Simulated {
     fn access(&self) -> Result<Instrument, Failure> {
-        match std::fs::read_to_string(&self.fault)
-            .as_deref()
-            .map(str::trim)
-        {
-            Ok("hang") => loop {
-                std::thread::sleep(Duration::from_secs(60));
-            },
-            Ok("crash") => std::process::abort(),
-            Ok("lost") => return Err(Failure::Lost("the instrument does not answer".into())),
-            _ => {}
-        }
+        fail(&self.fault)?;
         Instrument::load(&self.path).map_err(Failure::Lost)
     }
 

@@ -25,7 +25,7 @@ export interface SupplyState {
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
   name: string;
-  class: string;
+  class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
   simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
@@ -37,9 +37,14 @@ export interface Instrument {
     output_stays_on: boolean;
   } | null;
   limits: { volt: number; ampere: number | null; watt: number | null };
+  /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];
 }
+
+/** Whether it has an output. An oscilloscope only measures. */
+export const isSupply = (instrument: Instrument) =>
+  instrument.class === "PowerSupply";
 
 export interface ServiceInfo {
   version: string;

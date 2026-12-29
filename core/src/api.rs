@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::capture::{Capture, Waveforms};
 use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
@@ -186,6 +187,17 @@ async fn off(State(app): State<App>, Path(name): Path<String>) -> View {
 
 async fn release(State(app): State<App>, Path(name): Path<String>) -> View {
     complete(async move { app.service.release(&name).await })
+        .await
+        .map(Json)
+}
+
+/// @relation(INS-025, scope=function)
+async fn capture(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    Json(settings): Json<Capture>,
+) -> Result<Json<Waveforms>, Error> {
+    complete(async move { app.service.capture(&name, &settings).await })
         .await
         .map(Json)
 }
@@ -546,7 +558,8 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/instruments/{name}/set", post(set))
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
-        .route("/api/v1/instruments/{name}/release", post(release));
+        .route("/api/v1/instruments/{name}/release", post(release))
+        .route("/api/v1/instruments/{name}/capture", post(capture));
     let router = match web {
         true => router.fallback(get(web_file)),
         false => router,

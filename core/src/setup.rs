@@ -117,6 +117,8 @@ pub enum Connection {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub enum Class {
     PowerSupply,
+    /// It only measures. The user operates it with `denlab capture`.
+    Oscilloscope,
 }
 
 impl Class {
@@ -124,6 +126,15 @@ impl Class {
     pub fn terminals(self) -> &'static [&'static str] {
         match self {
             Class::PowerSupply => &["+", "-"],
+            Class::Oscilloscope => &["CH1", "CH2", "CH3", "CH4", "GND"],
+        }
+    }
+
+    /// Whether DenLab has to switch it off.
+    pub fn has_output(self) -> bool {
+        match self {
+            Class::PowerSupply => true,
+            Class::Oscilloscope => false,
         }
     }
 }
@@ -158,7 +169,7 @@ pub enum BuiltIn {
 
 /// Limits of the output.
 // @relation(SAF-001, scope=line)
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Limits {
     /// 60 V if not stated.
@@ -269,6 +280,12 @@ fn unique_instruments<'de, D: Deserializer<'de>>(
             let mut map = BTreeMap::<String, Instrument>::new();
             while let Some(name) = m.next_key_seed(NewName(&map))? {
                 let new: Instrument = m.next_value()?;
+                // Somebody could take them for a protection of its inputs.
+                if !new.class.has_output() && new.limits != Limits::default() {
+                    return Err(serde::de::Error::custom(format!(
+                        "\"{name}\" has no output, so it cannot have limits"
+                    )));
+                }
                 let same = |old: &Instrument| {
                     new.connection.is_some()
                         && (&old.driver, &old.connection) == (&new.driver, &new.connection)
@@ -688,6 +705,9 @@ mod tests {
             "instruments: {supply: {class: PowerSupply, driver: other}}",
             "instruments: {supply: {class: PowerSupply, driver: []}}",
             "instruments: {supply: {class: PowerSupply}}",
+            "instruments: {scope: {class: Oscilloscope, driver: simulated, limits: {voltage: 5 V}}}",
+            "instruments: {scope: {class: Oscilloscope, driver: simulated}}\n\
+             connections: {signal: [scope.CH5, dut.OUT]}",
             "instruments: {a: {class: PowerSupply, driver: [x], connection: {port: p}}, \
              b: {class: PowerSupply, driver: [x], connection: {port: p}}}",
             "instruments: [",

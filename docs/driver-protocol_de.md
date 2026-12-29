@@ -58,6 +58,11 @@ Der Dienst hängt ein weiteres Argument an:
 3. Der Dienst liest das Gerät etwa 10-mal pro Sekunde. Der Treiber beantwortet
    jede Anfrage innerhalb von 1 Sekunde. Sonst gilt er als ausgefallen.
 
+Die Klasse `Oscilloscope` bekommt nur `Read`, das fragt, ob das Gerät noch
+antwortet, und `Capture`. Eine Aufnahme darf 6 Sekunden länger dauern als die
+Wartezeit auf den Trigger. Ein Oszilloskop hat keinen Ausgang: Die Regeln zum
+Abschalten gelten nicht, und der Dienst startet `switch-off` nicht.
+
 ## Regeln für jeden Treiber
 
 - **Lebenszeichen:** Kommt für die Zeit aus `Welcome` keine Nachricht an,
@@ -79,7 +84,8 @@ zeigen, wie Du damit einen Treiber schreibst:
 - Python: [`drivers/python`](../drivers/python/README_de.md), mit dem Treiber
   für das FNIRSI DPS-150 als Beispiel
 - Rust: [`core/src/driver.rs`](../core/src/driver.rs), mit
-  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel
+  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel. Für ein Oszilloskop
+  siehe [`drivers/hantek-6254bc`](../drivers/hantek-6254bc/README_de.md)
 
 ## Fehler simulieren
 

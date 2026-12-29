@@ -1,0 +1,13 @@
+[package]
+name = "denlab-hantek-6254bc"
+version = "0.0.0"
+edition = "2021"
+description = "DenLab driver for the oscilloscope Hantek 6254BC"
+license = "MIT"
+publish = false
+
+[dependencies]
+denlab-core = { path = "../../core" }
+hantek6xx4-lib = "0.2"
+# Only to find the USB slot. The library already uses it.
+rusb = "0.9"

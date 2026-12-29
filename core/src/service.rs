@@ -21,6 +21,7 @@ use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
 use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
+use crate::capture::{Capture, Waveforms};
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
@@ -44,6 +45,8 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(200);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 /// Starting a driver and connecting to the instrument.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Capturing and sending the samples, in addition to the wait for the trigger.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(6);
 /// Time until a lost instrument is tried again.
 const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -113,7 +116,7 @@ pub struct InstrumentView {
     pub error: Option<String>,
     pub info: Option<Info>,
     pub limits: LimitsView,
-    /// `null` if the state is unknown.
+    /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
 }
@@ -161,6 +164,11 @@ pub struct State {
     pub(crate) time_ns: u64,
 }
 
+fn time_text(time_ns: u64) -> String {
+    let time = UNIX_EPOCH + Duration::from_nanos(time_ns);
+    humantime::format_rfc3339_millis(time).to_string()
+}
+
 impl State {
     fn new(state: &pb::PowerSupplyState, time_ns: u64) -> Self {
         let regulation = match state.regulation() {
@@ -176,9 +184,8 @@ impl State {
             pb::Protection::OverTemperature => Some("OTP"),
             pb::Protection::Other => Some("other"),
         };
-        let time = UNIX_EPOCH + Duration::from_nanos(time_ns);
         Self {
-            time: humantime::format_rfc3339_millis(time).to_string(),
+            time: time_text(time_ns),
             output_on: state.output_on,
             set_volt: state.set_volt,
             set_ampere: state.set_ampere,
@@ -293,6 +300,10 @@ struct Process {
 }
 
 impl Instrument {
+    fn has_output(&self) -> bool {
+        self.config.class.has_output()
+    }
+
     fn token(&self) -> Option<String> {
         self.token.lock().unwrap().clone()
     }
@@ -711,9 +722,15 @@ impl Service {
     async fn measure(&self, instrument: &Instrument, token: &str) -> String {
         loop {
             let started = Instant::now();
+            // A capture can take longer than an answer may take.
+            let capturing = match instrument.has_output() {
+                true => None,
+                false => Some(instrument.commands.lock().await),
+            };
             if let Err(error) = self.read(instrument, token).await {
                 return error;
             }
+            drop(capturing);
             sleep(MEASURING.saturating_sub(started.elapsed())).await;
         }
     }
@@ -732,6 +749,7 @@ impl Service {
                 instrument.store(state.clone());
                 Ok(Some(state))
             }
+            Some(Answer::Oscilloscope(_)) => Ok(None),
             Some(Answer::Failed(failed)) if !failed.connection_lost => Ok(None),
             Some(Answer::Failed(failed)) => Err(failed.reason),
             _ => Err("the driver gave a wrong answer".into()),
@@ -793,16 +811,19 @@ impl Service {
         self.player.abort(&message);
         let mut others = JoinSet::new();
         for other in self.instruments.values() {
-            if !Arc::ptr_eq(other, instrument) {
+            if !Arc::ptr_eq(other, instrument) && other.has_output() {
                 let (service, other) = (self.clone(), other.clone());
                 others.spawn(async move { service.switch_off(&other).await });
             }
         }
-        let result = match self.force_off(instrument, Some(token)).await {
-            Ok(()) => "the output was switched off".to_string(),
-            Err(error) => format!("the output may still be on: {error}"),
-        };
-        instrument.disconnected(Connection::Lost, format!("{reason}; {result}"));
+        let result = self.force_off(instrument, Some(token)).await;
+        if instrument.has_output() {
+            let result = match result {
+                Ok(()) => "the output was switched off".to_string(),
+                Err(error) => format!("the output may still be on: {error}"),
+            };
+            instrument.disconnected(Connection::Lost, format!("{reason}; {result}"));
+        }
         while let Some(result) = others.join_next().await {
             if let Ok(result) = result {
                 let message = format!("switched off with {}: {}", instrument.name, result.detail);
@@ -811,7 +832,8 @@ impl Service {
         }
     }
 
-    /// Ends the driver and starts its switch-off function.
+    /// Ends the driver and starts its switch-off function, if the instrument
+    /// has an output.
     ///
     /// @relation(SAF-010, scope=function)
     async fn force_off(
@@ -827,6 +849,9 @@ impl Service {
         }
         if let Some(mut child) = process.child.take() {
             child.kill().await.map_err(|e| e.to_string())?;
+        }
+        if !instrument.has_output() {
+            return Ok(());
         }
         let run = async {
             let mut child = self
@@ -906,7 +931,8 @@ impl Service {
         self.player.abort(reason);
         let mut results = loop {
             let mut running = JoinSet::new();
-            for instrument in self.instruments.values() {
+            let outputs = self.instruments.values().filter(|i| i.has_output());
+            for instrument in outputs {
                 let (service, instrument) = (self.clone(), instrument.clone());
                 running.spawn(async move { service.switch_off(&instrument).await });
             }
@@ -1015,6 +1041,42 @@ impl Service {
         })
     }
 
+    /// An instrument whose output can be set and switched.
+    fn supply(&self, name: &str) -> Result<&Arc<Instrument>> {
+        let instrument = self.instrument(name)?;
+        match instrument.config.class {
+            Class::PowerSupply => Ok(instrument),
+            Class::Oscilloscope => Err(rejected(format!(
+                "{name} is an oscilloscope, use \"denlab capture {name}\""
+            ))),
+        }
+    }
+
+    /// Captures signals with an oscilloscope.
+    ///
+    /// @relation(INS-025, scope=function)
+    pub async fn capture(&self, name: &str, settings: &Capture) -> Result<Waveforms> {
+        let instrument = self.instrument(name)?;
+        if instrument.config.class != Class::Oscilloscope {
+            return Err(rejected(format!("{name} is not an oscilloscope")));
+        }
+        settings.check().map_err(rejected)?;
+        let _command = instrument.commands.lock().await;
+        let token = self.ready(instrument).await?;
+        let request = Request::Capture(settings.into());
+        let limit = settings.waits() + CAPTURE_TIMEOUT;
+        let answer = self.request(&token, request, limit).await;
+        let answer = answer.map_err(not_carried_out)?;
+        let time = time_text(answer.service_time_ns);
+        match answer.body {
+            Some(Answer::Waveforms(waveforms)) => {
+                Waveforms::new(name, time, settings, waveforms).map_err(not_carried_out)
+            }
+            Some(Answer::Failed(failed)) => Err(not_carried_out(failed.reason)),
+            _ => Err(not_carried_out("the driver gave a wrong answer")),
+        }
+    }
+
     /// Waits while the driver of an instrument is starting.
     async fn settle(&self, instrument: &Instrument) -> InstrumentView {
         let deadline = Instant::now() + 2 * CONNECT_TIMEOUT;
@@ -1022,7 +1084,7 @@ impl Service {
             let view = instrument.view();
             let waiting = match view.connection {
                 Connection::Connecting => true,
-                Connection::Connected => view.state.is_none(),
+                Connection::Connected => view.class.has_output() && view.state.is_none(),
                 Connection::Lost | Connection::Rejected => false,
             };
             if !waiting || Instant::now() > deadline {
@@ -1091,7 +1153,7 @@ impl Service {
 
     /// Reads the instrument now.
     pub async fn read_now(&self, name: &str) -> Result<InstrumentView> {
-        let instrument = self.instrument(name)?;
+        let instrument = self.supply(name)?;
         let token = self.ready(instrument).await?;
         self.command_to(instrument, &token, Request::Read(pb::Read {}))
             .await
@@ -1106,7 +1168,7 @@ impl Service {
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
-        let instrument = self.instrument(name)?;
+        let instrument = self.supply(name)?;
         let work = self.set_values(instrument, User::Client, volt, ampere);
         self.recorded(instrument, Action::Set, (volt, ampere), work)
             .await
@@ -1200,7 +1262,7 @@ impl Service {
     ///
     /// @relation(SAF-001, SAF-003, INS-016, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
-        let instrument = self.instrument(name)?;
+        let instrument = self.supply(name)?;
         let switched_off = instrument.switched_off.load(Ordering::SeqCst);
         let work = self.switch_on_now(instrument, User::Client, switched_off);
         self.recorded(instrument, Action::On, (None, None), work)
@@ -1310,7 +1372,7 @@ impl Service {
     }
 
     pub async fn switch_off_one(&self, name: &str) -> Result<InstrumentView> {
-        let instrument = self.instrument(name)?;
+        let instrument = self.supply(name)?;
         let abort = || {
             if self.player.uses(name) {
                 self.player.abort(&format!("{name} was switched off"));
@@ -1330,7 +1392,7 @@ impl Service {
     ///
     /// @relation(INS-012, scope=function)
     pub async fn release(&self, name: &str) -> Result<InstrumentView> {
-        let instrument = self.instrument(name)?;
+        let instrument = self.supply(name)?;
         let work = async {
             let _command = instrument.commands.lock().await;
             self.may_change(instrument, User::Client)?;

@@ -70,7 +70,7 @@ export function Bench(props: {
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
   const plan = useMemo(
-    () => layout(names.split(" ").map((name) => ({ name })), setup),
+    () => layout(names.split(" ").filter(Boolean).map((name) => ({ name })), setup),
     [names, setup],
   );
   const part = (name: string) => instruments.find((i) => i.name === name)!;

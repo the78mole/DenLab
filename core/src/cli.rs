@@ -15,12 +15,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
 use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
 use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView};
 use crate::session;
-use crate::setup::{self, Class, SetupFile};
+use crate::setup::{self, SetupFile};
 use crate::test_file::{self, Test};
 use crate::units::{Ampere, Second, Volt, Watt};
 
@@ -118,6 +119,8 @@ enum Command {
     /// This is NO emergency stop. It needs a working computer, connection and
     /// instrument, and does not replace protection in hardware.
     AllOff,
+    /// Capture signals with an oscilloscope
+    Capture(CaptureArgs),
     /// Unlock the controls on the instrument
     Release { instrument: String },
     /// Record the measurements of all instruments and what is done
@@ -137,6 +140,52 @@ enum Command {
         #[arg(value_parser = ["run", "switch-off", "check"])]
         mode: String,
     },
+}
+
+#[derive(Args)]
+struct CaptureArgs {
+    instrument: String,
+    /// Channel, with its scale per division if it is not 1 V, such as
+    /// "2=500 mV". Can be stated several times.
+    #[arg(long = "channel", required = true, value_name = "NUMBER[=SCALE]",
+          value_parser = capture::parse_channel)]
+    channels: Vec<Channel>,
+    /// Time per division, such as "500 us"
+    #[arg(long, value_parser = capture::parse_time)]
+    time: f64,
+    /// Wait until the signal crosses this level, such as "1.5 V". Otherwise,
+    /// the capture starts at once.
+    #[arg(long, value_name = "LEVEL", allow_hyphen_values = true,
+          value_parser = capture::parse_level)]
+    trigger: Option<f64>,
+    /// Channel for the trigger, otherwise the first one
+    #[arg(long, value_name = "NUMBER", requires = "trigger")]
+    trigger_channel: Option<u32>,
+    /// Trigger on the falling edge
+    #[arg(long, requires = "trigger")]
+    falling: bool,
+    /// Longest time to wait for the trigger, up to "10 s" [default: 2 s]
+    #[arg(long, requires = "trigger", value_parser = capture::parse_time)]
+    timeout: Option<f64>,
+    /// New file for the samples, as JSON if its name ends with .json,
+    /// otherwise as CSV
+    #[arg(long, short, value_name = "FILE")]
+    output: Option<PathBuf>,
+}
+
+impl CaptureArgs {
+    fn settings(&self) -> Capture {
+        Capture {
+            channels: self.channels.clone(),
+            second_per_div: self.time,
+            trigger: self.trigger.map(|volt| Trigger {
+                channel: self.trigger_channel.unwrap_or(self.channels[0].number),
+                volt,
+                falling: self.falling,
+                timeout_second: self.timeout.unwrap_or(capture::default_timeout()),
+            }),
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -200,7 +249,7 @@ pub fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Command::Driver { name, mode } = &cli.command {
         return match name.as_str() {
-            "simulated" => crate::driver::main::<crate::mock::Simulated>(Class::PowerSupply, mode),
+            "simulated" => crate::mock::main(mode),
             _ => {
                 eprintln!("There is no driver \"{name}\"");
                 ExitCode::from(Exit::Usage as u8)
@@ -300,11 +349,39 @@ fn run(cli: &Cli) -> Result<()> {
             client.ensure(options)?;
             show_instrument(options, &client.post(&address(instrument, "/off"))?);
         }
+        Command::Capture(arguments) => {
+            client.ensure(options)?;
+            capture(options, &client, arguments)?;
+        }
         Command::Release { instrument } => {
             client.ensure(options)?;
             show_instrument(options, &client.post(&address(instrument, "/release"))?);
         }
     }
+    Ok(())
+}
+
+/// Shows a summary, or writes all samples to a file.
+///
+/// @relation(INS-025, scope=function)
+fn capture(options: &Options, client: &Client, arguments: &CaptureArgs) -> Result<()> {
+    let address = address(&arguments.instrument, "/capture");
+    let output = arguments.output.as_deref();
+    if let Some(path) = output.filter(|path| path.exists()) {
+        let message = format!("{} already exists", path.display());
+        return Err(Failure::new(Exit::Other, message));
+    }
+    let waveforms: Waveforms = client.send(&address, &arguments.settings())?;
+    if let Some(path) = output {
+        let mut text = Vec::new();
+        match is_json(path) {
+            true => serde_json::to_writer(&mut text, &waveforms).map_err(std::io::Error::from),
+            false => waveforms.write_csv(&mut text),
+        }
+        .and_then(|()| File::create_new(path)?.write_all(&text))
+        .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?;
+    }
+    show(options, &waveforms, || print_waveforms(&waveforms));
     Ok(())
 }
 
@@ -943,6 +1020,9 @@ fn print_instrument(view: &InstrumentView) {
             );
         }
     }
+    if !view.class.has_output() {
+        return;
+    }
     let limits = &view.limits;
     print!("  Limits:   {}", Volt(limits.volt));
     if let Some(ampere) = limits.ampere {
@@ -957,6 +1037,25 @@ fn print_instrument(view: &InstrumentView) {
     }
     for warning in &view.warnings {
         println!("  WARNING:  {warning}");
+    }
+}
+
+fn print_waveforms(waveforms: &Waveforms) {
+    let samples = waveforms.channels[0].volt.len();
+    println!(
+        "{}: {samples} samples, one every {:.6e} s",
+        waveforms.instrument, waveforms.sample_interval_second
+    );
+    for channel in &waveforms.channels {
+        let lowest = channel.volt.iter().copied().fold(f32::MAX, f32::min);
+        let highest = channel.volt.iter().copied().fold(f32::MIN, f32::max);
+        println!(
+            "  Channel {}: {lowest:.4} V to {highest:.4} V",
+            channel.number
+        );
+        if channel.clipped {
+            println!("  WARNING:  the signal is outside the range, choose a larger scale");
+        }
     }
 }
 

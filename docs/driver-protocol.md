@@ -55,6 +55,11 @@ The service adds one more argument:
 3. The service reads the instrument about 10 times per second. The driver
    answers every request, within 1 second. Otherwise it counts as failed.
 
+The class `Oscilloscope` only gets `Read`, which asks whether the instrument still
+answers, and `Capture`. A capture may take 6 seconds longer than the time to wait
+for the trigger. An oscilloscope has no output: the rules about switching off do
+not apply, and the service does not start `switch-off`.
+
 ## Rules for every driver
 
 - **Sign of life:** if no message arrives for the time in `Welcome`, the driver
@@ -75,7 +80,8 @@ to write a driver with them:
 - Python: [`drivers/python`](../drivers/python/README.md), with the driver for
   the FNIRSI DPS-150 as example
 - Rust: [`core/src/driver.rs`](../core/src/driver.rs), with
-  [`core/src/mock.rs`](../core/src/mock.rs) as example
+  [`core/src/mock.rs`](../core/src/mock.rs) as example. For an oscilloscope, see
+  [`drivers/hantek-6254bc`](../drivers/hantek-6254bc/README.md)
 
 ## Simulate errors
 

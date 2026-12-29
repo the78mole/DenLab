@@ -33,6 +33,7 @@ denlab stop
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | stellt einen oder beide Werte ein |
 | `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
 | `denlab all-off` | schaltet alle Ausgänge des Aufbaus ab |
+| `denlab capture NAME --channel 1 --time "500 us"` | [zeichnet Signale](#oszilloskop) mit einem Oszilloskop auf |
 | `denlab release NAME` | gibt die Bedienung am Gerät frei |
 | `denlab record start`, `denlab record stop` | startet und beendet eine [Aufzeichnung](#aufzeichnungen) aller Geräte |
 | `denlab record list` | zeigt alle Aufzeichnungen |
@@ -120,6 +121,33 @@ Läuft ein Test, auch einer von der Kommandozeile, zeigt ihn jede Ansicht mit
 **Stop test**. Sein Ergebnis bleibt, bis es geschlossen wird:
 
 ![Ergebnis eines Tests in der Simulation über dem Prüfplatz](images/test-result.png)
+
+## Oszilloskop
+
+Ein Gerät der Klasse `Oscilloscope` zeichnet Signale auf:
+
+```sh
+denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger "1.5 V" -o capture.csv
+```
+
+- `--channel` kann mehrfach vorkommen. Die Skala ist die Spannung pro
+  Skalenteil, ohne Angabe 1 V. `--time` ist die Zeit pro Skalenteil. Der Treiber
+  lehnt Werte ab, die das Gerät nicht hat.
+- Mit `--trigger` beginnt die Aufnahme, wenn das Signal diesen Pegel mit
+  steigender Flanke kreuzt, mit `--falling` mit fallender. `--trigger-channel`
+  wählt einen anderen Kanal als den ersten. Ohne Trigger innerhalb von 2 s, oder
+  innerhalb von `--timeout` bis 10 s, schlägt der Befehl fehl.
+- `-o` schreibt alle Abtastwerte als CSV, oder als JSON, wenn der Name mit
+  `.json` endet. In CSV zählt die Zeit ab dem Trigger. Eine vorhandene Datei wird
+  nicht überschrieben.
+- Liegt ein Signal außerhalb des Bereichs, erscheint eine Warnung, und in JSON
+  `clipped`.
+- Die Spannungen sind die am Eingang des Oszilloskops. Bei einem 10:1-Tastkopf
+  müssen sie mit 10 multipliziert werden.
+
+Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich. Sie
+ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
+zeigt nur, ob das Oszilloskop verbunden ist.
 
 ## Aufzeichnungen
 
@@ -209,12 +237,24 @@ connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüs
   ground: [supply.-, dut.GND]
 ```
 
-Ein Netzgerät hat die Anschlüsse `+` und `-`. Die Namen der Anschlüsse am
+Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Oszilloskop `CH1` bis `CH4`
+und `GND`. Der gezeichnete Prüfplatz zeigt ein Oszilloskop noch nicht. Die Namen der Anschlüsse am
 Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
 Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
 Anschluss gehört nur zu einem Netz.
 
 ![Prüfplatz mit einem Nadelbett zwischen zwei Netzgeräten und dem Prüfling](images/test-adapter.png)
+
+Ein Oszilloskop hat keinen Ausgang und kann deshalb keine Limits haben. Das
+simulierte sieht ein Rechtecksignal von 0 V bis 2 V, an Kanal 1 mit 1 kHz, an
+Kanal 2 mit 2 kHz und so weiter:
+
+```yaml
+instruments:
+  scope:
+    class: Oscilloscope
+    driver: simulated   # oder ein Befehl, siehe drivers/hantek-6254bc
+```
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
 `driver: [denlab-fnirsi-dps-150]` (siehe
@@ -370,6 +410,7 @@ in Volt, Ampere und Watt.
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
+| `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` auch mit `falling` und `timeout_second` |
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
 | `POST /api/v1/recordings/start`, `/stop` | wie die Befehle |
 | `GET /api/v1/recordings/ID/csv`, `/json` | eine Aufzeichnung als Datei |
