@@ -392,6 +392,7 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
 
 @dataclass
 class Job:
+    t = 0.0
     #: Number of the request, None if the driver itself waits for it.
     id: int | None
     name: str
@@ -471,6 +472,7 @@ class Runner:
         self.queue = Queue()
         driver.hurry = self.queue.off_is_waiting
         self.connected = False
+        self.t = 0.0
         #: Own time of the most exact message, and by how much the clock of the
         #: service is ahead then, in ns (ARCH-011).
         self.clock = (0, 0)
@@ -569,7 +571,10 @@ class Runner:
             job = self.queue.next()
             at = None
             try:
+                t0 = time.monotonic()
                 states = carry_out(self.driver, job.name, job.request)
+                if job.name in ("switch_off", "set", "switch_on") or time.monotonic() - t0 > 0.03:
+                    self.log(f"TMP {job.name} {t0:.3f} waited {t0 - job.t:.3f} took {time.monotonic() - t0:.3f} sent-before {self.t:.3f}")
                 at = min(state.read_at for state in states.values())
                 body = self.states(states)
                 job.succeeded = True
@@ -616,6 +621,7 @@ class Runner:
             ready = dict(poller.poll(remaining * 1000 + 1))
             if self.answers in ready:
                 self.service.send(self.answers.recv())
+                self.t = time.monotonic()
             if self.service not in ready:
                 continue
             message = pb.ToDriver.FromString(self.service.recv())
@@ -633,6 +639,7 @@ class Runner:
                 return 0
             elif name is not None and name != "heartbeat":
                 job = Job(message.id, name, getattr(message, name))
+                job.t = last_message
                 for replaced in self.queue.add(job):
                     error = Refused("replaced by switching off")
                     self.service.send(self.message(replaced, **self.failed(error)))
