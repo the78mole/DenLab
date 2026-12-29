@@ -45,6 +45,8 @@ Gut zu wissen:
   ab, als das Gerät nach eigener Angabe erreichen kann. Mit einer
   USB-C-Versorgung von 20 V sind das etwa 19,8 V. Beim Bearbeiten eines Tests
   prüft der Treiber nur 30 V und 5,1 A, weil er dann nicht das Gerät fragt.
+- DenLab lehnt Sollwerte ab, die zusammen mehr als 150 W zulassen, etwa 30 V und
+  5,1 A. Das Gerät würde bei dieser Leistung abschalten.
 - Das Protokoll stammt aus
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.

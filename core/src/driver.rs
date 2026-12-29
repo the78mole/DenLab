@@ -88,6 +88,14 @@ pub trait PowerSupply: Sized + Send + 'static {
         Ok(())
     }
 
+    /// Ratings of the model, as far as they are known without the instrument.
+    /// `connect` can state others for the actual instrument.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn ratings(_config: &Config) -> Option<pb::Ratings> {
+        None
+    }
+
     /// Opens the connection. This must not change anything on the instrument.
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
     fn read(&mut self) -> Outcome<pb::PowerSupplyState>;
@@ -339,6 +347,7 @@ async fn run<T: PowerSupply>(
             protocol_version: pb::VERSION,
             instrument_class: class.to_string(),
             checks_values: T::CHECKS_VALUES,
+            ratings: T::ratings(&config),
         })),
     };
     socket.send(hello.encode_to_vec().into()).await?;

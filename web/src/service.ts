@@ -37,6 +37,14 @@ export interface Instrument {
     output_stays_on: boolean;
   } | null;
   limits: { volt: number; ampere: number | null; watt: number | null };
+  /** What it can do, `Ratings` in `core/src/ratings.rs`. `null`: unknown. */
+  ratings: {
+    min_volt: number | null;
+    max_volt: number | null;
+    max_ampere: number | null;
+    max_watt: number | null;
+    limits_power: boolean;
+  } | null;
   state: SupplyState | null;
   warnings: string[];
 }

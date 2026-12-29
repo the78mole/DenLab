@@ -21,7 +21,7 @@ from dataclasses import replace
 from typing import Any
 
 from denlab_drivers import driver
-from denlab_drivers.driver import Info, Lost, Refused, State
+from denlab_drivers.driver import Info, Lost, Ratings, Refused, State
 
 TO_INSTRUMENT, FROM_INSTRUMENT = 0xF1, 0xF0
 GET, SET, SESSION = 0xA1, 0xB1, 0xC1
@@ -32,8 +32,10 @@ OUTPUT, MODEL, EVERYTHING = 0xDB, 0xDE, 0xFF
 
 #: Highest set values in volts and amperes.
 HIGHEST_SET = (30.0, 5.1)
+#: Highest power in watts. More trips OPP, so the instrument does not limit it.
+HIGHEST_POWER = 150.0
 #: Highest thresholds of the instrument for OVP, OCP and OPP.
-HIGHEST_PROTECTION = (30.0, 5.1, 150.0)
+HIGHEST_PROTECTION = (30.0, 5.1, HIGHEST_POWER)
 PROTECTIONS = (None, "OVP", "OCP", "OPP", "OTP", "LVP", "REP")
 
 #: The answer usually comes after 20 ms. Sometimes there is none.
@@ -93,6 +95,9 @@ class Dps150(driver.PowerSupply):
         self._last: State | None = None
         #: Highest set values that the instrument reports at the moment.
         self._highest: tuple[float, float] | None = None
+
+    def ratings(self) -> Ratings:
+        return Ratings(0.0, *HIGHEST_SET, HIGHEST_POWER)
 
     def check(self, volt: float | None, ampere: float | None) -> None:
         self._check(volt, ampere, HIGHEST_SET, "of the instrument")

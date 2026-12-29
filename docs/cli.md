@@ -184,6 +184,10 @@ instruments:
       power: 10 W     # no limit if not stated
     simulation:       # only for the driver "simulated"
       load: 10 Ohm
+      ratings:        # what the instrument can do, unknown if not stated
+        voltage: 30 V
+        current: 5 A
+        power: 100 W
 ```
 
 All other parts are optional. They describe what is connected, and the web UI
@@ -221,7 +225,9 @@ instrument to use, with exactly one of these:
 ```
 
 The power is checked as set voltage times set current, the highest power that
-the values allow. A changed file applies after `denlab stop`.
+the values allow. A driver can state the ratings of its instrument, which
+`denlab status` shows. DenLab then also rejects set values outside of them,
+even if the limits in the setup are higher. A changed file applies after `denlab stop`.
 
 ## Test file
 

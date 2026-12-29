@@ -301,15 +301,13 @@ impl Test {
                 let all = values.entry(instrument).or_default();
                 let (mut last, mut before) = (0.0, None);
                 for event in &signal.events {
-                    for part in 1..=PARTS {
-                        let at = match part {
-                            // Calculated, it could be just before the event.
-                            PARTS => event.at,
-                            _ => {
-                                let part = part as f64 / PARTS as f64;
-                                Second(last + (event.at.0 - last) * part)
-                            }
-                        };
+                    let part = |part| last + (event.at.0 - last) * part as f64 / PARTS as f64;
+                    let mut times: Vec<f64> = (1..PARTS).map(part).collect();
+                    times.extend(signal.power_peak(last, event.at.0));
+                    times.sort_by(f64::total_cmp);
+                    // Calculated, it could be just before the event.
+                    times.push(event.at.0);
+                    for at in times.into_iter().map(Second) {
                         let Settings { volt, ampere, .. } = signal.settings(at.0);
                         if before.replace((volt, ampere)) != Some((volt, ampere)) {
                             let place =
@@ -537,18 +535,22 @@ impl Signal {
             };
             let end = self.settings_before(next);
             check(next, end.volt, end.ampere)?;
-            if let (Some(v), Some(a), Some(v_end), Some(a_end)) =
-                (start.volt, start.ampere, end.volt, end.ampere)
-            {
-                let (dv, da) = (v_end - v, a_end - a);
-                let peak = -(v * da + a * dv) / (2.0 * dv * da);
-                if dv * da < 0.0 && (0.0..1.0).contains(&peak) {
-                    let time = at + peak * (next - at);
-                    check(time, Some(v + peak * dv), Some(a + peak * da))?;
-                }
+            if let Some(time) = self.power_peak(at, next) {
+                let peak = self.settings(time);
+                check(time, peak.volt, peak.ampere)?;
             }
         }
         Ok(())
+    }
+
+    /// When the power is highest between two events, if that is not at one of
+    /// them.
+    fn power_peak(&self, at: f64, next: f64) -> Option<f64> {
+        let (start, end) = (self.settings(at), self.settings_before(next));
+        let (v, a) = (start.volt?, start.ampere?);
+        let (dv, da) = (end.volt? - v, end.ampere? - a);
+        let peak = -(v * da + a * dv) / (2.0 * dv * da);
+        (dv * da < 0.0 && peak > 0.0 && peak < 1.0).then_some(at + peak * (next - at))
     }
 
     /// What applies at a time in seconds.
