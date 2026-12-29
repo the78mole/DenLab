@@ -24,6 +24,8 @@ PROTOCOL_VERSION = 1
 #: Version of a driver whose outputs have names. A service that only knows the
 #: first one then rejects the driver.
 PROTOCOL_VERSION_OUTPUTS = 2
+#: Version of a driver with outputs that DenLab cannot switch.
+PROTOCOL_VERSION_SWITCHING = 3
 EXIT_REJECTED = 3
 
 #: Seconds until the service has answered the greeting.
@@ -74,6 +76,9 @@ class Ratings:
     #: ``fixed_ampere`` is stated (SAF-019).
     has_ocp: bool = False
     has_opp: bool = False
+    #: DenLab cannot switch the output, so it may always be on (SAF-018). This
+    #: must be in the ratings of the model. ``switch_all_off`` leaves it out.
+    unswitchable: bool = False
 
 
 @dataclass
@@ -249,8 +254,8 @@ class PowerSupplies:
         raise NotImplementedError
 
     def switch_all_off(self) -> None:
-        """Switches off all outputs, also those that the setup does not use. If
-        one fails, it must still try the others.
+        """Switches off all outputs that can be switched, also those that the
+        setup does not use. If one fails, it must still try the others.
 
         @relation(SAF-016, scope=function)
         """
@@ -305,7 +310,8 @@ class Single(PowerSupplies):
         self.driver.switch(on)
 
     def switch_all_off(self) -> None:
-        self.driver.switch(False)
+        if not unswitchable(self.outputs()):
+            self.driver.switch(False)
 
     def release(self) -> None:
         self.driver.release()
@@ -419,6 +425,14 @@ class Queue:
     def off_is_waiting(self) -> bool:
         with self._changed:
             return any(job.name == "switch_off" for job in self._jobs)
+
+
+def unswitchable(outputs: dict[str, Ratings | None]) -> set[str]:
+    """Names of the outputs that DenLab cannot switch.
+
+    @relation(SAF-018, scope=function)
+    """
+    return {name for name, ratings in outputs.items() if ratings is not None and ratings.unswitchable}
 
 
 def known(value: float | None) -> float:
@@ -569,6 +583,8 @@ class Runner:
         else:
             hello.protocol_version = PROTOCOL_VERSION_OUTPUTS
             hello.outputs.extend(self.outputs(outputs))
+        if unswitchable(outputs):
+            hello.protocol_version = PROTOCOL_VERSION_SWITCHING
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)
@@ -633,7 +649,8 @@ def switch_off(driver_class: DriverClass, config: Config) -> str | None:
         driver = create(driver_class, config)
         driver.connect()
         driver.switch_all_off()
-        on = [name for name, state in driver.read().items() if state.output_on]
+        stay_on = unswitchable(driver.outputs())
+        on = [name for name, state in driver.read().items() if state.output_on and name not in stay_on]
         return f"the output {on[0]}".rstrip() + " is still on" if on else None
     except (Refused, Lost) as error:
         return str(error)

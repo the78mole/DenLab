@@ -158,6 +158,7 @@ impl Channel {
         if ratings.fixed_current {
             output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
         }
+        output.output_on |= ratings.not_switchable;
         Ok(output)
     }
 
@@ -248,6 +249,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         unmeasured_ampere: ratings.not_measured,
         has_ocp: !ratings.without_thresholds,
         has_opp: !ratings.without_thresholds,
+        unswitchable: ratings.not_switchable,
     }
 }
 
@@ -342,6 +344,9 @@ impl PowerSupplies for Simulated {
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {
+        if self.channel(output)?.ratings.not_switchable {
+            return Err(Failure::Refused("this output cannot be switched".into()));
+        }
         self.change(output, |output| {
             output.output_on = on;
             if on {
@@ -355,7 +360,9 @@ impl PowerSupplies for Simulated {
         self.access()?;
         let off = |channel: &Channel| channel.change(|output| output.output_on = false);
         // Every one, also if another one fails.
-        let results: Vec<_> = self.channels.iter().map(off).collect();
+        let switchable = |channel: &&Channel| !channel.ratings.not_switchable;
+        let channels = self.channels.iter().filter(switchable);
+        let results: Vec<_> = channels.map(off).collect();
         results.into_iter().collect()
     }
 

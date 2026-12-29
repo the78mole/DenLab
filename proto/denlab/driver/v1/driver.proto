@@ -51,8 +51,9 @@ message ToService {
 
 // First message of a driver.
 message Hello {
-  // 2 if the outputs have names, otherwise 1. A service that only knows version
-  // 1 then rejects the driver, instead of ignoring the names.
+  // 3 if DenLab cannot switch one of the outputs, otherwise 2 if the outputs
+  // have names, otherwise 1. A service that does not know this version then
+  // rejects the driver, instead of ignoring what it does not know.
   uint32 protocol_version = 1;
   // Name of the instrument class, such as "PowerSupply".
   string instrument_class = 2;
@@ -100,6 +101,10 @@ message Ratings {
   // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
   bool has_ocp = 11;
   bool has_opp = 12;
+  // DenLab cannot switch the output, so it may always be on (SAF-018). The
+  // driver leaves it out when it switches off. Only with protocol version 3, and
+  // it must already be stated in Hello.
+  bool unswitchable = 13;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -175,8 +180,8 @@ message SwitchOn {
 // Has priority: the driver answers all requests that are still waiting with
 // Failed and then switches off.
 message SwitchOff {
-  // Empty: all outputs of the instrument, also those that the setup does not
-  // use (SAF-016). With a name, only this output. Then only the requests Set
+  // Empty: all outputs of the instrument that can be switched, also those that
+  // the setup does not use (SAF-016). With a name, only this output. Then only the requests Set
   // and SwitchOn for the same output are answered with Failed.
   string output = 1;
 }

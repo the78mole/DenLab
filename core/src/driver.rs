@@ -156,8 +156,8 @@ pub trait PowerSupplies: Sized + Send + 'static {
         watt: Option<f64>,
     ) -> Outcome<()>;
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
-    /// Switches off all outputs, also those that the setup does not use. If one
-    /// fails, it must still try the others.
+    /// Switches off all outputs that can be switched, also those that the setup
+    /// does not use. If one fails, it must still try the others.
     ///
     /// @relation(SAF-016, scope=function)
     fn switch_all_off(&mut self) -> Outcome<()>;
@@ -291,14 +291,15 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
 fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
+    let mut outputs = T::outputs(config);
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.to_string(),
         checks_values: T::CHECKS_VALUES,
         ..Default::default()
     };
-    let mut outputs = T::outputs(config);
-    match &outputs[..] {
+    let all_switchable = !outputs.iter().any(is_unswitchable);
+    let mut hello = match &outputs[..] {
         [output] if output.name.is_empty() => pb::Hello {
             ratings: outputs.remove(0).ratings,
             ..hello
@@ -308,7 +309,17 @@ fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
             outputs,
             ..hello
         },
+    };
+    if !all_switchable {
+        hello.protocol_version = pb::VERSION_SWITCHING;
     }
+    hello
+}
+
+/// @relation(SAF-018, scope=function)
+fn is_unswitchable(output: &pb::Output) -> bool {
+    let ratings = output.ratings.as_ref();
+    ratings.is_some_and(|ratings| ratings.unswitchable)
 }
 
 /// What the thread of the instrument has to do.
@@ -503,7 +514,15 @@ fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
 fn switch_off<T: PowerSupplies>(config: &Config) -> Outcome<()> {
     let (mut device, _) = T::connect(config)?;
     device.switch_all_off()?;
-    match device.read()?.iter().find(|state| state.output_on) {
+    let mut outputs = T::outputs(config);
+    outputs.retain(is_unswitchable);
+    let can_be_off = |state: &&pb::PowerSupplyState| {
+        let mut unswitchable = outputs.iter();
+        !unswitchable.any(|output| output.name == state.output)
+    };
+    let states = device.read()?;
+    let mut states = states.iter().filter(can_be_off);
+    match states.find(|state| state.output_on) {
         Some(state) if state.output.is_empty() => {
             Err(Failure::Refused("the output is still on".into()))
         }

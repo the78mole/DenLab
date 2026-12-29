@@ -9,7 +9,7 @@ import {
   useLive,
   useServiceInfo,
   useSetup,
-  type OffResult,
+  type OffResults,
 } from "./service";
 import { DraftsContext, type Drafts } from "./supply";
 import { TestStatus } from "./TestRun";
@@ -113,7 +113,7 @@ export function App() {
 
 const DONE = "All outputs are off.";
 
-/** @relation(SAF-004, SAF-006, scope=function) */
+/** @relation(SAF-004, SAF-006, SAF-018, scope=function) */
 function AllOff({ someOn }: { someOn: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
   // Someone has switched an output on again.
@@ -128,15 +128,18 @@ function AllOff({ someOn }: { someOn: boolean }) {
   async function off() {
     setMessage(null);
     try {
-      const { outputs } = await post<{ outputs: OffResult[] }>("all-off");
+      const { outputs, not_switchable } = await post<OffResults>("all-off");
       const on = outputs.filter((output) => !output.off);
-      setMessage(
-        on.length === 0
-          ? DONE
-          : on
-              .map(({ name, detail }) => `${name} may still be on: ${detail}`)
-              .join("\n"),
-      );
+      const problems = [
+        ...on.map(({ name, detail }) => `${name} may still be on: ${detail}`),
+        ...not_switchable.map(
+          (name) => `DenLab cannot switch ${name}, which may still be on.`,
+        ),
+      ];
+      if (on.length === 0 && problems.length > 0) {
+        problems.unshift("All other outputs are off.");
+      }
+      setMessage(problems.length === 0 ? DONE : problems.join("\n"));
     } catch (reason) {
       const { message } = reason as Error;
       setMessage(`Outputs may still be on. ${message}`);

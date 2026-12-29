@@ -475,6 +475,14 @@ fn not_selected(
     })
 }
 
+/// Says that a test cannot use an output, if DenLab cannot switch it.
+///
+/// @relation(SAF-018, scope=function)
+fn not_switchable(name: &str, ratings: &Ratings) -> Option<String> {
+    let problem = "DenLab cannot switch this output, so a test cannot use it";
+    ratings.unswitchable.then(|| format!("{name}: {problem}"))
+}
+
 /// Says which expected value an instrument does not measure.
 ///
 /// @relation(INS-018, scope=function)
@@ -540,7 +548,8 @@ impl Service {
             // Also if the driver cannot check values itself.
             problem = problem.or_else(|| {
                 let ratings = ratings?;
-                outside_ratings(name, &places, &ratings)
+                not_switchable(name, &ratings)
+                    .or_else(|| outside_ratings(name, &places, &ratings))
                     .or_else(|| not_measured(test, setup, name, &ratings))
             });
             let Some(reasons) = reasons else {
@@ -700,7 +709,11 @@ impl Service {
 
     /// An error if the instrument cannot be used by a test now.
     async fn free(&self, name: &str) -> Result<(), Error> {
-        let state = self.read_alone(name).await?.state;
+        let view = self.read_alone(name).await?;
+        if let Some(problem) = view.ratings.and_then(|r| not_switchable(name, &r)) {
+            return Err(rejected(problem));
+        }
+        let state = view.state;
         if state.is_none_or(|state| state.output_on) {
             return Err(rejected(format!(
                 "a test begins with outputs that are off, but {name} is on"

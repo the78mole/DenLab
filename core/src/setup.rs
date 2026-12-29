@@ -334,6 +334,8 @@ pub struct SimulatedRatings {
     pub not_measured: bool,
     /// The instrument has no thresholds for OCP and OPP.
     pub without_thresholds: bool,
+    /// The output is always on, because DenLab cannot switch it.
+    pub not_switchable: bool,
 }
 
 impl<'de> Deserialize<'de> for Driver {

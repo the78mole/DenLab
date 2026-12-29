@@ -215,7 +215,8 @@ def test_outputs_of_one_instrument(tmp_path):
     file.write_text(json.dumps(setup))
 
     def on():
-        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
+        outputs = two_outputs.load(state).items()
+        return [name for name, output in outputs if output["output_on"] and name != "always"]
 
     try:
         service = lab.start("serve")
@@ -231,9 +232,14 @@ def test_outputs_of_one_instrument(tmp_path):
         outputs = two_outputs.load(state)
         outputs["ch1"]["output_on"] = True
         two_outputs.store(state, outputs, suffix=".changed")
-        assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
+        warnings = lab.ok("measure", "supply.ch2")["warnings"]
+        assert "ch1 is on" in warnings[0]
+        # @relation(SAF-018, scope=line)
+        assert "always may be on: DenLab cannot switch it" in warnings[1]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
+        assert lab.ok("all-off")["not_switchable"] == ["supply.always"]
+        assert on() == []
         lab.ok("on", "supply.ch2")
         service.kill()
         service.wait()
@@ -265,7 +271,8 @@ def test_output_with_a_fixed_voltage(tmp_path):
         view = lab.ok("on", "supply.aux")
         values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
         assert values == [None, 2, None, None, None]
-        assert view["state"]["output_on"] and view["warnings"] == []
+        assert view["state"]["output_on"]
+        assert ["always may be on" in warning for warning in view["warnings"]] == [True]
         assert two_outputs.load(state)["aux"]["output_on"]
         # Nobody knows whether 5 V is selected.
         result = lab.run("set", "supply.aux", "--voltage", "5 V")

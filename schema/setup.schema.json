@@ -280,6 +280,11 @@
           "type": "boolean",
           "default": false
         },
+        "not_switchable": {
+          "description": "The output is always on, because DenLab cannot switch it.",
+          "type": "boolean",
+          "default": false
+        },
         "power": {
           "$ref": "#/$defs/Watt"
         },

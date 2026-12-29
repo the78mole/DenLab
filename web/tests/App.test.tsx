@@ -123,6 +123,7 @@ test("a fixed value cannot be entered, and possible ones are shown", () => {
     volts: [3.3, 5],
     fixed_volt: false,
     fixed_ampere: true,
+    unswitchable: false,
   };
   render(<App />);
   send(supply({ volt: null }, { ratings }));
@@ -305,6 +306,7 @@ test("all outputs off reports what may still be on", async () => {
         { name: "supply", off: true, detail: "driver" },
         { name: "second", off: false, detail: "no answer" },
       ],
+      not_switchable: [],
     });
   await click("All Outputs Off");
   expect(requests).toEqual([["POST /api/v1/all-off", null]]);
@@ -317,7 +319,7 @@ test("all outputs off reports what may still be on", async () => {
   );
 
   vi.useFakeTimers();
-  answer = () => Response.json({ outputs: [{ name: "supply", off: true }] });
+  answer = () => Response.json({ outputs: [{ name: "supply", off: true }], not_switchable: [] });
   await click("All Outputs Off");
   expect(status.textContent).toBe("All outputs are off.");
   // It is wrong as soon as someone switches an output on.
@@ -579,4 +581,27 @@ test("a running test can be stopped and its result is shown", async () => {
   expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);
   live({ id: 3 });
   result();
+});
+
+/** @relation(SAF-018, scope=function) */
+test("an output that cannot be switched is never shown as off", async () => {
+  const ratings = {
+    min_volt: 12,
+    max_volt: 12,
+    max_ampere: 1,
+    max_watt: null,
+    limits_power: false,
+    volts: [12],
+    fixed_volt: true,
+    fixed_ampere: true,
+    unswitchable: true,
+  };
+  render(<App />);
+  send(supply({ output_on: true }, { ratings }));
+  screen.getByText("may be on, DenLab cannot switch it");
+  expect(screen.queryByRole("button", { name: "On" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Off" })).toBeNull();
+  answer = () => Response.json({ outputs: [], not_switchable: ["supply"] });
+  await click("All Outputs Off");
+  screen.getByText(/All other outputs are off.*cannot switch supply/s);
 });
