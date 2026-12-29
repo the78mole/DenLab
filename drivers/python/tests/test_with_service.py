@@ -293,6 +293,32 @@ def test_output_with_a_fixed_voltage(tmp_path):
         lab.run("stop")
 
 
+def test_outputs_that_only_switch_together(tmp_path):
+    """@relation(SAF-017, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"left": {"limits": {"voltage": "20 V"}}, "right": {"limits": {"voltage": "5 V"}}}
+    setup["connections"] = {}
+    file.write_text(json.dumps(setup))
+
+    def on():
+        return [two_outputs.load(state)[name]["output_on"] for name in ("left", "right")]
+
+    try:
+        lab.ok("set", "supply.left", "--voltage", "6 V", "--current", "1 A")
+        lab.ok("set", "supply.right", "--voltage", "5 V", "--current", "1 A")
+        assert lab.ok("on", "supply.right")["state"]["volt"] == 5
+        assert on() == [True, True]
+        lab.ok("off", "supply.left")
+        assert on() == [False, False]
+    finally:
+        lab.run("stop")
+
+
 def test_released_controls(lab, instrument):
     """@relation(INS-012, scope=function)"""
     lab.switch_on()

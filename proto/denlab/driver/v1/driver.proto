@@ -54,7 +54,8 @@ message ToService {
 
 // First message of a driver.
 message Hello {
-  // 3 if DenLab cannot switch one of the outputs, otherwise 2 if the outputs
+  // 4 if some outputs only switch together, otherwise 3 if DenLab cannot switch
+  // one of the outputs, otherwise 2 if the outputs
   // have names, otherwise 1. A service that does not know this version then
   // rejects the driver, instead of ignoring what it does not know.
   uint32 protocol_version = 1;
@@ -108,6 +109,10 @@ message Ratings {
   // driver leaves it out when it switches off. Only with protocol version 3, and
   // it must already be stated in Hello.
   bool unswitchable = 13;
+  // Names of the outputs that the instrument only switches together with this
+  // one (SAF-017). Each of them states all others. Only with protocol version 4,
+  // and it must already be stated in Hello. Switching one of them switches all.
+  repeated string switched_with = 14;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -178,14 +183,20 @@ message SwitchOn {
   optional double ocp_ampere = 4;
   optional double opp_watt = 5;
   string output = 6;
+  // The same for the outputs that switch together with this one (SAF-017). The
+  // driver sets the thresholds of all and compares the values of all, before it
+  // switches on once.
+  repeated SwitchOn together = 7;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
 // Failed and then switches off.
 message SwitchOff {
   // Empty: all outputs of the instrument that can be switched, also those that
-  // the setup does not use (SAF-016). With a name, only this output. Then only the requests Set
-  // and SwitchOn for the same output are answered with Failed.
+  // the setup does not use (SAF-016). With a name, only this output and
+  // those that switch together with it. Then only the requests Set and SwitchOn
+  // for the same output are answered with Failed, and SwitchOn with this output
+  // in `together`.
   string output = 1;
 }
 

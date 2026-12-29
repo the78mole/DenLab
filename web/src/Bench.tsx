@@ -309,6 +309,7 @@ function Device({ data }: NodeProps<DeviceNode>) {
             >
               Off
             </button>
+            {supply.together && <small>Together with {supply.together}</small>}
           </div>
         ) : (
           <p className="always">May be on, cannot be switched</p>

@@ -15,7 +15,7 @@ const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, SAF-018, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { name, info, limits, state } = instrument;
@@ -151,6 +151,9 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           >
             Off
           </button>
+          {supply.together && (
+            <p className="wide">Only switches together with {supply.together}</p>
+          )}
           </>
         )}
       </div>

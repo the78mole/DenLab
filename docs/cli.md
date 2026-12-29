@@ -306,6 +306,16 @@ is `not_switchable: true` in the ratings.
 
 ![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
 
+Some instruments can only switch several outputs together. DenLab shows which ones
+these are, and `on` and `off` for one of them apply to all. It only switches them
+on if the setup names all of them and the set values of all are within their
+limits. If one does not stay on, `on` switches all of them off again. A test that
+switches on one of them must use all of them and switch them at the same times; it
+sets the values of all before it switches them on. In the simulation, the ratings
+of each one name the others, such as `switched_with: [ch2]`.
+
+![Test bench with two outputs that only switch together](images/switch-together.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the

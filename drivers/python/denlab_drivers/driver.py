@@ -26,6 +26,8 @@ PROTOCOL_VERSION = 1
 PROTOCOL_VERSION_OUTPUTS = 2
 #: Version of a driver with outputs that DenLab cannot switch.
 PROTOCOL_VERSION_SWITCHING = 3
+#: Version of a driver with outputs that only switch together (SAF-017).
+PROTOCOL_VERSION_TOGETHER = 4
 EXIT_REJECTED = 3
 
 #: Seconds until the service has answered the greeting.
@@ -79,6 +81,10 @@ class Ratings:
     #: DenLab cannot switch the output, so it may always be on (SAF-018). This
     #: must be in the ratings of the model. ``switch_all_off`` leaves it out.
     unswitchable: bool = False
+    #: Names of the other outputs that the instrument only switches together with
+    #: this one (SAF-017). Each of them states all others, in the ratings of the
+    #: model. ``switch`` for one of them switches all.
+    switched_with: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -251,6 +257,7 @@ class PowerSupplies:
         raise NotImplementedError
 
     def switch(self, output: str, on: bool) -> None:
+        """Switches an output, and with it those in ``Ratings.switched_with``."""
         raise NotImplementedError
 
     def switch_all_off(self) -> None:
@@ -352,7 +359,7 @@ def compare(
 def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State]:
     """Carries out one request and returns the state of all outputs after it."""
 
-    def value(key: str) -> float | None:
+    def value(key: str, request: Any = request) -> float | None:
         return getattr(request, key) if request.HasField(key) else None
 
     if name == "set":
@@ -362,11 +369,15 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
         compare(driver, states, request.output, volt, ampere)
         return states
     if name == "switch_on":
-        # @relation(SAF-003, INS-016, scope=line)
-        output = request.output
-        driver.set_protection(output, value("ovp_volt"), value("ocp_ampere"), value("opp_watt"))
-        compare(driver, driver.read(), output, request.set_volt, request.set_ampere)
-        driver.switch(output, True)
+        # @relation(SAF-003, SAF-017, INS-016, scope=line)
+        outputs = [request, *request.together]
+        for on in outputs:
+            ovp, ocp, opp = (value(key, on) for key in ("ovp_volt", "ocp_ampere", "opp_watt"))
+            driver.set_protection(on.output, ovp, ocp, opp)
+        states = driver.read()
+        for on in outputs:
+            compare(driver, states, on.output, on.set_volt, on.set_ampere)
+        driver.switch(request.output, True)
     elif name == "switch_off" and request is not None and request.output:
         driver.switch(request.output, False)
     elif name == "switch_off":
@@ -391,8 +402,13 @@ class Job:
     def is_replaced(self, output: str) -> bool:
         """Whether switching off `output` replaces this job. An empty name stands
         for all outputs."""
-        switches = self.name in ("set", "switch_on", "switch_off")
-        return not output or (switches and self.request is not None and self.request.output == output)
+        if not output:
+            return True
+        if self.request is None or self.name not in ("set", "switch_on", "switch_off"):
+            return False
+        # The others would switch on this output again (SAF-017).
+        together = self.request.together if self.name == "switch_on" else []
+        return output in [self.request.output, *(on.output for on in together)]
 
 
 class Queue:
@@ -585,6 +601,9 @@ class Runner:
             hello.outputs.extend(self.outputs(outputs))
         if unswitchable(outputs):
             hello.protocol_version = PROTOCOL_VERSION_SWITCHING
+        # @relation(SAF-017, scope=line)
+        if any(ratings is not None and ratings.switched_with for ratings in outputs.values()):
+            hello.protocol_version = PROTOCOL_VERSION_TOGETHER
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)

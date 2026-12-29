@@ -356,6 +356,10 @@ pub struct SimulatedRatings {
     pub without_thresholds: bool,
     /// The output is always on, because DenLab cannot switch it.
     pub not_switchable: bool,
+    /// Names of the other outputs that only switch together with this one. Each
+    /// of them must name all others.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub switched_with: Vec<String>,
 }
 
 impl<'de> Deserialize<'de> for Driver {

@@ -44,6 +44,12 @@ pub struct Ratings {
     /// @relation(SAF-018, scope=line)
     #[serde(default)]
     pub unswitchable: bool,
+    /// Names of the other outputs that only switch together with this one, in
+    /// alphabetical order.
+    ///
+    /// @relation(SAF-017, scope=line)
+    #[serde(default)]
+    pub switched_with: Vec<String>,
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -66,7 +72,10 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_ocp,
             has_opp,
             unswitchable,
+            mut switched_with,
         } = ratings;
+        switched_with.sort();
+        switched_with.dedup();
         let single = volts.iter().map(|volt| ("volts", Some(*volt)));
         for (name, value) in single.chain([
             ("min_volt", min_volt),
@@ -103,6 +112,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_ocp,
             has_opp,
             unswitchable,
+            switched_with,
         })
     }
 }
@@ -129,6 +139,7 @@ impl Ratings {
             has_ocp: self.has_ocp,
             has_opp: self.has_opp,
             unswitchable: self.unswitchable || model.unswitchable,
+            switched_with: model.switched_with.clone(),
         }
     }
 
@@ -267,6 +278,7 @@ mod tests {
         has_ocp: false,
         has_opp: false,
         unswitchable: false,
+        switched_with: Vec::new(),
     };
 
     #[test]

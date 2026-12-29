@@ -388,6 +388,15 @@ pub struct TestCheck {
     pub unchecked: Vec<String>,
 }
 
+/// A signal while its step is running.
+struct Playing<'a> {
+    /// The output.
+    name: &'a str,
+    signal: &'a Signal,
+    /// What was set last.
+    settings: Settings,
+}
+
 /// What was measured for a signal while its step was running.
 struct Measured<'a> {
     instrument: &'a str,
@@ -483,6 +492,46 @@ fn not_switchable(name: &str, ratings: &Ratings) -> Option<String> {
     ratings.unswitchable.then(|| format!("{name}: {problem}"))
 }
 
+/// Says where a test would switch an output together with another one, but does
+/// not want that. `instrument` is the one with the output `name`.
+///
+/// @relation(SAF-017, scope=function)
+fn switched_alone(
+    test: &Test,
+    setup: &crate::setup::Setup,
+    name: &str,
+    instrument: &str,
+    ratings: &Ratings,
+) -> Option<String> {
+    let of_step = |step: &Step, other: &str| {
+        let signal = |name: &str| {
+            let mut signals = step.signals.values();
+            signals.find(|signal| signal.instrument(setup) == Ok(name))
+        };
+        let own = signal(name)?;
+        let other_signal = signal(other);
+        let events = other_signal
+            .into_iter()
+            .chain([own])
+            .flat_map(|s| &s.events);
+        let mut times = events.map(|event| event.at);
+        let is_on = |signal: &Signal, at: f64| signal.settings(at).output_on;
+        let different = times.find(|at| {
+            let other_on = other_signal.is_some_and(|other| is_on(other, at.0));
+            is_on(own, at.0) != other_on
+        })?;
+        Some(format!(
+            "step \"{}\": at {different}: {name} and {other} only switch together, so the test \
+             must switch both at the same times",
+            step.name
+        ))
+    };
+    ratings.switched_with.iter().find_map(|output| {
+        let other = format!("{instrument}.{output}");
+        test.steps.iter().find_map(|step| of_step(step, &other))
+    })
+}
+
 /// Says which expected value an instrument does not measure.
 ///
 /// @relation(INS-018, scope=function)
@@ -548,7 +597,9 @@ impl Service {
             // Also if the driver cannot check values itself.
             problem = problem.or_else(|| {
                 let ratings = ratings?;
+                let instrument = self.view_of(name).instrument;
                 not_switchable(name, &ratings)
+                    .or_else(|| switched_alone(test, setup, name, &instrument, &ratings))
                     .or_else(|| outside_ratings(name, &places, &ratings))
                     .or_else(|| not_measured(test, setup, name, &ratings))
             });
@@ -631,12 +682,14 @@ impl Service {
         for name in &instruments {
             // Now it is connected, so these are the ratings of the instrument.
             let possible = self.free(name).await.and_then(|()| {
-                let ratings = self.view_of(name).ratings;
+                let view = self.view_of(name);
+                let (ratings, instrument) = (view.ratings, view.instrument);
                 let problem = ratings.and_then(|ratings| {
                     let selected = self.view_of(name).state.and_then(|state| state.set_volt);
                     outside_ratings(name, &values[&name[..]], &ratings)
                         .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
                         .or_else(|| not_measured(&test, setup, name, &ratings))
+                        .or_else(|| switched_alone(&test, setup, name, &instrument, &ratings))
                 });
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
@@ -746,7 +799,13 @@ impl Service {
 
     /// @relation(TST-008, scope=function)
     async fn outputs_off(&self, instruments: &[String]) -> Result<(), String> {
-        let off = instruments.iter().map(|name| self.switch_off_named(name));
+        // One of those that only switch together is enough.
+        let groups = instruments
+            .iter()
+            .rev()
+            .map(|name| (self.group(name), name));
+        let groups: BTreeMap<_, _> = groups.collect();
+        let off = groups.values().map(|name| self.switch_off_named(name));
         all_off(&join_all(off).await)
     }
 
@@ -852,6 +911,17 @@ impl Service {
             };
             signals.insert(name, (signal, nothing));
         }
+        // Outputs that only switch together change together.
+        // @relation(SAF-017, scope=line)
+        let mut groups = BTreeMap::<String, Vec<Playing>>::new();
+        for (name, (signal, settings)) in signals {
+            let playing = Playing {
+                name,
+                signal,
+                settings,
+            };
+            groups.entry(self.group(name)).or_default().push(playing);
+        }
         let mut events: Vec<f64> = step
             .signals
             .values()
@@ -895,9 +965,9 @@ impl Service {
                 run.delay = run.delay.max(delay);
                 longer
             });
-            let changes = signals
-                .iter_mut()
-                .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
+            let changes = groups
+                .values_mut()
+                .map(|group| self.apply(group, time, abort));
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
                 receive(measured)?;
@@ -905,9 +975,9 @@ impl Service {
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
-        let outputs = signals.iter();
+        let outputs = groups.values().flatten();
         let outputs: Vec<_> = outputs
-            .map(|(name, (_, settings))| (*name, settings.output_on))
+            .map(|output| (output.name, output.settings.output_on))
             .collect();
         self.planned_off(&outputs).await?;
         measurements.values_mut().try_for_each(receive)?;
@@ -920,39 +990,60 @@ impl Service {
         Ok(checks(step, number, started_ns, &measurements, mode))
     }
 
-    /// Brings an instrument to what applies at this time.
+    /// The same for all outputs that only switch together.
+    fn group(&self, name: &str) -> String {
+        let view = self.view_of(name);
+        let others = view.ratings.map_or(Vec::new(), |r| r.switched_with);
+        let address = |output| format!("{}.{output}", view.instrument);
+        let all = others.into_iter().map(address).chain([name.into()]);
+        all.min().expect("there is at least this one")
+    }
+
+    /// Brings outputs that only switch together to what applies at this time.
+    /// The values of all are set before they are switched on.
+    ///
+    /// @relation(SAF-017, scope=function)
     async fn apply(
         &self,
-        name: &str,
-        signal: &Signal,
+        group: &mut [Playing<'_>],
         time: f64,
-        settings: &mut Settings,
         abort: &Abort,
     ) -> Result<(), String> {
-        // Read before looking for an abort. So the output cannot be switched on
-        // if somebody switches it off from now on.
-        let switched_off = self.switched_off(name);
+        // Read before looking for an abort. So the outputs cannot be switched on
+        // if somebody switches them off from now on.
+        let first = group[0].name;
+        let switched_off = self.switched_off(first);
         aborted(abort)?;
-        if settings.output_on {
-            self.still_on(name)?;
+        for output in group.iter().filter(|output| output.settings.output_on) {
+            self.still_on(output.name)?;
         }
-        let new = signal.settings(time);
-        if settings.output_on && !new.output_on {
-            self.planned_off(&[(name, true)]).await?;
+        let was_on = group[0].settings.output_on;
+        let is_on = group[0].signal.settings(time).output_on;
+        if was_on && !is_on {
+            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
+            self.planned_off(&outputs).await?;
         }
-        let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);
-        let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
-        let volt = changed(settings.volt, new.volt);
-        let ampere = changed(settings.ampere, new.ampere);
-        if volt.is_some() || ampere.is_some() {
-            let set = self.set_for_test(name, volt, ampere);
-            set.await.map_err(error)?;
+        let error = |name: &str, e: Error| format!("at {time:.3} s: {name}: {}", e.message);
+        for Playing {
+            name,
+            signal,
+            settings,
+        } in group
+        {
+            let new = signal.settings(time);
+            let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
+            let volt = changed(settings.volt, new.volt);
+            let ampere = changed(settings.ampere, new.ampere);
+            if volt.is_some() || ampere.is_some() {
+                let set = self.set_for_test(name, volt, ampere);
+                set.await.map_err(|e| error(name, e))?;
+            }
+            *settings = new;
         }
-        if !settings.output_on && new.output_on {
-            let on = self.switch_on_for_test(name, switched_off);
-            on.await.map_err(error)?;
+        if !was_on && is_on {
+            let on = self.switch_on_for_test(first, &switched_off);
+            on.await.map_err(|e| error(first, e))?;
         }
-        *settings = new;
         Ok(())
     }
 

@@ -156,6 +156,7 @@ pub trait PowerSupplies: Sized + Send + 'static {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()>;
+    /// Switches an output, and with it those that only switch together with it.
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
     /// Switches off all outputs that can be switched, also those that the setup
     /// does not use. If one fails, it must still try the others.
@@ -379,13 +380,18 @@ fn carry_out<T: PowerSupplies>(
             compare(device, &states, &set.output, set.volt, set.ampere)?;
             return Ok(states);
         }
-        // @relation(SAF-003, INS-016, scope=line)
+        // @relation(SAF-003, SAF-017, INS-016, scope=line)
         Request::SwitchOn(on) => {
-            let output = &on.output;
-            device.set_protection(output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
-            let (states, volt, ampere) = (device.read()?, on.set_volt, on.set_ampere);
-            compare(device, &states, output, Some(volt), Some(ampere))?;
-            device.switch(output, true)?;
+            let all = || std::iter::once(&on).chain(&on.together);
+            for on in all() {
+                device.set_protection(&on.output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
+            }
+            let states = device.read()?;
+            for on in all() {
+                let (volt, ampere) = (Some(on.set_volt), Some(on.set_ampere));
+                compare(device, &states, &on.output, volt, ampere)?;
+            }
+            device.switch(&on.output, true)?;
         }
         // @relation(SAF-016, scope=line)
         Request::SwitchOff(off) if off.output.is_empty() => device.switch_all_off()?,
@@ -431,6 +437,11 @@ fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
     if !all_switchable {
         hello.protocol_version = pb::VERSION_SWITCHING;
     }
+    // @relation(SAF-017, scope=line)
+    let mut ratings = hello.outputs.iter().flat_map(|output| &output.ratings);
+    if ratings.any(|ratings| !ratings.switched_with.is_empty()) {
+        hello.protocol_version = pb::VERSION_TOGETHER;
+    }
     hello
 }
 
@@ -461,6 +472,8 @@ impl Job {
             // What a simulation is connected to has nothing to do with the output.
             Request::Simulate(_) => false,
             _ if output.is_empty() => true,
+            // It would switch on this output again.
+            Request::SwitchOn(on) if on.together.iter().any(|on| on.output == output) => true,
             Request::Set(pb::Set { output: own, .. })
             | Request::SwitchOn(pb::SwitchOn { output: own, .. })
             | Request::SwitchOff(pb::SwitchOff { output: own }) => own == output,
@@ -813,6 +826,55 @@ mod tests {
         );
         assert_eq!(queue.add(Job::Request(5, off(""))), [2, 3]);
         assert!(matches!(queue.next(), Job::Request(5, _)));
+        // @relation(SAF-017, scope=line)
+        let on = |output: &str, together: &[&str]| pb::SwitchOn {
+            output: output.into(),
+            together: together
+                .iter()
+                .map(|output| pb::SwitchOn {
+                    output: output.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for (id, on) in [(6, on("ch1", &["ch2"])), (7, on("ch3", &[]))] {
+            queue.add(Job::Request(id, Request::SwitchOn(on)));
+        }
+        assert_eq!(queue.add(Job::Request(8, off("ch2"))), [6]);
+    }
+
+    /// @relation(SAF-017, INS-016, scope=function)
+    #[test]
+    fn values_of_all_outputs_that_switch_together_are_compared() {
+        let directory = tempfile::tempdir().unwrap();
+        let ratings = |other| serde_json::json!({"ratings": {"switched_with": [other]}});
+        let config = serde_json::json!({
+            "name": "supply",
+            "class": "PowerSupply",
+            "state_dir": directory.path(),
+            "simulation": {"outputs": {"a": ratings("b"), "b": ratings("a")}},
+        });
+        let config: Config = serde_json::from_value(config).unwrap();
+        let (mut device, _) = crate::mock::Simulated::connect(&config).unwrap();
+        device.set("b", Some(5.0), Some(1.0)).unwrap();
+        let mut on = |volt| {
+            let on = |output: &str, set_volt, set_ampere| pb::SwitchOn {
+                output: output.into(),
+                set_volt,
+                set_ampere,
+                ..Default::default()
+            };
+            let together = vec![on("b", volt, 1.0)];
+            let a = on("a", 0.0, 0.0);
+            carry_out(
+                &mut device,
+                Request::SwitchOn(pb::SwitchOn { together, ..a }),
+            )
+        };
+        assert!(on(4.0).is_err());
+        let states = on(5.0).unwrap();
+        assert!(states.iter().all(|state| state.output_on));
     }
 
     /// @relation(ARCH-011, scope=function)

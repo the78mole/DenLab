@@ -59,7 +59,9 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 /// File that makes the instrument `name` fail while it exists. It contains
 /// `hang` (does not answer), `lost` (connection lost), `ignore-set` (accepts
 /// set values, but does not apply them), `lost-capture` or `crash-capture` (an
-/// oscilloscope only fails when it captures) or `crash` (the driver crashes).
+/// oscilloscope only fails when it captures), `crash` (the driver crashes) or
+/// `trip` (OCP trips at once in those outputs that switch together with another
+/// one).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
 }
@@ -267,6 +269,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         has_ocp: !ratings.without_thresholds,
         has_opp: !ratings.without_thresholds,
         unswitchable: ratings.not_switchable,
+        switched_with: ratings.switched_with.clone(),
     }
 }
 
@@ -361,15 +364,27 @@ impl PowerSupplies for Simulated {
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {
-        if self.channel(output)?.ratings.not_switchable {
+        let ratings = &self.channel(output)?.ratings;
+        if ratings.not_switchable {
             return Err(Failure::Refused("this output cannot be switched".into()));
         }
-        self.change(output, |output| {
-            output.output_on = on;
-            if on {
-                output.tripped = None;
-            }
-        })
+        // @relation(SAF-017, scope=line)
+        let others = ratings.switched_with.clone();
+        let trips = std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "trip");
+        for (i, output) in [vec![output.to_string()], others]
+            .concat()
+            .iter()
+            .enumerate()
+        {
+            let trips = on && trips && i > 0;
+            self.change(output, |output| {
+                output.output_on = on && !trips;
+                if on {
+                    output.tripped = trips.then_some(Trip::Ocp);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// @relation(SAF-016, scope=function)

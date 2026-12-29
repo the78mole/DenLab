@@ -112,6 +112,15 @@ If an output cannot be switched remotely, state `unswitchable` in its ratings, i
 names. The driver then leaves this output out when it switches off, also in the
 function `switch-off`, and does not count it as an output that is still on.
 
+## Outputs that only switch together
+
+If the instrument can only switch several outputs together, the ratings of each of
+them name all others in `switched_with`, in `Hello` already, and the driver sends
+version 4 of the protocol. `SwitchOn` then contains the others in `together`: the
+driver sets the thresholds of all, compares the set values of all and then
+switches once. `SwitchOff` for one of them switches off all, and it also replaces
+a waiting `SwitchOn` that has this output in `together`.
+
 Two libraries do most of this. [Templates](../drivers/templates/README.md) show how
 to write a driver with them:
 
@@ -125,5 +134,5 @@ to write a driver with them:
 
 The driver `simulated` stores its instrument in `simulated/NAME.json` in the
 state folder, or every output in `simulated/NAME.OUTPUT.json`. While `simulated/NAME.fault` exists next to it, the instrument
-fails: `hang`, `lost`, `crash`, `ignore-set` or, for an oscilloscope,
+fails: `hang`, `lost`, `crash`, `ignore-set`, `trip` or, for an oscilloscope,
 `lost-capture` or `crash-capture` as content of the file.

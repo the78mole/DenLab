@@ -545,6 +545,11 @@ main.bench > .react-flow {
   gap: 0.375rem;
 }
 
+.switch small {
+  max-width: 6rem;
+  color: #ffa65c;
+}
+
 .output .wide {
   grid-column: 1 / -1;
 }
