@@ -229,7 +229,10 @@ def test_outputs_of_one_instrument(tmp_path):
         # Somebody switches on the other output on the instrument itself.
         outputs = json.loads(state.read_text())
         outputs["ch1"]["output_on"] = True
-        state.write_text(json.dumps(outputs))
+        # In one step: the driver may read the file at any time.
+        changed = tmp_path / "changed.json"
+        changed.write_text(json.dumps(outputs))
+        changed.replace(state)
         assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
