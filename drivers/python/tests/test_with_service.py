@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -83,7 +84,8 @@ class Lab:
 
     def ok(self, *arguments):
         result = self.run(*arguments)
-        assert result.returncode == 0, result
+        # The whole answer, because pytest shortens a long value.
+        assert result.returncode == 0, f"{arguments}: {result.stdout}{result.stderr}"
         return json.loads(result.stdout)
 
     def check(self, test):
@@ -106,6 +108,15 @@ def lab(tmp_path, instrument):
     lab = Lab(tmp_path, instrument.port, DRIVER)
     yield lab
     lab.run("stop")
+
+
+@pytest.fixture
+def state():
+    """File of the made-up instrument. In the memory where possible: the disk of a
+    build computer sometimes hangs for longer than switching off may take."""
+    memory = Path("/dev/shm")
+    with tempfile.TemporaryDirectory(dir=memory if os.access(memory, os.W_OK) else None) as folder:
+        yield Path(folder) / "state.json"
 
 
 def time_until_off(instrument, limit=5.0):
@@ -202,10 +213,10 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
         lab.run("stop")
 
 
-def test_outputs_of_one_instrument(tmp_path):
+def test_outputs_of_one_instrument(tmp_path, state):
     """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
-    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
     del supply["limits"]
@@ -254,10 +265,10 @@ def test_outputs_of_one_instrument(tmp_path):
         lab.run("stop")
 
 
-def test_output_with_a_fixed_voltage(tmp_path):
+def test_output_with_a_fixed_voltage(tmp_path, state):
     """@relation(INS-018, SAF-019, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
-    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
     del supply["limits"]
@@ -289,6 +300,32 @@ def test_output_with_a_fixed_voltage(tmp_path):
         assert result.returncode == 4
         assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
         assert not two_outputs.load(state)["aux"]["output_on"]
+    finally:
+        lab.run("stop")
+
+
+def test_outputs_that_only_switch_together(tmp_path, state):
+    """@relation(SAF-017, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file = tmp_path / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"left": {"limits": {"voltage": "20 V"}}, "right": {"limits": {"voltage": "5 V"}}}
+    setup["connections"] = {}
+    file.write_text(json.dumps(setup))
+
+    def on():
+        return [two_outputs.load(state)[name]["output_on"] for name in ("left", "right")]
+
+    try:
+        lab.ok("set", "supply.left", "--voltage", "6 V", "--current", "1 A")
+        lab.ok("set", "supply.right", "--voltage", "5 V", "--current", "1 A")
+        assert lab.ok("on", "supply.right")["state"]["volt"] == 5
+        assert on() == [True, True]
+        lab.ok("off", "supply.left")
+        assert on() == [False, False]
     finally:
         lab.run("stop")
 

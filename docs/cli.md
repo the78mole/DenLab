@@ -195,7 +195,8 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 7 | a test has run, but a measured value was not as expected |
 
 After `denlab off`, `all-off` and `stop`, code 0 also means that the
-switch-off function of a driver was used because the driver did not respond.
+switch-off function of a driver was used because the driver did not respond or
+did not confirm that the output is off. The answer names the reason.
 
 ## Setup file
 
@@ -305,6 +306,16 @@ the setup is loaded. Provide a switch in hardware for it. In the simulation, it
 is `not_switchable: true` in the ratings.
 
 ![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
+Some instruments can only switch several outputs together. DenLab shows which ones
+these are, and `on` and `off` for one of them apply to all. It only switches them
+on if the setup names all of them and the set values of all are within their
+limits. If one does not stay on, `on` switches all of them off again. A test that
+switches on one of them must use all of them and switch them at the same times; it
+sets the values of all before it switches them on. In the simulation, the ratings
+of each one name the others, such as `switched_with: [ch2]`.
+
+![Test bench with two outputs that only switch together](images/switch-together.png)
 
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one

@@ -205,7 +205,7 @@ Dateien aber löschen.
 
 Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
 Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
-reagiert hat.
+reagiert oder das Abschalten nicht bestätigt hat. Die Antwort nennt den Grund.
 
 ## Aufbau-Datei
 
@@ -317,6 +317,16 @@ ist. Sieh für ihn einen Schalter in Hardware vor. In der Simulation heißt das
 `not_switchable: true` in den Nenndaten.
 
 ![Prüfplatz nach dem Abschalten aller Ausgänge; einen davon kann DenLab nicht schalten](images/not-switchable.png)
+
+Manche Geräte können mehrere Ausgänge nur gemeinsam schalten. DenLab zeigt, welche
+das sind, und `on` und `off` für einen davon gelten für alle. Es schaltet sie nur
+ein, wenn der Aufbau alle nennt und die Sollwerte aller innerhalb ihrer Grenzen
+liegen. Bleibt einer nicht eingeschaltet, schaltet `on` alle wieder ab. Ein Test,
+der einen davon einschaltet, muss alle verwenden und zu denselben Zeiten schalten;
+er stellt die Werte aller ein, bevor er sie einschaltet. In der Simulation nennen
+die Nenndaten jedes Ausgangs die anderen, zum Beispiel `switched_with: [ch2]`.
+
+![Prüfplatz mit zwei Ausgängen, die nur gemeinsam schalten](images/switch-together.png)
 
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet

@@ -52,6 +52,8 @@ export interface Instrument {
     fixed_ampere: boolean;
     /** DenLab cannot switch the output, so it may always be on. */
     unswitchable: boolean;
+    /** Names of the other outputs that only switch together with this one. */
+    switched_with: string[];
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;

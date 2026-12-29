@@ -317,24 +317,39 @@ impl Recorder {
         &self,
         instrument: &str,
         action: Action,
-        (volt, ampere): (Option<f64>, Option<f64>),
+        values: (Option<f64>, Option<f64>),
     ) -> u64 {
-        let number = self.next_number.fetch_add(1, Ordering::Relaxed);
-        if let Some(active) = &self.state.lock().unwrap().active {
-            active.write(&Line::Event(Event {
-                number,
-                // Within the lock, so that the lines are in order.
-                time: rfc3339(self.clock.now()),
-                instrument,
-                action,
-                volt,
-                ampere,
-                info: None,
-                result: Outcome::Unknown,
-                error: None,
-            }));
-        }
-        number
+        self.begin_all(&[instrument], action, values)[0]
+    }
+
+    /// The same action for several instruments, at exactly the same time.
+    pub fn begin_all(
+        &self,
+        instruments: &[&str],
+        action: Action,
+        (volt, ampere): (Option<f64>, Option<f64>),
+    ) -> Vec<u64> {
+        let state = self.state.lock().unwrap();
+        // Within the lock, so that the lines are in order.
+        let time = rfc3339(self.clock.now());
+        let begin = |instrument: &&str| {
+            let number = self.next_number.fetch_add(1, Ordering::Relaxed);
+            if let Some(active) = &state.active {
+                active.write(&Line::Event(Event {
+                    number,
+                    time: time.clone(),
+                    instrument,
+                    action,
+                    volt,
+                    ampere,
+                    info: None,
+                    result: Outcome::Unknown,
+                    error: None,
+                }));
+            }
+            number
+        };
+        instruments.iter().map(begin).collect()
     }
 
     pub fn end(&self, number: u64, error: Option<String>) {

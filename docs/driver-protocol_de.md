@@ -118,6 +118,15 @@ auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dan
 beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
 noch eingeschaltet.
 
+## Ausgänge, die nur gemeinsam schalten
+
+Kann das Gerät mehrere Ausgänge nur gemeinsam schalten, nennen die Nenndaten jedes
+dieser Ausgänge alle anderen in `switched_with`, schon in `Hello`, und der Treiber
+sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
+`together`: Der Treiber setzt die Schwellen aller, vergleicht die Sollwerte aller
+und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
+auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
+
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
 
@@ -132,4 +141,4 @@ zeigen, wie Du damit einen Treiber schreibst:
 Der Treiber `simulated` speichert sein Gerät in `simulated/NAME.json` im
 Ordner für den Zustand, oder jeden Ausgang in `simulated/NAME.AUSGANG.json`. Solange daneben `simulated/NAME.fault` existiert, fällt
 das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash`,
-`ignore-set` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.
+`ignore-set`, `trip` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.

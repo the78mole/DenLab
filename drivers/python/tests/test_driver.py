@@ -33,6 +33,11 @@ def test_switching_off_one_output_does_not_replace_requests_for_others():
     assert queue.next().id == 4
     assert queue.add(Job(5, "switch_off", SimpleNamespace(output=""))) == [2, 3]
     assert queue.next().id == 5
+    # @relation(SAF-017, scope=line)
+    ch2 = SimpleNamespace(output="ch2")
+    queue.add(Job(6, "switch_on", SimpleNamespace(output="ch1", together=[ch2])))
+    queue.add(Job(7, "switch_on", SimpleNamespace(output="ch3", together=[])))
+    assert queue.add(Job(8, "switch_off", ch2)) == [6]
 
 
 def test_the_switch_off_function_survives_errors_in_the_driver():

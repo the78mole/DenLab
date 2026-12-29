@@ -46,6 +46,12 @@ pub mod protocol {
     ///
     /// @relation(ARCH-012, SAF-018, scope=line)
     pub const VERSION_SWITCHING: u32 = 3;
+
+    /// Version of a driver with outputs that only switch together. An older
+    /// service would switch on one of them without checking the others.
+    ///
+    /// @relation(ARCH-012, SAF-017, scope=line)
+    pub const VERSION_TOGETHER: u32 = 4;
 }
 
 /// Version of the core, set at build time (see `build.rs`).

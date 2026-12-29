@@ -1,6 +1,6 @@
 """Driver for a made-up power supply, which is a file. It has two outputs, a
 fixed one, whose voltage a switch on the instrument selects, and one that is
-always on.
+always on. Two more only switch together.
 
 @relation(INS-017, scope=file)
 """
@@ -29,7 +29,9 @@ def again(action):
 
 
 def load(file):
-    return json.loads(again(file.read_text)) if file.exists() else {"ch1": OFF, "ch2": OFF, "aux": OFF, "always": OFF | {"output_on": True}}
+    if file.exists():
+        return json.loads(again(file.read_text))
+    return dict.fromkeys(("ch1", "ch2", "aux", "left", "right"), OFF) | {"always": OFF | {"output_on": True}}
 
 
 def store(file, outputs, suffix=".new"):
@@ -53,7 +55,14 @@ class TwoOutputs(PowerSupplies):
             raise Refused(f"{output} only has 3.3 V and 5 V")
 
     def outputs(self):
-        return {"ch1": Ratings(max_volt=30.0), "ch2": None, "aux": AUX, "always": ALWAYS}
+        return {
+            "ch1": Ratings(max_volt=30.0),
+            "ch2": None,
+            "aux": AUX,
+            "always": ALWAYS,
+            "left": Ratings(switched_with=["right"]),
+            "right": Ratings(switched_with=["left"]),
+        }
 
     def connect(self):
         return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)})
@@ -78,11 +87,10 @@ class TwoOutputs(PowerSupplies):
     def switch(self, output, on):
         if output == "always":
             raise ValueError("DenLab must not do this")
-        self.change(output, output_on=on)
+        for name in ("left", "right") if output in ("left", "right") else (output,):
+            self.change(name, output_on=on)
 
     def switch_all_off(self):
-        # In one step: replacing the file several times can take longer than the
-        # service waits, if the disk is slow.
         file = Path(self.config.connection["port"])
         off = {name: output | {"output_on": name == "always"} for name, output in self.load().items()}
         store(file, off)

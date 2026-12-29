@@ -1025,6 +1025,13 @@ fn print_instrument(view: &InstrumentView) {
     if unswitchable && view.state.is_none() {
         println!("  Output:   may be on, DenLab cannot switch it");
     }
+    // @relation(SAF-017, scope=line)
+    let together = ratings.map_or(&[][..], |ratings| &ratings.switched_with);
+    if !together.is_empty() {
+        let address = |output| format!("{}.{output}", view.instrument);
+        let others: Vec<_> = together.iter().map(address).collect();
+        println!("  Switches: only together with {}", others.join(", "));
+    }
     if let Some(state) = &view.state {
         let regulation = state.regulation.as_deref().unwrap_or_default();
         let output = match state.output_on {

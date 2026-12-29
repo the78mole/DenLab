@@ -124,6 +124,7 @@ test("a fixed value cannot be entered, and possible ones are shown", () => {
     fixed_volt: false,
     fixed_ampere: true,
     unswitchable: false,
+    switched_with: [],
   };
   render(<App />);
   send(supply({ volt: null }, { ratings }));
@@ -595,6 +596,7 @@ test("an output that cannot be switched is never shown as off", async () => {
     fixed_volt: true,
     fixed_ampere: true,
     unswitchable: true,
+    switched_with: [],
   };
   render(<App />);
   send(supply({ output_on: true }, { ratings }));
@@ -607,6 +609,30 @@ test("an output that cannot be switched is never shown as off", async () => {
   // That is wrong as soon as another one is switched on.
   send(supply({ output_on: true }, { ratings }), supply({ output_on: true }, { name: "b" }));
   expect(screen.getByRole("status").textContent).toBe("");
+});
+
+/** @relation(SAF-017, scope=function) */
+test("shows which outputs switch together", async () => {
+  withLayout();
+  setup = { ...parts, dut: { name: "" }, connections: { out: ["supply.+", "dut.OUT"] } };
+  window.innerWidth = 1200;
+  const ratings = {
+    min_volt: null,
+    max_volt: null,
+    max_ampere: null,
+    max_watt: null,
+    limits_power: false,
+    volts: [],
+    fixed_volt: false,
+    fixed_ampere: false,
+    unswitchable: false,
+    switched_with: ["ch2", "ch3"],
+  };
+  render(<App />);
+  send(supply({}, { ratings }));
+  screen.getByText("Only switches together with ch2, ch3");
+  await click("Test bench");
+  await screen.findByText("Together with ch2, ch3");
 });
 
 // @relation(INS-025, scope=line)

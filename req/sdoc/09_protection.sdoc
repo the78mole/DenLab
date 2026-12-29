@@ -439,7 +439,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: fa78b3f1e11c473897e64b2a7ee0ce96
 UID: SAF-017
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Outputs that only switch together
 STATEMENT: >>>

@@ -516,6 +516,12 @@ fn all_outputs_off_in_time() {
             times.push(lab.time_until_off(&names, Duration::from_secs(10)));
             let output = all_off.unwrap().wait_with_output().unwrap();
             assert!(output.status.success(), "{output:?}");
+            // Otherwise, it has switched off before it hangs.
+            if hanging && times.last().unwrap().as_millis() > 200 {
+                let answer = String::from_utf8_lossy(&output.stdout);
+                let detail = "the driver does not answer, its switch-off function was used";
+                assert!(answer.contains(detail), "{answer}");
+            }
             if times.last().unwrap().as_millis() <= limit {
                 break;
             }
@@ -1353,7 +1359,7 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 3") && error.contains("version 99"),
+        error.contains("version 4") && error.contains("version 99"),
         "{error}"
     );
 }
@@ -1923,7 +1929,11 @@ connections:
     while too_high(&lab) != "lost" {
         assert!(Instant::now() < deadline, "the connection is not lost");
     }
-    assert!(!lab.instrument("supply.ch1").output_on);
+    // Only now, the service switches off the others.
+    while lab.instrument("supply.ch1").output_on {
+        assert!(Instant::now() < deadline, "the other output is still on");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     // The unnamed one is still shown while its instrument is not connected.
     let deadline = Instant::now() + Duration::from_secs(5);
     lab.fault("supply", "lost");
@@ -1993,4 +2003,144 @@ fn rejected_driver_has_said_what_cannot_be_switched() {
         results["not_switchable"],
         serde_json::json!(["supply.always"])
     );
+}
+
+/// @relation(SAF-017, scope=function)
+#[test]
+fn outputs_that_only_switch_together() {
+    let setup = |outputs: &str| {
+        format!(
+            "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+{outputs}
+    simulation:
+      outputs:
+        ch1: {{ratings: {{switched_with: [ch2]}}}}
+        ch2: {{ratings: {{switched_with: [ch1]}}}}
+        ch3: {{}}
+connections:
+  a: [supply.ch1.+, dut.A]
+  b: [supply.ch2.+, dut.B]
+  c: [supply.ch3.+, dut.C]
+  ground: [supply.ch1.-, supply.ch2.-, supply.ch3.-, dut.GND]
+"
+        )
+    };
+    let lab = Lab::new(&setup(
+        "      ch1: {limits: {voltage: 20 V}}
+      ch2: {limits: {voltage: 5 V}}
+      ch3: {limits: {voltage: 20 V}}",
+    ));
+    let on = |lab: &Lab| ["ch1", "ch2"].map(|ch| lab.instrument(&format!("supply.{ch}")).output_on);
+    lab.ok(&["set", "supply.ch1", "--voltage", "12 V", "--current", "1 A"]);
+    lab.prepare(
+        "supply.ch2",
+        &mock::Output {
+            set_volt: 6.0,
+            set_ampere: 1.0,
+            ..Default::default()
+        },
+    );
+    // Nobody has asked for this one, but it would come on too.
+    let error = lab.fails(4, &["on", "supply.ch1"]);
+    assert!(error.contains("supply.ch2, which switches"), "{error}");
+    assert!(error.contains("6 V is above the limit of 5 V"), "{error}");
+    assert_eq!(on(&lab), [false, false]);
+
+    lab.ok(&["set", "supply.ch2", "--voltage", "5 V"]);
+    // The protection of one trips at once, so the other one must not stay on.
+    lab.fault("supply", "trip");
+    let error = lab.fails(5, &["on", "supply.ch1"]);
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    assert!(error.contains("OCP has switched off supply.ch2"), "{error}");
+    assert_eq!(on(&lab), [false, false]);
+    lab.ok(&["record", "start"]);
+    lab.ok(&["on", "supply.ch1"]);
+    assert_eq!(on(&lab), [true, true]);
+    // The thresholds of both are set.
+    assert_eq!(lab.instrument("supply.ch2").ovp_volt, Some(5.0));
+    let text = lab.run(&["status", "supply.ch1"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("only together with supply.ch2"), "{text}");
+    lab.ok(&["off", "supply.ch2"]);
+    assert_eq!(on(&lab), [false, false]);
+    lab.ok(&["record", "stop"]);
+
+    let run = |test: &str| {
+        let file = lab.directory.path().join("together.yaml");
+        std::fs::write(&file, test).unwrap();
+        lab.run(&["test", "run", file.to_str().unwrap()])
+    };
+    // A test made of the recording switches both at the same times.
+    let converted = lab.run(&["test", "from-recording"]);
+    assert!(converted.status.success(), "{converted:?}");
+    let converted = String::from_utf8(converted.stdout).unwrap();
+    assert!(converted.contains("dut.B"), "{converted}");
+    let output = run(&converted);
+    assert!(output.status.success(), "{converted}\n{output:?}");
+
+    let signal = |name: &str, events: &str| {
+        format!("{name}: {{type: dc_supply, hi: dut.{name}, lo: dut.GND, events: [{events}]}}")
+    };
+    let test = |signals: &[String]| {
+        let signals = signals.join(", ");
+        format!("name: a\nsteps:\n- {{name: b, duration: 600 ms, signals: {{{signals}}}}}\n")
+    };
+    let event = |at: &str, volt: &str, output: bool| {
+        format!("{{at: {at}, voltage: {volt}, current_limit: 1 A, output: {output}}}")
+    };
+    let a = signal("A", &event("100 ms", "3 V", true));
+    for signals in [
+        vec![a.clone()],
+        vec![a.clone(), signal("B", &event("200 ms", "4 V", true))],
+    ] {
+        let output = run(&test(&signals));
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("only switch together"), "{error}");
+        assert!(error.contains("at 0.1 s"), "{error}");
+        assert_eq!(on(&lab), [false, false]);
+    }
+    // Both have their new values when they come on, and go off as planned.
+    let events = |volt| {
+        let off = "{at: 400 ms, output: false}";
+        format!("{}, {off}", event("100 ms", volt, true))
+    };
+    let test = test(&[
+        signal("A", &events("3 V")),
+        signal("B", &events("4 V")),
+        signal("C", &event("0 s", "2 V", true)),
+    ]);
+    lab.ok(&["record", "start"]);
+    let output = run(&test);
+    assert!(output.status.success(), "{output:?}");
+    lab.ok(&["record", "stop"]);
+    let export = lab.run(&["record", "export", "--format", "json"]);
+    let recording: Value = serde_json::from_slice(&export.stdout).unwrap();
+    let events = recording["events"].as_array().unwrap().iter();
+    let events: Vec<_> = events
+        .filter(|event| event["instrument"] != "supply.ch3")
+        .map(|event| format!("{} {}", event["instrument"], event["action"]).replace('"', ""))
+        .collect();
+    let expected = ["ch1 set", "ch2 set", "ch1 on", "ch2 on"].map(|e| format!("supply.{e}"));
+    assert_eq!(events[..4], expected);
+    // As the test wants it, at the end of the step and at the end of the test.
+    let off = ["supply.ch1 off", "supply.ch2 off"].repeat(3);
+    assert_eq!(events[4..], off);
+    let ch2 = lab.instrument("supply.ch2");
+    assert_eq!((ch2.set_volt, ch2.output_on), (4.0, false));
+
+    // Now nobody states a limit for the second one.
+    lab.ok(&["stop"]);
+    let one = setup("      ch1: {limits: {voltage: 20 V}}");
+    let lab = Lab::new(one.split("connections:").next().unwrap());
+    let error = lab.fails(4, &["on", "supply.ch1"]);
+    assert!(
+        error.contains("ch2, which the setup does not name"),
+        "{error}"
+    );
+    assert_eq!(on(&lab), [false, false]);
 }

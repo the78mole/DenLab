@@ -297,6 +297,13 @@
         "power": {
           "$ref": "#/$defs/Watt"
         },
+        "switched_with": {
+          "description": "Names of the other outputs that only switch together with this one. Each\nof them must name all others.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "voltage": {
           "$ref": "#/$defs/Volt"
         },
