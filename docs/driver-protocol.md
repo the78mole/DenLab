@@ -132,7 +132,8 @@ oscilloscope in one case. The driver then
   or another class.
 - names every output after its function: `supply` if the function has only one,
   otherwise `supply.ch1` and so on. This name is in `outputs` of `Hello` and
-  wherever a message or `check` names an output.
+  wherever a message or `check` names an output, also in `outputs` of
+  `DENLAB_DRIVER_CONFIG`.
 - answers `Read` and all requests for an output with `PowerSupplyStates` for the
   outputs of all functions. The list is empty if there are none.
 - finds the name of the oscilloscope in `function` of `Capture`.

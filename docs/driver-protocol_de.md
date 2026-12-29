@@ -138,7 +138,8 @@ Oszilloskop in einem Gehäuse. Der Treiber
   keine, eine andere oder eine andere Klasse nennt.
 - benennt jeden Ausgang nach seiner Funktion: `supply`, wenn die Funktion nur einen
   hat, sonst `supply.ch1` und so weiter. Dieser Name steht in `outputs` von `Hello`
-  und überall, wo eine Nachricht oder `check` einen Ausgang nennt.
+  und überall, wo eine Nachricht oder `check` einen Ausgang nennt, auch in `outputs`
+  von `DENLAB_DRIVER_CONFIG`.
 - beantwortet `Read` und alle Anfragen für einen Ausgang mit `PowerSupplyStates`
   für die Ausgänge aller Funktionen. Gibt es keine, ist die Liste leer.
 - findet den Namen des Oszilloskops in `function` von `Capture`.

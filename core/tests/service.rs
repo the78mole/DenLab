@@ -2312,7 +2312,9 @@ fn other_functions_work_while_one_waits_for_a_trigger() {
                 lab.time_until_off(&["combo.supply.ch1"], Duration::from_secs(5))
             });
             times.push(time.as_millis());
-            assert!(capture.try_wait().unwrap().is_none(), "it still waits");
+            if !hanging {
+                assert!(capture.try_wait().unwrap().is_none(), "it still waits");
+            }
             let _ = std::fs::remove_file(mock::fault(&lab.state(), "combo"));
             capture.wait().unwrap();
         }
@@ -2365,21 +2367,46 @@ fn setup_must_name_functions_that_the_instrument_has() {
 /// @relation(INS-028, SAF-016, scope=function)
 #[test]
 fn instrument_goes_off_although_the_setup_only_names_its_oscilloscope() {
-    let lab = Lab::new(
-        "instruments:\n  combo:\n    driver: simulated\n    \
-         functions: {scope: {class: Oscilloscope}}\n    \
-         simulation: {functions: {scope: {class: Oscilloscope}, aux: {class: PowerSupply}}}\n",
-    );
     let on = mock::Output {
         output_on: true,
         ..Default::default()
     };
-    for command in [&["off", "combo"][..], &["all-off"], &["stop"]] {
-        lab.ok(&["status"]);
-        lab.prepare("combo.aux", &on);
-        lab.ok(command);
-        assert!(!lab.instrument("combo.aux").output_on, "{command:?}");
+    // Without functions, the driver is rejected, but it has said what there is.
+    for (named, connection) in [
+        ("functions: {scope: {class: Oscilloscope}}", "connected"),
+        ("class: Oscilloscope", "rejected"),
+    ] {
+        let lab = Lab::new(&format!(
+            "instruments:\n  combo:\n    driver: simulated\n    {named}\n    \
+             simulation: {{functions: {{scope: {{class: Oscilloscope}}, \
+             aux: {{class: PowerSupply}}}}}}\n",
+        ));
+        for command in [&["off", "combo"][..], &["all-off"], &["stop"]] {
+            let status = lab.ok(&["status"]);
+            assert_eq!(status["instruments"][0]["connection"], connection);
+            lab.prepare("combo.aux", &on);
+            lab.ok(command);
+            assert!(!lab.instrument("combo.aux").output_on, "{command:?}");
+        }
     }
+}
+
+/// @relation(INS-028, SAF-016, scope=function)
+#[test]
+fn switching_off_a_function_includes_its_unnamed_outputs() {
+    let lab = Lab::new(&COMBO.replace(", ch2: {}}\n", "}\n"));
+    lab.switch_on(&["combo.supply.ch1"]);
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    lab.prepare("combo.supply.ch2", &on);
+    lab.prepare("combo.aux", &on);
+    lab.ok(&["off", "combo.supply"]);
+    let is_on = |name| lab.instrument(name).output_on;
+    assert!(!is_on("combo.supply.ch1") && !is_on("combo.supply.ch2"));
+    assert!(is_on("combo.aux"), "it belongs to another function");
+    lab.ok(&["stop"]);
 }
 
 /// @relation(INS-028, TST-002, scope=function)

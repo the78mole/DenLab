@@ -153,6 +153,17 @@ test("the test adapter also has contacts for measuring instruments", () => {
   expect(new Set(cables.map(({ id }) => id)).size).toBe(cables.length);
 });
 
+test("a test adapter only for measuring instruments is shown once", () => {
+  const { adapter, adapterRight } = layout([...instruments, scope], {
+    ...parts,
+    adapter: { name: "Fixture" },
+    dut: { name: "" },
+    connections: { out: ["s.CH1", "adapter.X1", "dut.OUT"], vin: ["a.+", "dut.VIN"] },
+  });
+  expect(adapter).toBeNull();
+  expect(adapterRight!.pads).toHaveLength(1);
+});
+
 test("an instrument that measures another one is joined below the device under test", () => {
   const { dut, cables } = layout([...instruments, scope], {
     ...parts,

@@ -178,7 +178,9 @@ export function layout(
 
   const height = (count: number) =>
     Math.max(300, PAD_TOP + count * PAD_STEP + PAD_TOP - PAD_STEP);
-  const hasAdapter = left.passes.size > 0 || setup.adapter.name !== "";
+  const hasAdapter =
+    left.passes.size > 0 ||
+    (setup.adapter.name !== "" && right.passes.size === 0);
   const column = (count: number) =>
     count * (DEVICE.height + DEVICE.gap) - DEVICE.gap;
   const counts = [left.pads, right.pads, left.passes, right.passes];

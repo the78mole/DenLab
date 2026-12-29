@@ -638,6 +638,8 @@ struct Instrument {
 #[derive(Clone)]
 struct Greeting {
     checks_values: bool,
+    /// The driver has named functions, perhaps other than the setup.
+    has_functions: bool,
     /// All outputs of the model with their ratings.
     outputs: OutputRatings,
 }
@@ -840,10 +842,10 @@ impl Instrument {
     /// Whether something may have to be switched off, also in a function that the
     /// setup does not name.
     fn has_output(&self) -> bool {
-        match (self.has_functions(), self.greeting()) {
-            (false, _) => self.outputs[0].class.has_output(),
-            (true, Some(greeting)) => !greeting.outputs.is_empty(),
-            (true, None) => true,
+        match self.greeting() {
+            // Also if the setup names no functions, so that the driver was rejected.
+            Some(greeting) if greeting.has_functions => !greeting.outputs.is_empty(),
+            _ => self.has_functions() || self.outputs[0].class.has_output(),
         }
     }
 
@@ -1517,6 +1519,7 @@ impl Service {
             if functions.is_ok() || !hello.functions.is_empty() {
                 *instrument.greeting.lock().unwrap() = Some(Greeting {
                     checks_values: hello.checks_values,
+                    has_functions: !hello.functions.is_empty(),
                     outputs: outputs.clone(),
                 });
             }
@@ -2577,7 +2580,7 @@ impl Service {
         let whole = name == instrument.name;
         // The setup may only name the oscilloscope of an instrument that also
         // has outputs.
-        if !(whole && instrument.has_functions() && instrument.has_output()) {
+        if !(whole && instrument.has_output()) {
             targets = self.supplies(name)?;
         }
         let unswitchable = instrument.unswitchable();
@@ -2608,13 +2611,49 @@ impl Service {
         let off = parts
             .into_iter()
             .map(|only| self.switch_off(instrument, only));
-        let results = futures_util::future::join_all(off).await;
+        let mut results = futures_util::future::join_all(off).await;
+        let function = &targets[0].output.function;
+        if !whole && !function.is_empty() && instrument.address(function) == name {
+            results.extend(self.switch_off_unnamed(instrument, function).await);
+        }
         // A test may have started in the meantime.
         abort();
         match results.into_iter().find(|result| !result.off) {
             None => Ok(Vec::from_iter(targets.iter().map(|t| t.output.view())).into()),
             Some(failed) => Err(not_carried_out(failed.detail)),
         }
+    }
+
+    /// Switches off the outputs of a function that the setup does not name. When
+    /// in doubt, the whole instrument goes off.
+    ///
+    /// @relation(INS-028, SAF-016, scope=function)
+    async fn switch_off_unnamed(
+        &self,
+        instrument: &Instrument,
+        function: &str,
+    ) -> Option<OffResult> {
+        let greeting = instrument.greeting()?;
+        let unswitchable = instrument.unswitchable();
+        let is_named = |name: &String| instrument.outputs.iter().any(|own| own.output == *name);
+        let names = greeting.outputs.into_keys().filter(|name| {
+            function_of(name) == function && !is_named(name) && !unswitchable.contains(name)
+        });
+        for name in names {
+            let off = async {
+                let _switching = instrument.switching.lock().await;
+                let output = name.clone();
+                let off = Request::SwitchOff(pb::SwitchOff { output });
+                let answer = self.request(&instrument.token()?, off, OFF_TIMEOUT).await;
+                let states = instrument.states(answer.ok()?).ok()?;
+                let own = states.into_iter().find(|state| state.output == name)?;
+                Some(!own.state.output_on)
+            };
+            if off.await != Some(true) {
+                return Some(self.switch_off(instrument, None).await);
+            }
+        }
+        None
     }
 
     /// Unlocks the controls on the whole instrument.
