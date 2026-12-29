@@ -249,7 +249,7 @@ and in the web UI, an output is called `supply.ch1`.
 Some outputs have a fixed voltage or only certain ones, and some are not
 measured. The driver states this. DenLab then rejects every other voltage, also
 in a test, and shows the measurements as unknown. A test must state the fixed
-values. DenLab does not switch on an output that can exceed its limit: if a
+values, so it cannot use an output that does not tell its selected voltage. DenLab does not switch on an output that can exceed its limit: if a
 switch on the instrument selects the voltage and the instrument does not tell
 which one, the highest one counts. A fixed current must be within the limit,
 unless the instrument has OCP. An unknown one counts as above the limit. The same

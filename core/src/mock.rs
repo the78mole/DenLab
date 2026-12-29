@@ -151,8 +151,9 @@ impl Channel {
         let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
         let ratings = &self.ratings;
         if ratings.fixed_voltage {
-            let volts = ratings.voltages.iter().chain(&ratings.voltage);
-            output.set_volt = volts.map(|volt| volt.0).fold(0.0, f64::max);
+            let highest = ratings.voltages.iter().map(|volt| volt.0).reduce(f64::max);
+            let highest = highest.or(ratings.voltage.map(|volt| volt.0));
+            output.set_volt = highest.unwrap_or_default();
         }
         if ratings.fixed_current {
             output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
@@ -163,7 +164,7 @@ impl Channel {
     /// What the instrument says about its set values.
     fn set_values(&self, output: &Output) -> (f64, f64) {
         let ratings = &self.ratings;
-        let selected = ratings.fixed_voltage && ratings.voltages.len() != 1;
+        let selected = ratings.fixed_voltage && ratings.voltages.len() > 1;
         let unlimited = ratings.fixed_current && ratings.current.is_none();
         let known = |value, unknown| if unknown { f64::NAN } else { value };
         (

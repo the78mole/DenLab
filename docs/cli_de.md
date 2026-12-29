@@ -257,7 +257,8 @@ in der Weboberfläche heißt ein Ausgang `supply.ch1`.
 Manche Ausgänge haben eine feste Spannung oder nur bestimmte, und manche werden
 nicht gemessen. Das gibt der Treiber an. DenLab lehnt dann jede andere Spannung
 ab, auch in einem Test, und zeigt die Messwerte als unbekannt. Ein Test muss die
-festen Werte nennen. DenLab schaltet keinen Ausgang ein, der seine Grenze
+festen Werte nennen, kann also keinen Ausgang verwenden, der seine gewählte
+Spannung nicht meldet. DenLab schaltet keinen Ausgang ein, der seine Grenze
 überschreiten kann: Wählt ein Schalter am Gerät die Spannung und meldet das
 Gerät die gewählte nicht, zählt die höchste. Ein fester Strom muss innerhalb der
 Grenze liegen, außer das Gerät hat eine OCP. Ein unbekannter zählt als über der

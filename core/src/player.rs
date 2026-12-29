@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
 use crate::driver::Values;
-use crate::ratings::Ratings;
+use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
@@ -453,6 +453,28 @@ fn outside_ratings(name: &str, places: &[(String, Values)], ratings: &Ratings) -
     })
 }
 
+/// Says which voltage of a test is not the one of an output whose voltage DenLab
+/// cannot set. Only the connected instrument can tell what is selected.
+///
+/// @relation(INS-018, scope=function)
+fn not_selected(
+    name: &str,
+    places: &[(String, Values)],
+    ratings: &Ratings,
+    selected: Option<f64>,
+) -> Option<String> {
+    let mut places = places.iter().filter(|_| ratings.fixed_volt);
+    places.find_map(|(place, values)| {
+        let is_selected = |volt| selected.is_some_and(|selected| same(selected, volt));
+        let volt = values.volt.filter(|volt| !is_selected(*volt))?;
+        let now = selected.map_or("an unknown voltage".into(), |now| Volt(now).to_string());
+        Some(format!(
+            "{place}: {name}: DenLab cannot set {}, the output has {now}",
+            Volt(volt)
+        ))
+    })
+}
+
 /// Says which expected value an instrument does not measure.
 ///
 /// @relation(INS-018, scope=function)
@@ -602,7 +624,9 @@ impl Service {
             let possible = self.free(name).await.and_then(|()| {
                 let ratings = self.view_of(name).ratings;
                 let problem = ratings.and_then(|ratings| {
+                    let selected = self.view_of(name).state.and_then(|state| state.set_volt);
                     outside_ratings(name, &values[&name[..]], &ratings)
+                        .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
                         .or_else(|| not_measured(&test, setup, name, &ratings))
                 });
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))

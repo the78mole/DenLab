@@ -159,7 +159,8 @@ message Set {
 message SwitchOn {
   // The set values that the service has checked against the limits. The driver
   // must not switch on if the instrument has other ones (INS-016). "Not a
-  // number" for a value that DenLab cannot set: the driver does not compare it.
+  // number" for a value that DenLab cannot set and that the driver may not have
+  // reported: the driver does not compare it.
   double set_volt = 1;
   double set_ampere = 2;
   // Thresholds for OVP, OCP and OPP. The driver sets them before it switches

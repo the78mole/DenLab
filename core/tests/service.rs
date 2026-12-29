@@ -1577,18 +1577,21 @@ fn output_with_a_fixed_voltage() {
       logic: {limits: {voltage: 5 V, current: 3 A}}
       high: {limits: {voltage: 4 V}}
       open: {limits: {voltage: 5 V, current: 1 A}}
+      ocp: {limits: {voltage: 5 V, current: 1 A}}
     simulation:
       outputs:
         select: {ratings: {voltages: [3.3 V, 5 V]}}
         logic: {load: 5 Ohm, ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, \
            fixed_current: true, not_measured: true, without_thresholds: true}}
         high: {ratings: {voltages: [3.3 V, 5 V], fixed_voltage: true}}
+        ocp: {ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, fixed_current: true}}
         open: {ratings: {voltages: [5 V], fixed_voltage: true, fixed_current: true, \
            without_thresholds: true}}
 connections:
   a: [supply.logic.+, dut.A]
   b: [supply.select.+, dut.B]
-  ground: [supply.logic.-, supply.select.-, dut.GND]
+  c: [supply.high.+, dut.C]
+  ground: [supply.logic.-, supply.select.-, supply.high.-, dut.GND]
 ",
     );
     // Only certain values can be set.
@@ -1643,6 +1646,27 @@ connections:
         assert!(error.contains(reason), "{error}");
         assert!(!lab.instrument(name).output_on);
     }
+    // It was on before, so nobody knows whether OCP protects it.
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    lab.prepare("supply.high", &on);
+    let warnings = lab.ok(&["measure", "supply.high"])["warnings"].to_string();
+    assert!(
+        warnings.contains("5 V is above the limit of 4 V"),
+        "{warnings}"
+    );
+    lab.prepare("supply.ocp", &on);
+    let warnings = lab.ok(&["measure", "supply.ocp"])["warnings"].to_string();
+    assert!(
+        warnings.contains("3 A is above the limit of 1 A"),
+        "{warnings}"
+    );
+    lab.ok(&["off", "supply"]);
+    let view = lab.ok(&["on", "supply.ocp"]);
+    assert_eq!(view["warnings"], serde_json::json!([]));
+    lab.ok(&["off", "supply"]);
 
     // The test sets 5 V and 3 A at first. A ramp is not possible.
     let test = |events: &str, expected: &str| {
@@ -1662,5 +1686,10 @@ connections:
     let other = on.replace("5 V", "3 V");
     let error = lab.fails(4, &["test", "run", &test(&other, "")]);
     assert!(error.contains("only 5 V"), "{error}");
+    let unknown = test(&on.replace("3 A", "1 A").replace("5 V", "3.3 V"), "");
+    let text = std::fs::read_to_string(&unknown).unwrap();
+    std::fs::write(&unknown, text.replace("dut.A", "dut.C")).unwrap();
+    let error = lab.fails(4, &["test", "run", &unknown]);
+    assert!(error.contains("an unknown voltage"), "{error}");
     assert!(!lab.instrument("supply.logic").output_on);
 }

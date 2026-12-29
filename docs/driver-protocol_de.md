@@ -77,8 +77,8 @@ Der Dienst hängt ein weiteres Argument an:
   bestimmte Spannungen möglich sind, `fixed_volt` und `fixed_ampere` für das, was
   sich nicht einstellen lässt, `unmeasured_volt` und `unmeasured_ampere` für das,
   was nicht gemessen wird. Unbekannte Werte im Zustand sind "keine Zahl" (NaN).
-  Für einen festen Wert schickt der Dienst kein `Set` und in `SwitchOn` "keine
-  Zahl". Ist der Strom fest, gib auch an, ob das Gerät OCP (`has_ocp`) und OPP
+  Für einen festen Wert schickt der Dienst kein `Set`. In `SwitchOn` kann er
+  "keine Zahl" sein: Dann vergleiche ihn nicht. Ist der Strom fest, gib auch an, ob das Gerät OCP (`has_ocp`) und OPP
   (`has_opp`) hat: Sonst müssen sein höchster Strom und seine höchste Leistung
   innerhalb der Grenzen liegen.
 - **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
