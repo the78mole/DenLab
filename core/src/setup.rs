@@ -36,6 +36,7 @@ pub struct Setup {
     pub dut: Dut,
     /// Nets by name. A net joins two or more terminals, each written as
     /// "supply.+" for an instrument, "supply.ch1.+" for one of its outputs,
+    /// "combo.scope.CH1" for one of its functions,
     /// "adapter.X1" for the test adapter or "dut.VIN" for the device under test.
     // @relation(MOD-007, scope=line)
     #[serde(default)]
@@ -44,19 +45,25 @@ pub struct Setup {
         "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*\\.\\S"}
     }))]
     pub connections: BTreeMap<String, Vec<String>>,
-    /// All outputs by address.
+    /// All outputs by address, and all functions without an output.
     #[serde(skip)]
     pub outputs: BTreeMap<String, Supply>,
 }
 
 /// An output that the setup uses. Its address is the name of the instrument,
-/// such as "supply", or "supply.ch1" if the instrument has several outputs.
+/// such as "supply", or "supply.ch1" if the instrument has several outputs. With
+/// named functions, it is "combo.supply" or "combo.supply.ch1". An oscilloscope
+/// counts as one output, although it has none.
 ///
-/// @relation(MOD-014, scope=class)
+/// @relation(MOD-014, MOD-015, scope=class)
 #[derive(Clone, Debug)]
 pub struct Supply {
     pub instrument: String,
-    /// Empty if the setup does not name it.
+    /// Empty if the setup names no functions.
+    pub function: String,
+    pub class: Class,
+    /// Its address without the name of the instrument. Empty if the setup names
+    /// neither a function nor an output.
     pub output: String,
     pub limits: Limits,
     /// Load of a simulated output.
@@ -95,8 +102,16 @@ const ADAPTER: &str = "adapter";
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["class"]}, {"required": ["functions"]}]))]
 pub struct Instrument {
-    pub class: Class,
+    /// Not for an instrument with several functions, which has "functions".
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Class")]
+    pub class: Option<Class>,
     pub driver: Driver,
     /// The service rejects every set value above a limit. For an instrument
     /// with several outputs, every output has its own limits instead.
@@ -114,6 +129,14 @@ pub struct Instrument {
     #[serde(default, deserialize_with = "unique_outputs")]
     #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
     pub outputs: BTreeMap<String, Output>,
+    /// The functions that are used, by the name that the driver gives them. Only
+    /// for an instrument with several functions, such as a power supply and an
+    /// oscilloscope in one case. DenLab does not operate a function that is
+    /// missing here.
+    // @relation(MOD-015, scope=line)
+    #[serde(default, deserialize_with = "unique_functions")]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub functions: BTreeMap<String, Function>,
     /// How the driver finds the instrument.
     #[serde(
         default,
@@ -135,66 +158,178 @@ pub struct Output {
     pub limits: Limits,
 }
 
-impl Instrument {
-    /// Terminals that a net can name, such as "+" or "ch1.+".
-    fn terminals(&self) -> Vec<String> {
-        let own = self.class.terminals().iter();
-        if self.outputs.is_empty() {
-            return own.map(ToString::to_string).collect();
-        }
-        let outputs = self.outputs.keys();
-        outputs
-            .flat_map(|output| own.clone().map(move |t| format!("{output}.{t}")))
-            .collect()
-    }
+/// One of several functions of an instrument. The user operates it like an
+/// instrument of its class.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Function {
+    pub class: Class,
+    /// The service rejects every set value above a limit. For a function with
+    /// several outputs, every output has its own limits instead.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Limits")]
+    pub limits: Option<Limits>,
+    /// The outputs that are used, as for an instrument.
+    #[serde(default, deserialize_with = "unique_outputs")]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub outputs: BTreeMap<String, Output>,
+}
 
-    /// Says what belongs to the outputs, but was stated for the instrument.
-    fn check(&self) -> Result<(), String> {
-        let simulation = &self.simulation;
+/// Joins the parts of an address. An empty one is left out.
+pub fn address(parts: &[&str]) -> String {
+    let parts = parts.iter().filter(|part| !part.is_empty());
+    Vec::from_iter(parts.copied()).join(".")
+}
+
+impl Function {
+    /// `load` and `ratings` say whether the simulation has them for the whole
+    /// function, `several` whether it has "outputs".
+    fn check(&self, load: bool, ratings: bool, several: bool) -> Result<(), String> {
         if !self.class.has_output() {
             // Somebody could take them for a protection of its inputs.
             if self.limits.is_some() {
                 return Err("it has no output, so it cannot have limits".into());
             }
-            if !self.outputs.is_empty() || !simulation.outputs.is_empty() {
+            if !self.outputs.is_empty() || several {
                 return Err("it has no output, so it cannot have \"outputs\"".into());
             }
         }
         if !self.outputs.is_empty() && self.limits.is_some() {
             return Err("with \"outputs\", every output has \"limits\" of its own".into());
         }
-        let several = !self.outputs.is_empty() || !simulation.outputs.is_empty();
-        if several && (simulation.load.is_some() || simulation.ratings.is_some()) {
+        if (!self.outputs.is_empty() || several) && (load || ratings) {
             return Err("with several outputs, \"load\" and \"ratings\" belong to \
                  \"outputs\" in \"simulation\""
                 .into());
         }
         Ok(())
     }
+}
+
+impl Instrument {
+    /// The functions by name. An instrument that names none is one function
+    /// with an empty name.
+    pub fn functions(&self) -> BTreeMap<String, Function> {
+        let Some(class) = self.class else {
+            return self.functions.clone();
+        };
+        let function = Function {
+            class,
+            limits: self.limits.clone(),
+            outputs: self.outputs.clone(),
+        };
+        BTreeMap::from([(String::new(), function)])
+    }
+
+    /// Terminals that a net can name, such as "+", "ch1.+" or "scope.CH1", with
+    /// the class of their function.
+    fn terminals(&self) -> Vec<(String, Class)> {
+        let mut terminals = Vec::new();
+        for (name, function) in self.functions() {
+            let outputs = match function.outputs.is_empty() {
+                true => vec![String::new()],
+                false => function.outputs.into_keys().collect(),
+            };
+            for output in outputs {
+                let own = function.class.terminals().iter();
+                let own = own.map(|terminal| address(&[&name, &output, terminal]));
+                terminals.extend(own.map(|terminal| (terminal, function.class)));
+            }
+        }
+        terminals
+    }
+
+    /// Says what is missing or was stated at the wrong place.
+    ///
+    /// @relation(MOD-015, scope=function)
+    fn check(&self) -> Result<(), String> {
+        let simulation = &self.simulation;
+        let outside = simulation.load.is_some()
+            || simulation.ratings.is_some()
+            || !simulation.outputs.is_empty();
+        if outside && (!self.functions.is_empty() || !simulation.functions.is_empty()) {
+            return Err(
+                "with \"functions\", \"load\", \"ratings\" and \"outputs\" in \
+                 \"simulation\" belong to one of its \"functions\""
+                    .into(),
+            );
+        }
+        for (name, simulated) in &simulation.functions {
+            let function = Function {
+                class: simulated.class,
+                limits: None,
+                outputs: BTreeMap::new(),
+            };
+            let (load, ratings) = (simulated.load.is_some(), simulated.ratings.is_some());
+            function
+                .check(load, ratings, !simulated.outputs.is_empty())
+                .map_err(|e| format!("the simulated function \"{name}\": {e}"))?;
+        }
+        if self.functions.is_empty() {
+            if self.class.is_none() {
+                return Err("it needs a \"class\", or \"functions\" if it has several ones".into());
+            }
+            let (load, ratings) = (simulation.load.is_some(), simulation.ratings.is_some());
+            let several = !simulation.outputs.is_empty();
+            let mut functions = self.functions().into_values();
+            return functions.try_for_each(|own| own.check(load, ratings, several));
+        }
+        if self.class.is_some() || self.limits.is_some() || !self.outputs.is_empty() {
+            return Err(
+                "with \"functions\", every function has \"class\", \"limits\" and \
+                 \"outputs\" of its own"
+                    .into(),
+            );
+        }
+        for (name, function) in &self.functions {
+            let simulated = simulation.functions.get(name);
+            let load = simulated.is_some_and(|simulated| simulated.load.is_some());
+            let ratings = simulated.is_some_and(|simulated| simulated.ratings.is_some());
+            function
+                .check(load, ratings, false)
+                .map_err(|e| format!("the function \"{name}\": {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Load that the simulation states for an output.
+    fn load(&self, function: &str, output: &str) -> Option<Ohm> {
+        let simulation = &self.simulation;
+        let (load, outputs) = match simulation.functions.get(function) {
+            Some(function) => (function.load, &function.outputs),
+            None => (simulation.load, &simulation.outputs),
+        };
+        match output.is_empty() {
+            true => load,
+            false => outputs.get(output)?.load,
+        }
+    }
 
     fn supplies(&self, name: &str) -> Vec<(String, Supply)> {
-        if self.outputs.is_empty() {
-            let supply = Supply {
-                instrument: name.into(),
-                output: String::new(),
-                limits: self.limits.clone().unwrap_or_default(),
-                load: self.simulation.load,
-            };
-            return vec![(name.into(), supply)];
-        }
-        let outputs = self.outputs.iter();
-        outputs
-            .map(|(output, Output { limits })| {
-                let simulated = self.simulation.outputs.get(output);
+        let mut supplies = Vec::new();
+        for (function, own) in self.functions() {
+            let mut outputs = own.outputs;
+            if outputs.is_empty() {
+                let limits = own.limits.unwrap_or_default();
+                outputs.insert(String::new(), Output { limits });
+            }
+            for (output, Output { limits }) in outputs {
                 let supply = Supply {
                     instrument: name.into(),
-                    output: output.clone(),
-                    limits: limits.clone(),
-                    load: simulated.and_then(|simulated| simulated.load),
+                    function: function.clone(),
+                    class: own.class,
+                    output: address(&[&function, &output]),
+                    limits,
+                    load: self.load(&function, &output),
                 };
-                (format!("{name}.{output}"), supply)
-            })
-            .collect()
+                supplies.push((address(&[name, &supply.output]), supply));
+            }
+        }
+        supplies
     }
 }
 
@@ -223,6 +358,12 @@ pub enum Class {
 }
 
 impl Class {
+    /// The class with this name, as in the messages of a driver.
+    pub fn named(name: &str) -> Option<Self> {
+        let all = [Class::PowerSupply, Class::Oscilloscope];
+        all.into_iter().find(|class| class.to_string() == name)
+    }
+
     /// Terminals that a net can name.
     pub fn terminals(self) -> &'static [&'static str] {
         match self {
@@ -307,6 +448,46 @@ pub struct Simulation {
     /// All outputs of an instrument with several ones. If not stated, it has
     /// those that the setup uses.
     #[serde(
+        deserialize_with = "unique_outputs",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub outputs: BTreeMap<String, SimulatedOutput>,
+    /// All functions of an instrument with several ones. If not stated, it has
+    /// those that the setup uses.
+    #[serde(
+        deserialize_with = "unique_functions",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub functions: BTreeMap<String, SimulatedFunction>,
+}
+
+/// One of several functions of a simulated instrument.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SimulatedFunction {
+    pub class: Class,
+    /// Resistance of the load at the output. No load if not stated.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Ohm")]
+    pub load: Option<Ohm>,
+    /// Ratings of the output. It accepts every value if not stated.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "SimulatedRatings")]
+    pub ratings: Option<SimulatedRatings>,
+    /// All outputs of a function with several ones. If not stated, it has those
+    /// that the setup uses, or one without a name.
+    #[serde(
+        default,
         deserialize_with = "unique_outputs",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
@@ -469,15 +650,29 @@ fn unique_instruments<'de, D: Deserializer<'de>>(
     deserializer.deserialize_map(Visitor)
 }
 
-/// Without this, the last of two outputs with the same name would win.
 fn unique_outputs<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, T>, D::Error> {
-    struct Visitor<T>(std::marker::PhantomData<T>);
+    unique(deserializer, "output")
+}
+
+fn unique_functions<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    unique(deserializer, "function")
+}
+
+/// Without this, the last of two outputs or functions with the same name would
+/// win.
+fn unique<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+    what: &'static str,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Visitor<T>(&'static str, std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
         type Value = BTreeMap<String, T>;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            f.write_str("outputs by name")
+            write!(f, "{}s by name", self.0)
         }
         fn visit_map<A: serde::de::MapAccess<'de>>(
             self,
@@ -488,15 +683,18 @@ fn unique_outputs<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
                 map.insert(name, m.next_value()?);
             }
             match map.is_empty() {
-                true => Err(serde::de::Error::custom("there is no output")),
+                true => {
+                    let what = self.0;
+                    Err(serde::de::Error::custom(format!("there is no {what}")))
+                }
                 false => Ok(map),
             }
         }
     }
-    deserializer.deserialize_map(Visitor(std::marker::PhantomData))
+    deserializer.deserialize_map(Visitor(what, std::marker::PhantomData))
 }
 
-/// Whether an instrument or an output can have this name.
+/// Whether an instrument, a function or an output can have this name.
 pub fn is_name(name: &str) -> bool {
     let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     name.starts_with(valid) && name.chars().all(|c| valid(c) || "-_".contains(c))
@@ -661,19 +859,19 @@ impl serde::de::Visitor<'_> for Terminal<'_, '_> {
                 return Err(E::custom(format!("there is no instrument \"{owner}\"")));
             };
             let terminals = instrument.terminals();
-            if !terminals.iter().any(|own| own == terminal) {
+            let Some((_, class)) = terminals.iter().find(|(own, _)| own == terminal) else {
+                let terminals = terminals.into_iter().map(|(own, _)| own);
                 return Err(E::custom(format!(
                     "\"{owner}\" has no terminal \"{terminal}\", only {}",
-                    terminals.join(", ")
+                    Vec::from_iter(terminals).join(", ")
                 )));
-            }
+            };
             // Several inputs may measure the same signal, and the outputs of one
             // instrument may be joined with each other.
             let (output, terminal) = match terminal.rsplit_once('.') {
                 Some((output, terminal)) => (format!("{owner}.{output}."), terminal),
                 None => (format!("{owner}."), terminal),
             };
-            let class = instrument.class;
             let shorts =
                 |t: &str| t != terminal && (class.has_output() || [t, terminal].contains(&"GND"));
             let others = class.terminals().iter().filter(|t| shorts(t));
@@ -827,6 +1025,95 @@ mod tests {
         ] {
             let error = setup(supply, nets).unwrap_err();
             assert!(error.contains(reason), "{supply}, {nets}: {error}");
+        }
+    }
+
+    /// @relation(MOD-015, scope=function)
+    #[test]
+    fn functions_have_classes_limits_and_terminals_of_their_own() {
+        let setup = |combo: &str, nets: &str| {
+            read(&format!(
+                "instruments:\n  combo: {{driver: simulated, {combo}}}\n\
+                 connections: {{{nets}}}\n"
+            ))
+        };
+        let two = "functions: {scope: {class: Oscilloscope}, \
+                   supply: {class: PowerSupply, outputs: {ch1: {limits: {voltage: 5 V}}, ch2: {}}}, \
+                   aux: {class: PowerSupply, limits: {current: 1 A}}}";
+        let nets = "a: [combo.supply.ch1.+, combo.scope.CH1, combo.scope.CH2, dut.A], \
+                    b: [combo.aux.+, dut.B], ground: [combo.supply.ch1.-, combo.scope.GND]";
+        let simulated = "simulation: {functions: {aux: {class: PowerSupply, load: 5 Ohm}}}";
+        let outputs = setup(&format!("{two}, {simulated}"), nets).unwrap().outputs;
+        let names = [
+            "combo.aux",
+            "combo.scope",
+            "combo.supply.ch1",
+            "combo.supply.ch2",
+        ];
+        assert_eq!(Vec::from_iter(outputs.keys()), names);
+        let aux = &outputs["combo.aux"];
+        assert_eq!((&aux.output[..], &aux.function[..]), ("aux", "aux"));
+        assert_eq!(aux.limits.current, Some(Ampere(1.0)));
+        assert_eq!(aux.load, Some(Ohm(5.0)));
+        let first = &outputs["combo.supply.ch1"];
+        assert_eq!(
+            (&first.output[..], &first.function[..]),
+            ("supply.ch1", "supply")
+        );
+        assert_eq!(first.limits.voltage, Volt(5.0));
+        assert_eq!(outputs["combo.scope"].class, Class::Oscilloscope);
+        for (combo, nets, reason) in [
+            (two, "a: [combo.+, dut.A]", "no terminal \"+\", only aux.+"),
+            (two, "a: [combo.scope.+, dut.A]", "no terminal \"scope.+\""),
+            (two, "a: [combo.aux.+, combo.aux.-]", "shorts combo.aux.+"),
+            (
+                two,
+                "a: [combo.scope.CH1, combo.scope.GND]",
+                "shorts combo.scope.CH1",
+            ),
+            ("limits: {}", "", "needs a \"class\", or \"functions\""),
+            ("functions: {}", "", "there is no function"),
+            (
+                "functions: {a: {class: PowerSupply}, a: {class: PowerSupply}}",
+                "",
+                "used twice",
+            ),
+            ("functions: {a: {}}", "", "missing field `class`"),
+            (
+                "functions: {a: {class: Oscilloscope, limits: {}}}",
+                "",
+                "the function \"a\": it has no output",
+            ),
+            (
+                "class: PowerSupply, functions: {a: {class: PowerSupply}}",
+                "",
+                "of its own",
+            ),
+            (
+                "limits: {}, functions: {a: {class: PowerSupply}}",
+                "",
+                "of its own",
+            ),
+            (
+                "functions: {a: {class: PowerSupply}}, simulation: {load: 1 Ohm}",
+                "",
+                "belong to one of its",
+            ),
+            (
+                "functions: {a: {class: PowerSupply, outputs: {b: {}}}}, \
+                 simulation: {functions: {a: {class: PowerSupply, load: 1 Ohm}}}",
+                "",
+                "with several outputs",
+            ),
+            (
+                "functions: {a: {class: PowerSupply}}, \
+                 simulation: {functions: {a: {class: Oscilloscope, outputs: {b: {}}}}}",
+                "",
+                "the simulated function \"a\"",
+            ),
+        ] {
+            let error = setup(combo, nets).unwrap_err();
+            assert!(error.contains(reason), "{combo}, {nets}: {error}");
         }
     }
 

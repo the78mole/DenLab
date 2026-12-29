@@ -462,7 +462,7 @@ impl Signal {
         let connected: Vec<&str> = setup
             .outputs
             .iter()
-            .filter(|(_, output)| setup.instruments[&output.instrument].class.has_output())
+            .filter(|(_, output)| output.class.has_output())
             .map(|(name, _)| name.as_str())
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
             .collect();

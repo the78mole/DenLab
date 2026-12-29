@@ -1,6 +1,6 @@
 //! What every driver in Rust has in common: the driver protocol, the sign of
-//! life and the switch-off function. A driver only implements [`PowerSupply`] or
-//! [`Oscilloscope`].
+//! life and the switch-off function. A driver only implements [`PowerSupply`],
+//! [`PowerSupplies`], [`Oscilloscope`] or [`Combined`].
 //! `docs/driver-protocol.md` describes the same for other languages.
 //!
 //! @relation(ARCH-008, ARCH-009, SAF-009, scope=file)
@@ -40,20 +40,36 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(500);
 /// The switch-off function is the last resort, so it tries again for this time.
 const RETRY: Duration = Duration::from_secs(2);
 
+/// Time until a driver looks again whether a capture is ready.
+const POLLING: Duration = Duration::from_millis(5);
+
 /// What a driver needs to know about its instrument.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub name: String,
-    pub class: Class,
+    /// Missing if the setup names functions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Class>,
+    /// The functions that the setup uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<Function>,
     /// Folder for files of the driver.
     pub state_dir: PathBuf,
     pub simulation: Simulation,
-    /// Names of the outputs that the setup uses. Empty if it names none.
+    /// Names of the outputs that the setup uses, as in the messages. Empty if it
+    /// names none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
     /// Where the instrument is connected. Empty if the setup does not say it.
     #[serde(default)]
     pub connection: Option<Connection>,
+}
+
+/// One of several functions of an instrument.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Function {
+    pub name: String,
+    pub class: Class,
 }
 
 /// Set values that are checked together.
@@ -243,6 +259,31 @@ pub trait Oscilloscope: Sized + Send + 'static {
     fn capture(&mut self, settings: &pb::Capture) -> Outcome<pb::Waveforms>;
 }
 
+/// Driver for an instrument with several functions, such as a power supply and
+/// an oscilloscope in one case. The names of its outputs begin with the name of
+/// their function, such as "supply.ch1", or are this name if the function has
+/// only one output.
+///
+/// All methods run one after the other. So none of them may wait for a trigger,
+/// otherwise nobody could switch off meanwhile.
+///
+/// @relation(INS-028, INS-030, scope=class)
+pub trait Combined: PowerSupplies {
+    /// All functions of the model, also those that the setup does not use.
+    fn functions(config: &Config) -> Vec<Function>;
+    /// Starts a capture with the function `settings.function` and returns at
+    /// once. Refuses settings that the instrument does not have, or not while
+    /// another function is used as now.
+    fn start_capture(&mut self, _settings: &pb::Capture) -> Outcome<()> {
+        Err(Failure::Refused("the instrument cannot capture".into()))
+    }
+    /// The samples of the capture that was started, `None` while it still waits.
+    /// An error ends the capture, also if switching off had to abort it.
+    fn captured(&mut self) -> Outcome<Option<pb::Waveforms>> {
+        Ok(None)
+    }
+}
+
 /// What the program of a driver needs, for every class of instruments.
 trait Device: Sized + Send + 'static {
     const CHECKS_VALUES: bool = false;
@@ -252,10 +293,19 @@ trait Device: Sized + Send + 'static {
     fn check(_config: &Config, _values: Values) -> Result<(), String> {
         Ok(())
     }
+    /// All functions, if the instrument has several ones.
+    fn functions(_config: &Config) -> Vec<Function> {
+        Vec::new()
+    }
     /// All outputs of the model, see [`PowerSupplies::outputs`].
     fn outputs(config: &Config) -> Vec<pb::Output>;
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer>;
+    /// `None` if the answer comes later from `waiting`.
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>>;
+    /// The answer to the request that `carry_out` has not answered.
+    fn waiting(&mut self) -> Outcome<Option<Answer>> {
+        Ok(None)
+    }
     /// The switch-off function, with a connection of its own.
     fn switch_off(config: &Config) -> Outcome<()>;
 }
@@ -278,8 +328,8 @@ impl<T: PowerSupplies> Device for Supplies<T> {
         T::connect(config).map(|(device, info)| (Self(device), info))
     }
 
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
-        carry_out(&mut self.0, request).map(states)
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
+        carry_out(&mut self.0, request).map(|all| Some(states(all)))
     }
 
     fn switch_off(config: &Config) -> Outcome<()> {
@@ -306,6 +356,48 @@ impl<T: PowerSupplies> Device for Supplies<T> {
     }
 }
 
+struct Functions<T>(Supplies<T>);
+
+impl<T: Combined> Device for Functions<T> {
+    const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const HAS_OUTPUT: bool = true;
+
+    fn check(config: &Config, values: Values) -> Result<(), String> {
+        T::check(config, values)
+    }
+
+    fn functions(config: &Config) -> Vec<Function> {
+        T::functions(config)
+    }
+
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        T::outputs(config)
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        Supplies::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
+        match request {
+            Request::Capture(settings) => {
+                let device = &mut self.0 .0;
+                device.start_capture(&settings).map(|()| None)
+            }
+            request => self.0.carry_out(request),
+        }
+    }
+
+    fn waiting(&mut self) -> Outcome<Option<Answer>> {
+        let captured = self.0 .0.captured()?;
+        Ok(captured.map(Answer::Waveforms))
+    }
+
+    fn switch_off(config: &Config) -> Outcome<()> {
+        Supplies::<T>::switch_off(config)
+    }
+}
+
 struct Scope<T>(T);
 
 impl<T: Oscilloscope> Device for Scope<T> {
@@ -320,16 +412,17 @@ impl<T: Oscilloscope> Device for Scope<T> {
         T::connect(config).map(|(device, info)| (Self(device), info))
     }
 
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
         match request {
             Request::Read(_) => self.0.read()?,
             Request::Capture(settings) => {
-                return self.0.capture(&settings).map(Answer::Waveforms);
+                let waveforms = self.0.capture(&settings)?;
+                return Ok(Some(Answer::Waveforms(waveforms)));
             }
             Request::Stop(_) => {}
             _ => return Err(Failure::Refused("an oscilloscope cannot do that".into())),
         }
-        Ok(Answer::Oscilloscope(pb::OscilloscopeState {}))
+        Ok(Some(Answer::Oscilloscope(pb::OscilloscopeState {})))
     }
 
     fn switch_off(_config: &Config) -> Outcome<()> {
@@ -414,11 +507,17 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 /// The first message, with the outputs of the instrument.
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
-fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
+fn hello<T: Device>(class: Option<Class>, config: &Config) -> pb::Hello {
     let mut outputs = T::outputs(config);
+    let functions = T::functions(config).into_iter();
+    let functions = functions.map(|function| pb::Function {
+        name: function.name,
+        instrument_class: function.class.to_string(),
+    });
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
-        instrument_class: class.to_string(),
+        instrument_class: class.map_or(String::new(), |class| class.to_string()),
+        functions: functions.collect(),
         checks_values: T::CHECKS_VALUES,
         ..Default::default()
     };
@@ -441,6 +540,10 @@ fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
     let mut ratings = hello.outputs.iter().flat_map(|output| &output.ratings);
     if ratings.any(|ratings| !ratings.switched_with.is_empty()) {
         hello.protocol_version = pb::VERSION_TOGETHER;
+    }
+    // @relation(INS-028, scope=line)
+    if !hello.functions.is_empty() {
+        hello.protocol_version = pb::VERSION_FUNCTIONS;
     }
     hello
 }
@@ -497,6 +600,14 @@ impl Queue {
                 None => jobs = self.added.wait(jobs).unwrap(),
             }
         }
+    }
+
+    /// Like `next`, but only waits for this time.
+    fn next_within(&self, limit: Duration) -> Option<Job> {
+        let jobs = self.jobs.lock().unwrap();
+        let is_empty = |jobs: &mut VecDeque<Job>| jobs.is_empty();
+        let waited = self.added.wait_timeout_while(jobs, limit, is_empty);
+        waited.unwrap().0.pop_front()
     }
 
     /// Adds a job. Switching off goes before everything that still waits, and
@@ -583,15 +694,20 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
 
 /// Like [`main`], for an instrument whose outputs have names.
 pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
-    program::<Supplies<T>>(class, mode)
+    program::<Supplies<T>>(Some(class), mode)
 }
 
 /// Like [`main`], for an oscilloscope.
 pub fn oscilloscope<T: Oscilloscope>(mode: &str) -> ExitCode {
-    program::<Scope<T>>(Class::Oscilloscope, mode)
+    program::<Scope<T>>(Some(Class::Oscilloscope), mode)
 }
 
-fn program<T: Device>(class: Class, mode: &str) -> ExitCode {
+/// Like [`main`], for an instrument with several functions.
+pub fn combined<T: Combined>(mode: &str) -> ExitCode {
+    program::<Functions<T>>(None, mode)
+}
+
+fn program<T: Device>(class: Option<Class>, mode: &str) -> ExitCode {
     let config = match config() {
         Ok(config) => config,
         Err(error) => {
@@ -655,7 +771,7 @@ fn check_all<T: Device>(config: &Config) -> ExitCode {
 }
 
 async fn run<T: Device>(
-    class: Class,
+    class: Option<Class>,
     config: Config,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut options = SocketOptions::default();
@@ -740,17 +856,7 @@ async fn run<T: Device>(
                         }
                         Err(failure) => return answer(message.id, failed(failure)),
                     };
-                    loop {
-                        match queue.next() {
-                            Job::Request(id, request) => {
-                                let result = device.carry_out(request);
-                                answer(id, result.unwrap_or_else(failed));
-                            }
-                            Job::Internal(request, done) => {
-                                let _ = done.send(device.carry_out(request).is_ok());
-                            }
-                        }
-                    }
+                    operate(&mut device, &queue, answer)
                 });
             }
             Some(Request::Reject(reject)) => {
@@ -767,6 +873,42 @@ async fn run<T: Device>(
                     let reason = "replaced by switching off".to_string();
                     answer(id, failed(Failure::Refused(reason)));
                 }
+            }
+        }
+    }
+}
+
+/// Carries out the jobs, one after the other. While a request waits for its
+/// answer, it goes on with the others.
+///
+/// @relation(INS-030, scope=function)
+fn operate<T: Device>(device: &mut T, queue: &Queue, answer: impl Fn(u64, Answer)) {
+    let mut waiting = None;
+    loop {
+        let job = match waiting {
+            None => Some(queue.next()),
+            Some(_) => queue.next_within(POLLING),
+        };
+        match job {
+            Some(Job::Request(id, Request::Capture(_))) if waiting.is_some() => {
+                let reason = "another capture is still running".to_string();
+                answer(id, failed(Failure::Refused(reason)));
+            }
+            Some(Job::Request(id, request)) => match device.carry_out(request) {
+                Ok(Some(body)) => answer(id, body),
+                Ok(None) => waiting = Some(id),
+                Err(failure) => answer(id, failed(failure)),
+            },
+            Some(Job::Internal(request, done)) => {
+                let _ = done.send(device.carry_out(request).is_ok());
+            }
+            None => {}
+        }
+        if let Some(id) = waiting {
+            let result = device.waiting().unwrap_or_else(|e| Some(failed(e)));
+            if let Some(body) = result {
+                answer(id, body);
+                waiting = None;
             }
         }
     }

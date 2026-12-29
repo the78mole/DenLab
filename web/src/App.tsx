@@ -85,7 +85,7 @@ export function App() {
             <code>denlab status</code>, starts the service.
           </p>
         ) : view === "bench" && setup ? (
-          <Bench instruments={supplies} setup={setup} />
+          <Bench instruments={instruments} setup={setup} />
         ) : view === "recordings" ? (
           // A new list when a recording starts or ends.
           <Recordings

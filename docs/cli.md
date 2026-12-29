@@ -48,7 +48,8 @@ denlab stop
 
 For an instrument with [several outputs](#several-outputs), `NAME` is one of
 them, such as `supply.ch1`. `status`, `measure`, `off` and `release` also accept
-the instrument.
+the instrument. For one with [several functions](#several-functions), it is a name
+such as `combo.scope` or `combo.supply.ch1`.
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
@@ -61,7 +62,8 @@ the instrument.
 
 While the service is running, it offers the web UI at <http://localhost:7370>
 on this computer. **Test bench** shows the device under test, the instruments
-and their connections with live values. The instruments can be operated there, a
+and their connections with live values: power supplies on the left, oscilloscopes
+on the right. The instruments can be operated there, a
 double click opens all settings. **Panels** shows a panel for every instrument:
 
 ![Test bench in the web UI with two simulated power supplies and the device under test](images/test-bench.png)
@@ -325,6 +327,50 @@ instrument, also those that the setup does not name. The same happens in
 is aborted or the driver does not confirm that a single output is off.
 `release` always unlocks the controls of the whole instrument.
 
+#### Several functions
+
+Some instruments are several ones in one case, for example a power supply and an
+oscilloscope. The setup names the functions that it uses, each with its class and
+its own limits, outputs and terminals:
+
+```yaml
+instruments:
+  combo:                      # one instrument, one driver, one connection
+    driver: simulated
+    functions:                # instead of class, limits and outputs
+      supply:
+        class: PowerSupply
+        outputs:
+          ch1: {limits: {voltage: 12 V, current: 1 A}}
+          ch2: {limits: {voltage: 5 V, current: 1 A}}
+      scope:
+        class: Oscilloscope
+    simulation:               # only for the driver "simulated"
+      functions:              # all functions of the instrument, otherwise those above
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {}}}
+        scope: {class: Oscilloscope}
+connections:
+  vin: [combo.supply.ch1.+, dut.VIN]
+  logic: [combo.supply.ch2.+, combo.scope.CH2, dut.VDD]
+  output: [combo.scope.CH1, dut.OUT]
+  ground: [combo.supply.ch1.-, combo.supply.ch2.-, combo.scope.GND, dut.GND]
+```
+
+![Test bench with a combined instrument: its power supply on the left, its oscilloscope on the right](images/several-functions.png)
+
+Every function works like an instrument of its class and is called, for example,
+`combo.scope`. They share the driver and the connection: if it is lost, this
+applies to all of them. `denlab off combo.supply` switches off one function,
+`denlab off combo` and [every case of doubt](#what-the-service-does-by-itself) all
+outputs of the instrument, also those of a function that the setup does not name.
+
+While the oscilloscope waits for a trigger, the other functions can be operated and
+switched off. The driver determines the names and classes. If the setup does not
+fit, the state of the instrument shows which ones are possible. DenLab does not
+operate a function that the setup does not name.
+
+[`examples/combined.yaml`](../examples/combined.yaml) is a setup to try.
+
 #### Oscilloscope in the setup
 
 An oscilloscope has no output, so it cannot have limits. The simulated one sees
@@ -487,7 +533,7 @@ and watts.
 | `GET /api/v1/service` | version and setup |
 | `GET /api/v1/status` | all instruments, with one entry for every output that the setup names |
 | `GET /api/v1/setup` | test station, test adapter, device under test and connections |
-| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument with several outputs, also for `/read`, `/off` and `/release` |
+| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument or a function with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |

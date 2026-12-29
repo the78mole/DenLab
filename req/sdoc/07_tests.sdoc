@@ -827,7 +827,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1e9b284a2a4b4419b619832db356087a
 UID: TST-038
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Instruments with several functions on the test bench
 STATEMENT: >>>

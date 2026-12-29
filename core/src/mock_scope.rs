@@ -4,8 +4,8 @@
 //!
 //! @relation(INS-011, scope=file)
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::driver::{Config, Failure, Oscilloscope};
 use crate::mock::{fail, fault};
@@ -32,7 +32,31 @@ fn signal(channel: u32, second: f64) -> f64 {
     }
 }
 
-fn capture(capture: &pb::Capture) -> Result<pb::Waveforms, Failure> {
+/// A capture that is running.
+pub(crate) struct Running {
+    ready: Instant,
+    result: Result<pb::Waveforms, Failure>,
+}
+
+impl Running {
+    /// How long it still waits for the trigger.
+    pub(crate) fn remaining(&self) -> Duration {
+        self.ready.saturating_duration_since(Instant::now())
+    }
+
+    pub(crate) fn result(self) -> Result<pb::Waveforms, Failure> {
+        self.result
+    }
+}
+
+/// Starts a capture. The instrument can fail during it, see [`fault`].
+pub(crate) fn start(capture: &pb::Capture, fault: &Path) -> Result<Running, Failure> {
+    let text = std::fs::read_to_string(fault);
+    match text.as_deref().map(str::trim) {
+        Ok("lost-capture") => return Err(Failure::Lost("the capture was aborted".into())),
+        Ok("crash-capture") => std::process::abort(),
+        _ => {}
+    }
     for channel in &capture.channels {
         if !(1..=CHANNELS).contains(&channel.number) {
             let reason = format!("there is no channel {}, only 1 to 4", channel.number);
@@ -42,9 +66,11 @@ fn capture(capture: &pb::Capture) -> Result<pb::Waveforms, Failure> {
     let mut trigger_time = 0.0;
     if let Some(trigger) = &capture.trigger {
         if !(trigger.volt > 0.0 && trigger.volt <= HIGH) {
-            std::thread::sleep(Duration::from_secs_f64(trigger.timeout_second));
             let reason = format!("no trigger within {} s", trigger.timeout_second);
-            return Err(Failure::Refused(reason));
+            return Ok(Running {
+                ready: Instant::now() + Duration::from_secs_f64(trigger.timeout_second),
+                result: Err(Failure::Refused(reason)),
+            });
         }
         if trigger.falling {
             trigger_time = 0.5 / (1000.0 * f64::from(trigger.channel));
@@ -64,11 +90,21 @@ fn capture(capture: &pb::Capture) -> Result<pb::Waveforms, Failure> {
             volt: volts.map(|volt| volt.min(limit) as f32).collect(),
         }
     });
-    Ok(pb::Waveforms {
-        sample_interval_second: interval,
-        waveforms: waveforms.collect(),
-        trigger_sample: capture.trigger.is_some().then_some(middle),
+    Ok(Running {
+        ready: Instant::now(),
+        result: Ok(pb::Waveforms {
+            sample_interval_second: interval,
+            waveforms: waveforms.collect(),
+            trigger_sample: capture.trigger.is_some().then_some(middle),
+        }),
     })
+}
+
+/// Captures and waits for the trigger.
+fn capture(capture: &pb::Capture, fault: &Path) -> Result<pb::Waveforms, Failure> {
+    let running = start(capture, fault)?;
+    std::thread::sleep(running.remaining());
+    running.result()
 }
 
 impl Oscilloscope for Simulated {
@@ -91,21 +127,18 @@ impl Oscilloscope for Simulated {
 
     fn capture(&mut self, settings: &pb::Capture) -> Result<pb::Waveforms, Failure> {
         fail(&self.fault)?;
-        match std::fs::read_to_string(&self.fault)
-            .as_deref()
-            .map(str::trim)
-        {
-            Ok("lost-capture") => return Err(Failure::Lost("the capture was aborted".into())),
-            Ok("crash-capture") => std::process::abort(),
-            _ => {}
-        }
-        capture(settings)
+        capture(settings, &self.fault)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An instrument that does not fail.
+    fn capture(settings: &pb::Capture) -> Result<pb::Waveforms, Failure> {
+        super::capture(settings, Path::new(""))
+    }
 
     fn settings(channel: u32, volt_per_div: f64, trigger: Option<(f64, bool)>) -> pb::Capture {
         pb::Capture {
@@ -120,6 +153,7 @@ mod tests {
                 falling,
                 timeout_second: 0.01,
             }),
+            function: String::new(),
         }
     }
 

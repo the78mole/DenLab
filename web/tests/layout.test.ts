@@ -79,7 +79,7 @@ test("cables run through the test adapter", () => {
   expect(new Set(cables.map(({ id }) => id)).size).toBe(cables.length);
   // The direct cable passes below the test adapter.
   const direct = cables.find(({ net }) => net === "direct")!;
-  expect(direct.below).toBeGreaterThan(adapter!.y + adapter!.height);
+  expect(direct.below!.y).toBeGreaterThan(adapter!.y + adapter!.height);
   expect(cables.filter(({ below }) => below !== undefined)).toEqual([direct]);
   // A setup without a test adapter does not show one.
   expect(layout(instruments, { ...parts, dut: { name: "" }, connections: {} }).adapter).toBeNull();
@@ -107,4 +107,64 @@ test("the colour of a cable does not depend on the order of the terminals", () =
     }).cables.find(({ to }) => to.part === "dut")!.plus;
   expect(colour(["a.+", "b.-", "adapter.X", "dut.V"])).toBe(false);
   expect(colour(["b.-", "a.+", "adapter.X", "dut.V"])).toBe(false);
+});
+
+const scope = { name: "s", class: "Oscilloscope" } as const;
+
+/** @relation(TST-036, TST-038, scope=function) */
+test("measuring instruments are on the right of the device under test", () => {
+  const { devices, dut, cables, adapterRight } = layout([scope, ...instruments], {
+    ...parts,
+    dut: { name: "" },
+    connections: {
+      vin: ["a.+", "s.CH2", "dut.VIN", "dut.VIN2"],
+      ground: ["a.-", "s.GND", "dut.GND"],
+      out: ["s.CH1", "dut.OUT"],
+    },
+  });
+  const x = (name: string) => devices.find((device) => device.name === name)!.x;
+  expect(x("a")).toBeLessThan(dut.x);
+  expect(x("s")).toBeGreaterThan(dut.x);
+  expect(dut.pads.map(({ terminal }) => terminal)).toEqual(["VIN", "VIN2", "GND"]);
+  expect(dut.taps.map(({ terminal }) => terminal)).toEqual(["OUT", "VIN", "GND"]);
+  expect(adapterRight).toBeNull();
+  const right = cables.filter(({ side }) => side === "right");
+  expect(right.map(({ id, to, measured }) => `${id} ${to.terminal} ${measured}`)).toEqual([
+    "s.CH2 VIN true",
+    "s.GND GND false",
+    "s.CH1 OUT true",
+  ]);
+});
+
+test("the test adapter also has contacts for measuring instruments", () => {
+  const { dut, cables, adapterRight } = layout([...instruments, scope], {
+    ...parts,
+    dut: { name: "" },
+    connections: {
+      vin: ["a.+", "s.CH1", "adapter.X1", "dut.VIN"],
+      out: ["s.CH2", "adapter.X2", "dut.OUT"],
+      direct: ["s.CH3", "dut.CLK"],
+    },
+  });
+  expect(adapterRight!.x).toBeGreaterThan(dut.x);
+  expect(adapterRight!.pads.map(({ terminal }) => terminal)).toEqual(["X1", "X2"]);
+  const direct = cables.find(({ id }) => id === "s.CH3")!;
+  expect(direct.below!.left).toBe(adapterRight!.x);
+  expect(new Set(cables.map(({ id }) => id)).size).toBe(cables.length);
+});
+
+test("an instrument that measures another one is joined below the device under test", () => {
+  const { dut, cables } = layout([...instruments, scope], {
+    ...parts,
+    dut: { name: "" },
+    connections: { direct: ["s.CH1", "a.+"], other: ["s.CH2", "adapter.X", "b.+"] },
+  });
+  const [first, second] = cables.filter(({ side }) => side === "right");
+  expect(first!.to).toEqual({ part: "a", terminal: "+" });
+  expect(second!.to).toEqual({ part: "adapter", terminal: "X" });
+  expect(first!.below!.y).toBeGreaterThan(dut.y + dut.height);
+  expect(first!.below!.y).not.toBe(second!.below!.y);
+  // It stays outside of the adapter that it is joined to.
+  expect(second!.below!.left).toBe(dut.x);
+  expect(first!.below!.left).toBeLessThan(dut.x);
 });

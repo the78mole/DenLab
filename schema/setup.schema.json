@@ -12,7 +12,7 @@
       }
     },
     "connections": {
-      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument, \"supply.ch1.+\" for one of its outputs,\n\"adapter.X1\" for the test adapter or \"dut.VIN\" for the device under test.",
+      "description": "Nets by name. A net joins two or more terminals, each written as\n\"supply.+\" for an instrument, \"supply.ch1.+\" for one of its outputs,\n\"combo.scope.CH1\" for one of its functions,\n\"adapter.X1\" for the test adapter or \"dut.VIN\" for the device under test.",
       "type": "object",
       "additionalProperties": {
         "type": "array",
@@ -175,10 +175,39 @@
       },
       "additionalProperties": false
     },
+    "Function": {
+      "description": "One of several functions of an instrument. The user operates it like an\ninstrument of its class.",
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/Class"
+        },
+        "limits": {
+          "description": "The service rejects every set value above a limit. For a function with\nseveral outputs, every output has its own limits instead.",
+          "$ref": "#/$defs/Limits"
+        },
+        "outputs": {
+          "description": "The outputs that are used, as for an instrument.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Output"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "class"
+      ]
+    },
     "Instrument": {
       "type": "object",
       "properties": {
         "class": {
+          "description": "Not for an instrument with several functions, which has \"functions\".",
           "$ref": "#/$defs/Class"
         },
         "connection": {
@@ -187,6 +216,17 @@
         },
         "driver": {
           "$ref": "#/$defs/Driver"
+        },
+        "functions": {
+          "description": "The functions that are used, by the name that the driver gives them. Only\nfor an instrument with several functions, such as a power supply and an\noscilloscope in one case. DenLab does not operate a function that is\nmissing here.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Function"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
         },
         "limits": {
           "description": "The service rejects every set value above a limit. For an instrument\nwith several outputs, every output has its own limits instead.",
@@ -210,8 +250,19 @@
         }
       },
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "class"
+          ]
+        },
+        {
+          "required": [
+            "functions"
+          ]
+        }
+      ],
       "required": [
-        "class",
         "driver"
       ]
     },
@@ -251,6 +302,38 @@
         }
       },
       "additionalProperties": false
+    },
+    "SimulatedFunction": {
+      "description": "One of several functions of a simulated instrument.",
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/Class"
+        },
+        "load": {
+          "description": "Resistance of the load at the output. No load if not stated.",
+          "$ref": "#/$defs/Ohm"
+        },
+        "outputs": {
+          "description": "All outputs of a function with several ones. If not stated, it has those\nthat the setup uses, or one without a name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SimulatedOutput"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "ratings": {
+          "description": "Ratings of the output. It accepts every value if not stated.",
+          "$ref": "#/$defs/SimulatedRatings"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "class"
+      ]
     },
     "SimulatedOutput": {
       "description": "One of several outputs of a simulated instrument.",
@@ -325,6 +408,17 @@
     "Simulation": {
       "type": "object",
       "properties": {
+        "functions": {
+          "description": "All functions of an instrument with several ones. If not stated, it has\nthose that the setup uses.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SimulatedFunction"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
         "load": {
           "description": "Resistance of the load at the output. No load if not stated.",
           "$ref": "#/$defs/Ohm"

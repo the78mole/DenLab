@@ -43,6 +43,7 @@ function supply(
 ): Instrument {
   return {
     name: "supply",
+    instrument: rest.name ?? "supply",
     class: "PowerSupply",
     simulated: true,
     connection: "connected",
@@ -652,11 +653,46 @@ test("an oscilloscope has no controls of a power supply", async () => {
   expect(panel.textContent).toContain("denlab capture scope");
   expect(panel.textContent).not.toContain("still be on");
   expect(within(panel).queryAllByRole("button")).toEqual([]);
-  // The bench only shows what feeds the device under test.
   await click("Test bench");
   screen.getByRole("article", { name: "supply" });
-  expect(screen.queryByRole("article", { name: "scope" })).toBe(null);
+  const device = within(screen.getByRole("article", { name: "scope" }));
+  expect(device.queryByRole("button", { name: "On" })).toBeNull();
+  // Only what feeds the device under test is listed there.
+  const dut = screen.getByRole("article", { name: "Device under test" });
+  expect(within(dut).queryByText(/^scope/)).toBeNull();
   // Also without any power supply.
   send(scope);
   screen.getByRole("article", { name: "Device under test" });
+});
+
+// @relation(TST-038, scope=line)
+test("devices of one instrument are recognisable and share its connection", async () => {
+  withLayout();
+  setup = {
+    ...parts,
+    dut: { name: "" },
+    connections: { out: ["combo.supply.+", "combo.scope.CH1", "dut.OUT"] },
+  };
+  window.innerWidth = 1200;
+  const instrument = "combo";
+  const both = (rest: Partial<Instrument>) => [
+    supply(null, { ...rest, name: "combo.scope", instrument, class: "Oscilloscope" }),
+    supply({}, { ...rest, name: "combo.supply", instrument }),
+    supply({}, { name: "other" }),
+  ];
+  render(<App />);
+  send(...both({}));
+  const device = async (name: string) =>
+    within(await screen.findByRole("article", { name }));
+  for (const name of ["combo.scope", "combo.supply"]) {
+    (await device(name)).getByText("Part of combo");
+  }
+  expect((await device("other")).queryByText(/Part of/)).toBeNull();
+  send(...both({ connection: "lost", error: "no answer" }));
+  for (const name of ["combo.scope", "combo.supply"]) {
+    const group = (await device(name)).getByText("Part of combo");
+    within(group).getByText("Connection lost");
+  }
+  fireEvent.click((await device("combo.scope")).getByRole("button", { name: "Details" }));
+  within(screen.getByRole("dialog")).getByText(/denlab capture combo.scope/);
 });
