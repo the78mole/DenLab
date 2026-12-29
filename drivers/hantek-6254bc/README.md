@@ -43,7 +43,8 @@ Without the instrument, `driver: simulated` takes its place.
 
 ## What it can do
 
-- 1 to 4 channels, 4096 samples each, DC coupling, 0 V in the middle of the
+- 1 to 4 channels, 4096 samples each (4080 if the instrument finds no edge on its
+  own in a capture without `--trigger`), DC coupling, 0 V in the middle of the
   screen
 - 2 mV to 10 V per division, which shows about 5.3 divisions above and below 0 V
 - 2 ns to 200 ms per division. Longer captures would take more than 4 seconds.
@@ -63,12 +64,14 @@ Two values differ from the library:
 
 - **Scale:** the library was measured on a board with the revision 1.06. On
   revision 1.08, its voltages would be 12 to 14 % too high at 500 MSa/s and
-  1 GSa/s. This driver uses the same scale for all rates there. With the
+  1 GSa/s. This driver uses the same scale for all rates on all
+  revisions but 1.06. Only 1.08 has been measured. With the
   calibrator (2 V, 1 kHz), all channels showed 2.00 V to 2.16 V at 0.5 V, 1 V and
   2 V per division. The other ranges and the absolute accuracy have not been
   checked.
 - **Trigger:** the instrument reports the trigger about 230 ns late. The driver
-  looks for the edge in the samples and reports the first sample behind it.
+  looks for the edge in the samples and reports the first sample behind it. If it
+  finds none, it reports the expected place, which can be off by some samples.
 
 The driver never writes to the memories of the instrument with its firmware and
 its calibration.

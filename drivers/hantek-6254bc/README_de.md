@@ -44,7 +44,8 @@ Befehl. Ohne das Gerät springt `driver: simulated` ein.
 
 ## Was er kann
 
-- 1 bis 4 Kanäle mit je 4096 Abtastwerten, DC-Kopplung, 0 V in der Mitte des
+- 1 bis 4 Kanäle mit je 4096 Abtastwerten (4080, wenn das Gerät bei einer Aufnahme
+  ohne `--trigger` selbst keine Flanke findet), DC-Kopplung, 0 V in der Mitte des
   Bildschirms
 - 2 mV bis 10 V pro Skalenteil, das zeigt etwa 5,3 Skalenteile über und unter 0 V
 - 2 ns bis 200 ms pro Skalenteil. Längere Aufnahmen würden mehr als 4 Sekunden
@@ -65,12 +66,15 @@ Zwei Werte weichen von der Bibliothek ab:
 
 - **Skala:** Die Bibliothek wurde an einer Platine der Revision 1.06 vermessen.
   Bei Revision 1.08 wären ihre Spannungen bei 500 MSa/s und 1 GSa/s um 12 bis
-  14 % zu hoch. Dieser Treiber nutzt dort für alle Raten dieselbe Skala. Mit dem
+  14 % zu hoch. Dieser Treiber nutzt bei allen Revisionen außer 1.06
+  für alle Raten dieselbe Skala. Gemessen ist nur 1.08. Mit dem
   Kalibrator (2 V, 1 kHz) zeigten alle Kanäle 2,00 V bis 2,16 V bei 0,5 V, 1 V
   und 2 V pro Skalenteil. Die anderen Bereiche und die absolute Genauigkeit sind
   nicht geprüft.
 - **Trigger:** Das Gerät meldet den Trigger etwa 230 ns zu spät. Der Treiber
   sucht die Flanke in den Abtastwerten und meldet den ersten Wert dahinter.
+  Findet er keine, meldet er die erwartete Stelle, die um einige Werte abweichen
+  kann.
 
 Der Treiber schreibt nie in die Speicher des Geräts mit Firmware und
 Kalibrierung.

@@ -6,7 +6,7 @@ import type { Instrument } from "./service";
 /**
  * Panel of one oscilloscope. It only says whether the instrument is there.
  *
- * @relation(OPS-004, INS-025, scope=function)
+ * @relation(INS-025, scope=function)
  */
 export function ScopePanel({ instrument }: { instrument: Instrument }) {
   const { name, info, error, connection } = instrument;

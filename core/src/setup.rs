@@ -478,8 +478,12 @@ impl serde::de::Visitor<'_> for Terminal<'_, '_> {
                     terminals.join(" and ")
                 )));
             }
-            let other = |t: &&&str| nets.used.get(&format!("{owner}.{t}")) == Some(&net);
-            if let Some(other) = terminals.iter().find(other).filter(|t| **t != terminal) {
+            // Several inputs may measure the same signal.
+            let shorts = |t: &str| {
+                t != terminal && (instrument.class.has_output() || [t, terminal].contains(&"GND"))
+            };
+            let joined = |t: &str| nets.used.get(&format!("{owner}.{t}")) == Some(&net);
+            if let Some(other) = terminals.iter().find(|t| shorts(t) && joined(t)) {
                 return Err(E::custom(format!(
                     "the net \"{net}\" shorts {owner}.{other} and {text}"
                 )));
@@ -646,6 +650,11 @@ mod tests {
         }
         let error = read(&format!("{start}  x: [a.+, dut.X, a.-]\n")).unwrap_err();
         assert!(error.contains("shorts a.+ and a.-"), "{error}");
+        // Two inputs may measure the same signal, but not the ground.
+        let scope = "instruments: {s: {class: Oscilloscope, driver: simulated}}\nconnections:\n";
+        read(&format!("{scope}  x: [s.CH1, s.CH2, dut.X]\n")).unwrap();
+        let error = read(&format!("{scope}  x: [s.CH1, s.CH2, s.GND]\n")).unwrap_err();
+        assert!(error.contains("shorts s.CH1 and s.GND"), "{error}");
     }
 
     /// @relation(MOD-006, MOD-009, scope=function)

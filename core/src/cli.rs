@@ -371,7 +371,9 @@ fn capture(options: &Options, client: &Client, arguments: &CaptureArgs) -> Resul
         let message = format!("{} already exists", path.display());
         return Err(Failure::new(Exit::Other, message));
     }
-    let waveforms: Waveforms = client.send(&address, &arguments.settings())?;
+    let settings = arguments.settings();
+    let limit = REQUEST_TIMEOUT + settings.waits();
+    let waveforms: Waveforms = client.send_within(limit, &address, &settings)?;
     if let Some(path) = output {
         let mut text = Vec::new();
         match is_json(path) {
@@ -928,7 +930,17 @@ impl Client {
     }
 
     fn send<T: DeserializeOwned>(&self, path: &str, values: &impl Serialize) -> Result<T> {
+        self.send_within(REQUEST_TIMEOUT, path, values)
+    }
+
+    fn send_within<T: DeserializeOwned>(
+        &self,
+        limit: Duration,
+        path: &str,
+        values: &impl Serialize,
+    ) -> Result<T> {
         let request = self.agent.post(format!("{}{path}", self.base));
+        let request = request.config().timeout_global(Some(limit)).build();
         self.answer(request.send_json(values))
     }
 

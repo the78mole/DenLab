@@ -33,6 +33,9 @@ pub struct Scope<T: Transport> {
     /// Settings that the instrument has. Applying them again would switch its
     /// relays.
     applied: Option<Config>,
+    /// Why the connection was lost. Samples of an aborted capture may still be
+    /// on their way, so only a new driver may talk to the instrument again.
+    lost: Option<String>,
 }
 
 /// What an error means for the service.
@@ -46,12 +49,12 @@ pub fn failure(error: Error) -> Failure {
 /// Codes of the converter per division.
 ///
 /// The library has measured a unit with the PCB 1.06, where the scale depends on
-/// the sampling rate. Since PCB 1.08, the gain of the converter makes up for
+/// the sampling rate. On all others, the gain of the converter makes up for
 /// that, and the scale is the same at every rate. Measured with the calibrator
 /// at 0.5, 1 and 2 V per division on all channels of a unit with the PCB 1.08.
 fn counts_per_div(pcb: &str, library: f64) -> f64 {
     match parse_pcb_revision(pcb.as_bytes()) {
-        105 | 106 => library,
+        106 => library,
         _ => COUNTS_PER_DIV,
     }
 }
@@ -196,6 +199,7 @@ impl<T: Transport> Scope<T> {
         Ok(Self {
             scope: hantek::Scope::new(transport).map_err(failure)?,
             applied: None,
+            lost: None,
         })
     }
 
@@ -210,10 +214,28 @@ impl<T: Transport> Scope<T> {
     }
 
     pub fn read(&mut self) -> Result<(), Failure> {
-        self.scope.state().map(drop).map_err(failure)
+        self.unless_lost(|scope| scope.scope.state().map(drop).map_err(failure))
     }
 
     pub fn capture(&mut self, settings: &pb::Capture) -> Result<pb::Waveforms, Failure> {
+        self.unless_lost(|scope| scope.capture_now(settings))
+    }
+
+    fn unless_lost<R>(
+        &mut self,
+        action: impl FnOnce(&mut Self) -> Result<R, Failure>,
+    ) -> Result<R, Failure> {
+        if let Some(reason) = &self.lost {
+            return Err(Failure::Lost(reason.clone()));
+        }
+        let result = action(self);
+        if let Err(Failure::Lost(reason)) = &result {
+            self.lost = Some(reason.clone());
+        }
+        result
+    }
+
+    fn capture_now(&mut self, settings: &pb::Capture) -> Result<pb::Waveforms, Failure> {
         let pcb = self.scope.info().pcb_version.clone();
         let scale = |library| counts_per_div(&pcb, library);
         let (config, timeout) = translate(settings, scale)?;
@@ -426,6 +448,23 @@ mod tests {
         let mut scope = Scope::new(mock(&[128, 255])).unwrap();
         let result = scope.capture(&settings(&[1], 1.0, 1e-3)).unwrap();
         assert!(result.waveforms[0].clipped);
+    }
+
+    #[test]
+    fn nothing_is_read_after_an_aborted_capture() {
+        let mut mock = mock(&[128]);
+        mock.on_bulk_in(|_, length| match length {
+            ..=512 => vec![0xff; length],
+            _ => vec![],
+        });
+        let mut scope = Scope::new(mock).unwrap();
+        assert!(scope.read().is_ok());
+        let result = scope.capture(&settings(&[1], 1.0, 1e-3));
+        assert!(matches!(result, Err(Failure::Lost(_))), "{result:?}");
+        // The instrument answers again, but the samples may be old.
+        assert!(matches!(scope.read(), Err(Failure::Lost(_))));
+        let result = scope.capture(&settings(&[1], 1.0, 1e-3));
+        assert!(matches!(result, Err(Failure::Lost(_))), "{result:?}");
     }
 
     #[test]

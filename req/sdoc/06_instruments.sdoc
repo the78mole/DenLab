@@ -661,7 +661,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Oscilloscopes
 STATEMENT: >>>
-DenLab must have an instrument class ``Oscilloscope``. The user must be able to capture the signals of several channels at the same time and to choose the channels, the voltage and the time per division, and the channel, level and edge of the trigger. DenLab must return all samples with the sampling interval and the position of the trigger, and must say when a signal was outside the range. DenLab must reject a setting that the instrument does not have, instead of choosing another one. While DenLab waits for a trigger, the other instruments must remain usable.
+DenLab must have an instrument class ``Oscilloscope``. The user must be able to capture the signals of several channels at the same time and to choose the channels, the voltage and the time per division, and the channel, level and edge of the trigger. DenLab must return all samples with the sampling interval and the position of the trigger, and must say when a signal was outside the range. DenLab must reject a setting that the instrument does not have, instead of choosing another one. While DenLab waits for a trigger, the other instruments must remain usable. The panel of an oscilloscope shows the connection. It has no set values and no output to switch, so this part of OPS-004 does not apply to it.
 <<<
 RATIONALE: >>>
 An oscilloscope has no output, so nothing has to be switched off and there are no limits. A setting that was changed silently would make a measurement misleading.
@@ -672,7 +672,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Oszilloskope
 
-Aussage: DenLab muss eine Geräteklasse ``Oscilloscope`` haben. Der Nutzer muss die Signale mehrerer Kanäle gleichzeitig aufnehmen können und dabei die Kanäle, die Spannung und die Zeit pro Skalenteil sowie Kanal, Pegel und Flanke des Triggers wählen können. DenLab muss alle Abtastwerte mit dem Abtastintervall und der Stelle des Triggers liefern und sagen, wenn ein Signal außerhalb des Bereichs lag. Eine Einstellung, die das Gerät nicht hat, muss DenLab ablehnen, statt eine andere zu wählen. Während DenLab auf einen Trigger wartet, müssen die anderen Geräte bedienbar bleiben.
+Aussage: DenLab muss eine Geräteklasse ``Oscilloscope`` haben. Der Nutzer muss die Signale mehrerer Kanäle gleichzeitig aufnehmen können und dabei die Kanäle, die Spannung und die Zeit pro Skalenteil sowie Kanal, Pegel und Flanke des Triggers wählen können. DenLab muss alle Abtastwerte mit dem Abtastintervall und der Stelle des Triggers liefern und sagen, wenn ein Signal außerhalb des Bereichs lag. Eine Einstellung, die das Gerät nicht hat, muss DenLab ablehnen, statt eine andere zu wählen. Während DenLab auf einen Trigger wartet, müssen die anderen Geräte bedienbar bleiben. Das Bedienfeld eines Oszilloskops zeigt die Verbindung. Es hat keine Sollwerte und keinen Ausgang zum Schalten, deshalb gilt dieser Teil von OPS-004 dafür nicht.
 
 Begründung: Ein Oszilloskop hat keinen Ausgang, deshalb muss nichts abgeschaltet werden und es gibt keine Limits. Eine stillschweigend geänderte Einstellung würde eine Messung irreführend machen.
 

@@ -57,7 +57,7 @@ The service adds one more argument:
 
 The class `Oscilloscope` only gets `Read`, which asks whether the instrument still
 answers, and `Capture`. A capture may take 6 seconds longer than the time to wait
-for the trigger. An oscilloscope has no output: the rules about switching off do
+for the trigger. A driver that hangs during a capture is only noticed after that. An oscilloscope has no output: the rules about switching off do
 not apply, and the service does not start `switch-off`.
 
 ## Rules for every driver
