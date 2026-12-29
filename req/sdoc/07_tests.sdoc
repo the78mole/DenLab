@@ -765,3 +765,33 @@ Kommentar: [Claude] Wunsch von the78mole vom 23.12.2026. Am 26.12.2026 hat the78
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-012
+
+[REQUIREMENT]
+MID: 1e9b284a2a4b4419b619832db356087a
+UID: TST-038
+STATUS: Proposed
+STAGE: Later
+TITLE: Instruments with several functions on the test bench
+STATEMENT: >>>
+The test bench must show every function of an instrument as a stylised device of its own, at the place that [LINK: TST-036] provides for its class. The devices of one instrument must be recognisable as belonging together, and must show the state of the connection together.
+<<<
+RATIONALE: >>>
+The generator of a combined instrument feeds the device under test and belongs on the left, its oscilloscope belongs on the right. The user must still see that both depend on the same instrument.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Geräte mit mehreren Funktionen auf dem Prüfplatz
+
+Aussage: Der Prüfplatz muss jede Funktion eines Geräts als eigenes stilisiertes Gerät zeigen, an der Stelle, die [LINK: TST-036] für seine Klasse vorsieht. Die stilisierten Geräte eines Geräts müssen als zusammengehörig erkennbar sein und den Zustand der Verbindung gemeinsam zeigen.
+
+Begründung: Der Generator eines Kombigeräts speist den Prüfling und gehört nach links, sein Oszilloskop gehört nach rechts. Der Nutzer muss trotzdem sehen, dass beide vom selben Gerät abhängen.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-001
+- TYPE: Parent
+  VALUE: UR-002

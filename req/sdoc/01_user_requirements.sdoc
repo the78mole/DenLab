@@ -340,3 +340,28 @@ Aussage: Der Nutzer muss einen Treiber für ein Gerät ergänzen können, ohne d
 
 Kommentar: [Claude] Wunsch von the78mole, am 26.12.2026 bestätigt.
 <<<
+
+[REQUIREMENT]
+MID: d3f452d2cab541abae27a82dd12f1108
+UID: UR-016
+STATUS: Proposed
+STAGE: Later
+TITLE: Synchronise instruments
+STATEMENT: >>>
+The user must be able to synchronise instruments with each other through triggers and common clocks, more exactly than commands from the computer allow.
+<<<
+RATIONALE: >>>
+A command from the computer reaches two instruments at slightly different times, often milliseconds apart. An oscilloscope that has to record the start of a waveform needs a trigger from the generator.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Geräte synchronisieren
+
+Aussage: Der Nutzer muss Geräte über Trigger und gemeinsame Takte miteinander synchronisieren können, genauer als es mit Befehlen vom Rechner geht.
+
+Begründung: Ein Befehl vom Rechner erreicht zwei Geräte zu leicht verschiedenen Zeiten, oft mit Millisekunden Abstand. Ein Oszilloskop, das den Beginn eines Signalverlaufs aufzeichnen soll, braucht einen Trigger vom Generator.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<

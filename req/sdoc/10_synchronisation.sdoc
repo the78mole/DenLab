@@ -1,0 +1,353 @@
+[DOCUMENT]
+MID: aeb6aa10ffc54782b048051b08230288
+TITLE: DenLab: Triggers and clocks
+UID: DL-SYS-SYN
+VERSION: @GIT_VERSION (Git branch: @GIT_BRANCH)
+DATE: @GIT_COMMIT_DATETIME
+PREFIX: SYN-
+OPTIONS:
+  ENABLE_MID: True
+  VIEW_STYLE: Table
+  NODE_IN_TOC: True
+
+[GRAMMAR]
+IMPORT_FROM_FILE: @denlab
+
+[TEXT]
+MID: 7f206cb229fb4ae7af495d0ff7f3ddbb
+STATEMENT: >>>
+This document describes how instruments are synchronised through triggers and clocks. The driver states what an instrument can do, the setup states which lines exist, and the test states what has to be synchronised.
+<<<
+COMMENT: >>>
+[DE] Dieses Dokument beschreibt, wie Geräte über Trigger und Takte synchronisiert werden. Der Treiber gibt an, was ein Gerät kann, der Aufbau, welche Leitungen es gibt, und der Test, was synchronisiert werden muss.
+<<<
+
+[REQUIREMENT]
+MID: e14c013622bb42eebc996606e5e03d53
+UID: SYN-001
+STATUS: Proposed
+STAGE: Later
+TITLE: Trigger terminals of an instrument
+STATEMENT: >>>
+A driver must state the trigger inputs and outputs of its instrument, the events that the instrument can signal and the actions that a trigger can start. For every trigger input, it must state the edges or levels it reacts to and the permitted voltage. It must state the delay and its variation (jitter), or state that they are unknown. It must also state trigger connections inside the instrument, for example from its generator to its oscilloscope.
+<<<
+RATIONALE: >>>
+Events are, for example, the start of a waveform or an exceeded level, actions the start of a waveform or of a recording. ATML describes the same with trigger ports that have a direction and a type.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Trigger-Anschlüsse eines Geräts
+
+Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts angeben, die Ereignisse, die das Gerät melden kann, und die Aktionen, die ein Trigger auslösen kann. Für jeden Trigger-Eingang muss er die Flanken oder Pegel angeben, auf die er reagiert, und die zulässige Spannung. Er muss die Verzögerung und ihre Schwankung (Jitter) angeben oder angeben, dass sie unbekannt sind. Er muss auch Trigger-Verbindungen im Inneren des Geräts angeben, zum Beispiel von seinem Generator zu seinem Oszilloskop.
+
+Begründung: Ereignisse sind zum Beispiel der Beginn eines Signalverlaufs oder ein überschrittener Pegel, Aktionen der Start eines Signalverlaufs oder einer Aufnahme. ATML beschreibt dasselbe mit Trigger-Ports, die eine Richtung und einen Typ haben.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: 22cc7db839384d149045bd434d2bd9c5
+UID: SYN-002
+STATUS: Proposed
+STAGE: Later
+TITLE: Reference clock
+STATEMENT: >>>
+A driver must state which sources its instrument accepts for its reference clock (internal, external or backplane), with the permitted frequencies, and whether it can output its own clock. The user must be able to choose the source in the setup. DenLab must check before a test starts and during the test that the instrument is locked to the chosen source, as far as the instrument reports it. If it is not locked, the test must not start or must fail. If the instrument does not report it, DenLab must show this.
+<<<
+RATIONALE: >>>
+A trigger only aligns the start. Afterwards, instruments with separate clocks drift apart: with a difference of 25 ppm, by 25 µs in every second.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Referenztakt
+
+Aussage: Ein Treiber muss angeben, welche Quellen sein Gerät für seinen Referenztakt annimmt (intern, extern oder Backplane), mit den zulässigen Frequenzen, und ob es seinen eigenen Takt ausgeben kann. Der Nutzer muss die Quelle im Aufbau wählen können. DenLab muss vor dem Start eines Tests und während des Tests prüfen, dass das Gerät auf die gewählte Quelle eingerastet ist, soweit das Gerät es meldet. Ist es nicht eingerastet, darf der Test nicht starten oder muss fehlschlagen. Meldet das Gerät es nicht, muss DenLab das zeigen.
+
+Begründung: Ein Trigger gleicht nur den Beginn ab. Danach laufen Geräte mit getrennten Takten auseinander: bei 25 ppm Unterschied um 25 µs in jeder Sekunde.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: ac5ea3a2c9014c31953b2d94a9b488e2
+UID: SYN-003
+STATUS: Proposed
+STAGE: Later
+TITLE: Trigger and clock lines in the setup
+STATEMENT: >>>
+The setup must describe cables for triggers and clocks as nets according to [LINK: MOD-007], like all other connections. DenLab must reject a net that joins several trigger or clock outputs, and a net whose output can exceed the permitted voltage of an input.
+<<<
+RATIONALE: >>>
+No second kind of connection is needed, and the lines appear in the diagram and in the ATML export. Two outputs on one line can damage each other.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Trigger- und Taktleitungen im Aufbau
+
+Aussage: Der Aufbau muss Kabel für Trigger und Takte wie alle anderen Verbindungen als Netze nach [LINK: MOD-007] beschreiben. DenLab muss ein Netz ablehnen, das mehrere Trigger- oder Taktausgänge verbindet, und ein Netz, dessen Ausgang die zulässige Spannung eines Eingangs überschreiten kann.
+
+Begründung: Es braucht keine zweite Art von Verbindung, und die Leitungen erscheinen im Diagramm und im ATML-Export. Zwei Ausgänge auf einer Leitung können sich gegenseitig beschädigen.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: f92d8373450549f1b60990b15d89eedb
+UID: SYN-004
+STATUS: Proposed
+STAGE: Later
+TITLE: Lines of a chassis
+STATEMENT: >>>
+The setup must be able to name a chassis, such as a PXI chassis, and the slot of every instrument in it. DenLab must then know the trigger and clock lines of the backplane without the user entering them as nets, including the star trigger and the limits between segments of the trigger bus. The user must be able to reserve lines that DenLab must not use. DenLab must never let two instruments drive the same line at the same time, and must release its lines after a test.
+<<<
+RATIONALE: >>>
+In a PXI chassis, the backplane connects the instruments: eight shared trigger lines, star triggers with equal lengths from the system timing slot, and common clocks. Large chassis divide the trigger bus into segments. Programs other than DenLab may use lines too.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Leitungen eines Chassis
+
+Aussage: Der Aufbau muss ein Chassis, zum Beispiel ein PXI-Chassis, und den Steckplatz jedes Geräts darin nennen können. DenLab muss dann die Trigger- und Taktleitungen der Backplane kennen, ohne dass der Nutzer sie als Netze einträgt, auch den Star-Trigger und die Grenzen zwischen den Segmenten des Trigger-Busses. Der Nutzer muss Leitungen reservieren können, die DenLab nicht verwenden darf. DenLab darf nie zwei Geräte gleichzeitig dieselbe Leitung treiben lassen und muss seine Leitungen nach einem Test freigeben.
+
+Begründung: In einem PXI-Chassis verbindet die Backplane die Geräte: acht gemeinsame Trigger-Leitungen, gleich lange Star-Trigger vom System-Timing-Steckplatz und gemeinsame Takte. Große Chassis teilen den Trigger-Bus in Segmente. Auch andere Programme als DenLab können Leitungen verwenden.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
+MID: 378970bfa762469fb85820b9a07c9fe9
+UID: SYN-005
+STATUS: Proposed
+STAGE: Later
+TITLE: Timing controllers
+STATEMENT: >>>
+DenLab must have an instrument class ``TimingController`` for instruments that route, delay or generate triggers and clocks, for example a star trigger controller in a PXI chassis or an external trigger distributor. The driver must state which inputs can be routed to which outputs. DenLab must set the routes that a test needs by itself.
+<<<
+RATIONALE: >>>
+Such an instrument has no signal for the device under test. It is comparable to a switch matrix for triggers.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Timing-Controller
+
+Aussage: DenLab muss eine Geräteklasse ``TimingController`` für Geräte haben, die Trigger und Takte weiterleiten, verzögern oder erzeugen, zum Beispiel ein Star-Trigger-Controller in einem PXI-Chassis oder ein externer Trigger-Verteiler. Der Treiber muss angeben, welche Eingänge sich auf welche Ausgänge leiten lassen. DenLab muss die Wege, die ein Test braucht, selbst einstellen.
+
+Begründung: Ein solches Gerät hat kein Signal für den Prüfling. Es ist mit einer Schaltmatrix für Trigger vergleichbar.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-004
+
+[REQUIREMENT]
+MID: a7e89032b01049ff87d8c5c8ef3d2df9
+UID: SYN-006
+STATUS: Proposed
+STAGE: Later
+TITLE: Synchronisation in a test
+STATEMENT: >>>
+A test must be able to state for every signal which event starts it (``sync``) and during which event it is active (``gate``), as in STD. The event must be the start of another signal, a level that a signal at a terminal of the device under test crosses, or a clock. The test must not name trigger lines or instruments for this. The user must be able to state a delay and the largest permitted time error.
+<<<
+RATIONALE: >>>
+STD (IEEE 1641) has the inputs Sync and Gate for every signal and own components for events. A test then also runs in another setup with other lines and can be exported ([LINK: TST-020]).
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Synchronisierung in einem Test
+
+Aussage: Ein Test muss für jedes Signal angeben können, welches Ereignis es startet (``sync``) und während welches Ereignisses es aktiv ist (``gate``), wie in STD. Das Ereignis muss der Beginn eines anderen Signals, ein Pegel, den ein Signal an einer Klemme des Prüflings kreuzt, oder ein Takt sein. Der Test darf dafür keine Trigger-Leitungen oder Geräte nennen. Der Nutzer muss eine Verzögerung und den größten zulässigen Zeitfehler angeben können.
+
+Begründung: STD (IEEE 1641) hat für jedes Signal die Eingänge Sync und Gate und eigene Bausteine für Ereignisse. Ein Test läuft dann auch in einem anderen Aufbau mit anderen Leitungen und lässt sich exportieren ([LINK: TST-020]).
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 550e32ca2bab4fbb999c32b117a4e280
+UID: SYN-007
+STATUS: Proposed
+STAGE: Later
+TITLE: Hardware trigger or rejection
+STATEMENT: >>>
+DenLab must choose a path of trigger lines in the setup for every synchronisation in a test on real instruments. If there is none, or if its time error is larger than permitted or unknown although the test states a limit, DenLab must reject the test before it starts and name the reason. It must not use commands from the computer instead. The result must name the path used and its time error, as far as known. In a simulation, the synchronisation must work without trigger lines.
+<<<
+RATIONALE: >>>
+If only the timeline matters, the test can give signals the same time on it, and commands from the computer are sufficient. ``sync`` therefore always means more than that. A silent replacement would make measurements misleading.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Hardware-Trigger oder Ablehnung
+
+Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten einen Weg aus Trigger-Leitungen im Aufbau wählen. Gibt es keinen, oder ist sein Zeitfehler größer als zulässig oder unbekannt, obwohl der Test eine Grenze nennt, muss DenLab den Test vor dem Start ablehnen und den Grund nennen. Es darf nicht stattdessen Befehle vom Rechner verwenden. Das Ergebnis muss den verwendeten Weg und seinen Zeitfehler nennen, soweit bekannt. In einer Simulation muss die Synchronisierung ohne Trigger-Leitungen funktionieren.
+
+Begründung: Kommt es nur auf die Zeitleiste an, kann der Test Signalen darauf dieselbe Zeit geben, und Befehle vom Rechner reichen. ``sync`` bedeutet deshalb immer mehr als das. Ein stillschweigender Ersatz würde Messungen irreführend machen.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
+MID: e432ffb01ed24aa7b2e3278606da2597
+UID: SYN-008
+STATUS: Proposed
+STAGE: Later
+TITLE: Arm before the start
+STATEMENT: >>>
+DenLab must first prepare (arm) all instruments that wait for a trigger, and may only start the source of the trigger after all of them have confirmed that they are ready. If a trigger does not arrive within a time that the test states, DenLab must abort the waiting instruments, switch off the outputs of the test and let the test step fail.
+<<<
+RATIONALE: >>>
+An oscilloscope that is not ready yet misses the trigger. Without a time limit, a missing cable would block the test.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Vor dem Start scharf schalten
+
+Aussage: DenLab muss zuerst alle Geräte vorbereiten (scharf schalten), die auf einen Trigger warten, und darf die Quelle des Triggers erst starten, wenn alle bestätigt haben, dass sie bereit sind. Kommt ein Trigger nicht innerhalb einer Zeit, die der Test angibt, muss DenLab die wartenden Geräte abbrechen, die Ausgänge des Tests abschalten und den Testschritt fehlschlagen lassen.
+
+Begründung: Ein Oszilloskop, das noch nicht bereit ist, verpasst den Trigger. Ohne zeitliche Grenze würde ein fehlendes Kabel den Test blockieren.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 86178a16902b4c84a5d5fc63e37472d4
+UID: SYN-009
+STATUS: Proposed
+STAGE: Later
+TITLE: Outputs that a trigger can switch
+STATEMENT: >>>
+Before DenLab arms an output that a trigger can switch on or change, it must check all values that the trigger can set against the limits of the output and the ratings of the instrument. It must show such an output as armed. Whenever DenLab or a driver switches off an output, this must also disarm it, so that a later trigger cannot switch it on or change it. If the instrument cannot do this, DenLab must not arm the output. If the connection to an armed instrument is lost, DenLab must show that its output can still switch on.
+<<<
+RATIONALE: >>>
+A hardware trigger acts without the service, so the service cannot reject anything at that moment. Without disarming, an output could switch on after "All Outputs Off".
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Ausgänge, die ein Trigger schalten kann
+
+Aussage: Bevor DenLab einen Ausgang scharf schaltet, den ein Trigger einschalten oder ändern kann, muss es alle Werte, die der Trigger einstellen kann, gegen die Grenzen des Ausgangs und die Nennwerte des Geräts prüfen. Es muss einen solchen Ausgang als scharf anzeigen. Immer wenn DenLab oder ein Treiber einen Ausgang abschaltet, muss das auch die Scharfschaltung aufheben, damit ein späterer Trigger ihn nicht einschalten oder ändern kann. Kann das Gerät das nicht, darf DenLab den Ausgang nicht scharf schalten. Geht die Verbindung zu einem scharfen Gerät verloren, muss DenLab zeigen, dass sein Ausgang noch einschalten kann.
+
+Begründung: Ein Hardware-Trigger wirkt ohne den Dienst, der Dienst kann in diesem Moment also nichts ablehnen. Ohne das Aufheben könnte ein Ausgang nach „All Outputs Off“ einschalten.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: dda96a28453741deb53896b7cb06dbde
+UID: SYN-010
+STATUS: Proposed
+STAGE: Later
+TITLE: Common time of synchronised recordings
+STATEMENT: >>>
+Recordings and generated signals that are synchronised by the same trigger must have a common zero of time at this trigger. DenLab must correct delays that it knows. It must state for every recording the remaining time error, or that it is unknown, and whether the instruments used a common reference clock.
+<<<
+RATIONALE: >>>
+Only then can curves of several instruments be compared in one diagram. The timestamps of the service from [LINK: ARCH-011] are too inexact for this.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Gemeinsame Zeit synchronisierter Aufnahmen
+
+Aussage: Aufnahmen und erzeugte Signale, die derselbe Trigger synchronisiert, müssen einen gemeinsamen Zeitnullpunkt bei diesem Trigger haben. DenLab muss Verzögerungen korrigieren, die es kennt. Es muss zu jeder Aufnahme den verbleibenden Zeitfehler angeben oder dass er unbekannt ist, und ob die Geräte einen gemeinsamen Referenztakt verwendet haben.
+
+Begründung: Nur dann lassen sich Kurven mehrerer Geräte in einem Diagramm vergleichen. Die Zeitstempel des Dienstes aus [LINK: ARCH-011] sind dafür zu ungenau.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-011
+
+[REQUIREMENT]
+MID: 5bade30a01f648a481e4ee242796fd3f
+UID: SYN-011
+STATUS: Proposed
+STAGE: Later
+TITLE: Show synchronisation in the web UI
+STATEMENT: >>>
+The test bench must be able to show trigger and clock lines, distinguishable from the lines to the device under test, and must be able to hide them. The timeline must show which event starts a signal. If the user moves the event, everything that it starts must move with it. The user must be able to create a synchronisation there without choosing a trigger line, and must see at once if the setup has no path for it.
+<<<
+RATIONALE: >>>
+A PXI chassis alone has many lines. Shown all the time, they would hide the signals that matter for the device under test.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Synchronisierung in der Weboberfläche zeigen
+
+Aussage: Der Prüfplatz muss Trigger- und Taktleitungen zeigen können, unterscheidbar von den Leitungen zum Prüfling, und sie ausblenden können. Die Zeitleiste muss zeigen, welches Ereignis ein Signal startet. Verschiebt der Nutzer das Ereignis, muss sich alles mitverschieben, was es startet. Der Nutzer muss dort eine Synchronisierung anlegen können, ohne eine Trigger-Leitung zu wählen, und sofort sehen, wenn der Aufbau keinen Weg dafür hat.
+
+Begründung: Schon ein PXI-Chassis hat viele Leitungen. Ständig angezeigt würden sie die Signale verdecken, auf die es für den Prüfling ankommt.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-001
