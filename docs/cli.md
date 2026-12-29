@@ -165,7 +165,7 @@ denlab on generator
   on. Without it, the signal is continuous.
 - Every command sets the whole signal, also while the output is on. What is not
   stated has its default value, not the last one.
-- The driver rejects values that the instrument does not have.
+- The driver rejects values that are outside of the range of the instrument.
 
 **All voltages are those without a load**, unless the [setup](#function-generator-in-the-setup)
 states the load. Many generators show the voltage with a load of 50 Ohm instead:
@@ -628,7 +628,7 @@ and watts.
 | `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument or a function with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
-| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, the last two are optional. For an own waveform `"shape": "samples"` and `"samples": [0, 1, 0, -1]` |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, the last two are optional. For an own waveform `"shape": "samples"` and `"samples": [0, 1, 0, -1]`. With the last seen signal in `based_on`, nothing is set if it has changed since |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` also with `falling` and `timeout_second` |
 | `GET /api/v1/recordings` | all recordings and the one that is running |

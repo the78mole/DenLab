@@ -174,7 +174,7 @@ denlab on generator
   danach an. Ohne Angabe läuft das Signal dauernd.
 - Jeder Befehl stellt das ganze Signal ein, auch bei eingeschaltetem Ausgang. Was
   fehlt, bekommt den Standardwert, nicht den letzten Wert.
-- Der Treiber lehnt Werte ab, die das Gerät nicht hat.
+- Der Treiber lehnt Werte ab, die außerhalb des Bereichs des Geräts liegen.
 
 **Alle Spannungen gelten ohne Last**, außer der
 [Aufbau](#funktionsgenerator-im-aufbau) nennt die Last. Viele Generatoren zeigen
@@ -648,7 +648,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät oder einer Funktion mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
-| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, die letzten beiden sind optional. Für einen eigenen Verlauf `"shape": "samples"` und `"samples": [0, 1, 0, -1]` |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, die letzten beiden sind optional. Für einen eigenen Verlauf `"shape": "samples"` und `"samples": [0, 1, 0, -1]`. Mit dem zuletzt gesehenen Signal in `based_on` wird nichts eingestellt, wenn es sich seitdem geändert hat |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` auch mit `falling` und `timeout_second` |
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |

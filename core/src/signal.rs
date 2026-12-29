@@ -100,6 +100,10 @@ pub struct Generate {
     /// offset minus the amplitude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<f32>,
+    /// The signal that somebody has seen who only wants to change a part of it. If
+    /// the instrument has another one by now, nothing is set.
+    #[serde(default, skip_serializing)]
+    pub based_on: Option<Signal>,
 }
 
 impl Generate {
@@ -199,6 +203,17 @@ impl Signal {
         let extreme = self.offset_volt + self.peak_volt.copysign(self.offset_volt);
         // The amplitude of noise, for example, does not say what it can reach.
         Some(extreme).filter(|volt| volt.is_finite() && self.shape != Shape::Other)
+    }
+
+    /// Whether it is the same signal, apart from the exactness of the numbers.
+    /// Nobody knows whether two own waveforms have the same samples.
+    pub fn is_like(&self, other: &Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * a.abs().max(b.abs());
+        (self.shape, self.periods, self.sample_count)
+            == (other.shape, other.periods, other.sample_count)
+            && near(self.hertz, other.hertz)
+            && near(self.peak_volt, other.peak_volt)
+            && near(self.offset_volt, other.offset_volt)
     }
 
     /// Checks the highest and the lowest instantaneous value.
@@ -418,6 +433,7 @@ mod tests {
             offset_volt: 10.0,
             periods: None,
             samples: Vec::new(),
+            based_on: None,
         }
     }
 

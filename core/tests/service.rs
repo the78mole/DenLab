@@ -2745,6 +2745,16 @@ fn function_generator_is_operated_with_single_commands() {
     assert_eq!(state["signal"]["periods"], 3);
     assert_eq!(lab.instrument("free").samples, [0.0, 1.0, -0.5]);
 
+    // Somebody who has seen another signal must not set parts of it again.
+    let mut change = json!({"shape": "sine", "hertz": 50, "peak_volt": 2, "based_on": set});
+    let address = "/api/v1/instruments/free/generate";
+    let answer = lab.send("POST", address, &change);
+    assert!(answer.contains("has changed in the meantime"), "{answer}");
+    assert_eq!(lab.instrument("free").samples, [0.0, 1.0, -0.5]);
+    change["based_on"] = state["signal"].clone();
+    let answer = lab.send("POST", address, &change);
+    assert!(answer.contains("200 OK"), "{answer}");
+
     // Only its own command fits to it.
     let error = lab.fails(4, &["set", "free", "--voltage", "1 V"]);
     assert!(error.contains("denlab generate free"), "{error}");
@@ -2811,6 +2821,10 @@ fn limits_of_a_signal_apply_to_its_highest_and_lowest_value() {
     let error = lab.no_signal("free", ["40 V", "3 V"], &[]);
     assert!(error.contains("above the limit of 42 V"), "{error}");
     lab.signal("free", ["40 V", "2 V"], &[]);
+    // As inexact as a sum such as 0.1 V + 0.2 V: OVP must not trip.
+    lab.signal("free", ["42.00001 V", "0 V"], &[]);
+    lab.ok(&["on", "free"]);
+    assert_eq!(lab.ok(&["measure", "free"])["state"]["output_on"], true);
 }
 
 /// Somebody has changed the signal on the instrument.

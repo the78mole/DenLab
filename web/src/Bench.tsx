@@ -520,11 +520,16 @@ function Device({ data }: NodeProps<DeviceNode>) {
 function Generator({ data }: NodeProps<DeviceNode>) {
   const { instrument } = data;
   const generator = useGenerator(instrument);
-  const { signal, draft } = generator;
+  const { signal } = generator;
+  const error =
+    generator.error ??
+    (generator.needsFile
+      ? "A change needs the file with the own waveform again. Choose it in the details."
+      : null);
   return (
-    <OutputDevice data={data} output={generator} jacks={SIGNAL_JACKS}>
+    <OutputDevice data={data} output={{ ...generator, error }} jacks={SIGNAL_JACKS}>
       <div className="lcd signal-lcd">
-        <Curve signal={signal} samples={draft.samples?.isNew ? undefined : draft.samples?.values} />
+        <Curve signal={signal} samples={generator.waveform} />
         <Status
           instrument={instrument}
           normal={signal ? describe(signal) : "Unknown signal"}

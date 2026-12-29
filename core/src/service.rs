@@ -2761,6 +2761,15 @@ impl Service {
         let states = self.current(instrument, &token).await?;
         let state = states.iter().find(|state| state.output == output.output);
         let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+        if let Some(seen) = wanted.based_on {
+            let now = state.state.signal;
+            if !now.is_some_and(|now| now.is_like(&seen)) {
+                return Err(rejected(
+                    "the signal has changed in the meantime, so nothing was set. Check it and \
+                     try again",
+                ));
+            }
+        }
         let old = state.state.signal.and_then(|signal| signal.extreme());
         let rises = old.is_none_or(|old| {
             let new = signal.extreme().map_or(f64::NAN, f64::abs);

@@ -343,8 +343,8 @@ enum Protection {
 // load. An instrument that is set to show the voltage for a load of 50 Ohm
 // generates twice as much: the driver converts it.
 
-// Sets the signal and reads it back. If the instrument does not have a value, the
-// driver refuses it instead of choosing another one. While the output is on, no
+// Sets the signal and reads it back. The driver rounds to the nearest step of the
+// instrument and refuses a value outside of its range. While the output is on, no
 // value on the way may be outside of the old and the new signal.
 message Generate {
   Signal signal = 1;

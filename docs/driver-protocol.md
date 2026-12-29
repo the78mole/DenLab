@@ -144,7 +144,8 @@ apply too. The driver
 - answers every request with the signal that it has read from the instrument, also
   while the output is off. It reports a signal that the protocol does not know, such
   as noise, with `SHAPE_UNSPECIFIED`.
-- refuses a value that the instrument does not have, instead of rounding it.
+- rounds a value to the nearest step of the instrument, and refuses one that is
+  outside of its range or a shape that it does not have.
 - chooses the order of its commands so that, while the output is on, **no value on
   the way is outside of the old and the new signal**. For example, it lowers the
   amplitude first and then raises the offset.

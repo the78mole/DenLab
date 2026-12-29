@@ -703,12 +703,14 @@ test("the signal of a function generator is set as a whole", async () => {
   expect(button("On").disabled).toBe(true);
   await click("Set");
   const set = { shape: "sine", hertz: 2.5e6, peak_volt: 2, offset_volt: -0.5, periods: 3 };
-  expect(requests).toEqual([[GENERATE, set]]);
-  send(generator({ ...SIGNAL, ...set, shape: "sine" }));
+  // The service sets nothing if somebody else has changed the signal meanwhile.
+  expect(requests).toEqual([[GENERATE, { ...set, based_on: SIGNAL }]]);
+  const now = { ...SIGNAL, ...set, shape: "sine" } as const;
+  send(generator(now));
   expect(field("Periods").value).toBe("3");
   enter("Periods", "");
   await click("Set");
-  expect(requests[1]![1]).toEqual({ ...set, periods: null });
+  expect(requests[1]![1]).toEqual({ ...set, periods: null, based_on: now });
   await click("On");
   expect(requests[2]![0]).toBe("POST /api/v1/instruments/gen/on");
   for (const [name, value] of [
@@ -738,13 +740,21 @@ test("an own waveform comes from a file and is sent again with every change", as
   expect(screen.getByRole("alert").textContent).toContain('"2"');
   await choose("0\n1\n-1\n");
   expect(screen.queryByRole("alert")).toBeNull();
+  const own: Signal = { ...SIGNAL, shape: "samples", sample_count: 3 };
+  answer = () => Response.json(generator(own));
   await click("Set");
   expect(requests[0]![1]).toMatchObject({ shape: "samples", samples: [0, 1, -1] });
-  send(generator({ ...SIGNAL, shape: "samples", sample_count: 3 }));
+  send(generator(own));
+  expect(document.body.textContent).toContain("own.csv, 3 samples, set");
   expect(button("On").disabled).toBe(false);
   enter("Amplitude in V", "1");
   await click("Set");
   expect(requests[1]![1]).toMatchObject({ peak_volt: 1, samples: [0, 1, -1] });
+  // Somebody else has set another own waveform, which must not be replaced.
+  send(generator({ ...own, sample_count: 5 }));
+  expect(document.body.textContent).not.toContain("own.csv");
+  enter("Amplitude in V", "2.5");
+  expect(button("Set").disabled).toBe(true);
 });
 
 /** @relation(INS-031, TST-038, scope=function) */
@@ -764,6 +774,9 @@ test("a function generator is on the left and shows its signal", async () => {
   const dut = screen.getByRole("article", { name: "Device under test" });
   expect(dut.textContent).toContain("gen: sine 1 kHz, 2 V peak");
   expect(dut.textContent).toContain("Output on");
+  send(generator({ ...SIGNAL, shape: "samples", sample_count: 5 }));
+  fireEvent.change(device.getByLabelText("Amplitude in V"), { target: { value: "1" } });
+  expect(device.getByRole("alert").textContent).toContain("needs the file");
   // Unknown, for example noise that was selected on the instrument.
   send(generator(null));
   device.getByText("Unknown signal");

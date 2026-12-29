@@ -16,7 +16,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
   const generator = useGenerator(instrument);
   const { draft, signal, enter } = generator;
   const [fileError, setFileError] = useState<string | null>(null);
-  const { samples } = draft;
+  const { samples } = generator;
   const isOwn = generator.shape === "samples";
 
   return (
@@ -28,7 +28,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
       <Head instrument={instrument} title={title} />
 
       <div className="display signal-display">
-        <Curve signal={signal} samples={samples?.isNew ? undefined : samples?.values} />
+        <Curve signal={signal} samples={generator.waveform} />
         <div>
           <p>{signal ? describe(signal) : "Unknown signal"}</p>
           {signal && signal.shape !== "other" && (
@@ -82,7 +82,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
           </small>
         </label>
         {isOwn && (
-          <label className="field wide" data-entered={!!samples?.isNew}>
+          <label className="field wide" data-entered={!!samples && !samples.set}>
             One period of the waveform
             <input
               type="file"
@@ -94,7 +94,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
             />
             <small>
               {samples
-                ? `${samples.file}, ${samples.values.length} samples${samples.isNew ? "" : ", set"}`
+                ? `${samples.file}, ${samples.values.length} samples${samples.set ? ", set" : ""}`
                 : "Choose a file with one number between -1 and 1 per line. The amplitude scales them."}
             </small>
           </label>

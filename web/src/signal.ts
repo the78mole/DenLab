@@ -30,8 +30,8 @@ export const loadText = ({ load_ohm }: Instrument["limits"]) =>
 interface Samples {
   file: string;
   values: number[];
-  /** The instrument does not have it yet. */
-  isNew: boolean;
+  /** The signal of the instrument after they were set. `null`: not set yet. */
+  set: Signal | null;
 }
 
 /** What the user has entered but not set yet. `null`: nothing. */
@@ -70,6 +70,9 @@ export function parseSamples(text: string): number[] | string {
   return words.length < 2 ? "The file needs at least two numbers." : words.map(Number);
 }
 
+const sameSignal = (a: Signal | null | undefined, b: Signal) =>
+  !!a && (Object.keys(b) as (keyof Signal)[]).every((key) => a[key] === b[key]);
+
 /** Number of periods. `undefined`: not valid. */
 function parsePeriods(text: string): number | null | undefined {
   if (text.trim() === "") return null;
@@ -92,11 +95,17 @@ export function useGenerator(instrument: Instrument) {
       return { ...all, [name]: { ...now, ...update(now) } };
     });
 
-  const { samples } = draft;
+  const isNew = !!draft.samples && !draft.samples.set;
+  // If someone else has set an own waveform, nobody here knows its samples.
+  const isOther =
+    !isNew &&
+    state?.signal?.shape === "samples" &&
+    !sameSignal(draft.samples?.set, state.signal);
+  const samples = isOther ? null : draft.samples;
   const entered =
     [draft.shape, draft.hertz, draft.peak, draft.offset, draft.periods].some(
       (entry) => entry !== null,
-    ) || !!samples?.isNew;
+    ) || isNew;
   const output = useOutput(instrument, entered);
 
   // `undefined`: nobody knows it. `null`: what was entered is not valid.
@@ -115,7 +124,9 @@ export function useGenerator(instrument: Instrument) {
     if (peak_volt == null || offset_volt == null || periods === undefined) return null;
     if (shape === "samples" && !samples) return null;
     const own = shape === "samples" && samples ? { samples: samples.values } : {};
-    return { shape, hertz, peak_volt, offset_volt, periods, ...own };
+    // So that a value somebody else has just changed does not come back.
+    const based = signal && signal.shape !== "other" ? { based_on: signal } : {};
+    return { shape, hertz, peak_volt, offset_volt, periods, ...own, ...based };
   }
   const next = wanted();
 
@@ -123,7 +134,7 @@ export function useGenerator(instrument: Instrument) {
     event.preventDefault();
     if (output.busy || !entered || !state || !next) return;
     void output.runAlone(async () => {
-      await generate(name, next);
+      const answer = await generate(name, next);
       // Keeps what was entered in the meantime.
       change((now) => ({
         shape: now.shape === draft.shape ? null : now.shape,
@@ -133,7 +144,7 @@ export function useGenerator(instrument: Instrument) {
         periods: now.periods === draft.periods ? null : now.periods,
         samples:
           now.samples === samples && samples && shape === "samples"
-            ? { ...samples, isNew: false }
+            ? { ...samples, set: answer.state?.signal ?? null }
             : now.samples,
       }));
     });
@@ -147,7 +158,11 @@ export function useGenerator(instrument: Instrument) {
     shapes: ratings?.signals?.shapes.length
       ? ratings.signals.shapes
       : (Object.keys(SHAPES) as Shape[]).filter((shape) => shape !== "other"),
-    needsSamples: shape === "samples" && !samples,
+    /** Own waveform that the instrument has, if it is known. */
+    waveform: samples?.set ? samples.values : undefined,
+    samples,
+    /** Every change needs the file again. */
+    needsFile: shape === "samples" && !samples && entered,
     hertzInvalid: hertz === null || hertz === 0,
     peakInvalid: peak_volt === null,
     offsetInvalid: offset_volt === null,
@@ -157,7 +172,7 @@ export function useGenerator(instrument: Instrument) {
     enterFile: async (file: File) => {
       const values = parseSamples(await file.text());
       if (typeof values === "string") return values;
-      change(() => ({ samples: { file: file.name, values, isNew: true }, shape: "samples" }));
+      change(() => ({ samples: { file: file.name, values, set: null }, shape: "samples" }));
       return null;
     },
     set,

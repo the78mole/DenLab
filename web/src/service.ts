@@ -43,6 +43,8 @@ export interface Signal {
 export interface Generate extends Omit<Signal, "sample_count"> {
   /** One period between -1 and 1, only with the shape "samples". */
   samples?: number[];
+  /** If the instrument has another signal by now, nothing is set. */
+  based_on?: Signal;
 }
 
 /** What the service knows about an instrument, `InstrumentView`. */

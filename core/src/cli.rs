@@ -188,6 +188,7 @@ impl GenerateArgs {
             offset_volt: self.offset,
             periods: self.periods,
             samples,
+            based_on: None,
         })
     }
 }

@@ -150,7 +150,8 @@ Der Treiber
 - beantwortet jede Anfrage mit dem Signal, das er aus dem Gerät gelesen hat, auch bei
   ausgeschaltetem Ausgang. Ein Signal, das das Protokoll nicht kennt, etwa Rauschen,
   meldet er mit `SHAPE_UNSPECIFIED`.
-- lehnt einen Wert ab, den das Gerät nicht hat, statt ihn zu runden.
+- rundet einen Wert auf die nächste Stufe des Geräts und lehnt einen Wert außerhalb
+  seines Bereichs oder eine Form ab, die es nicht hat.
 - wählt die Reihenfolge seiner Befehle so, dass bei eingeschaltetem Ausgang **kein
   Wert auf dem Weg außerhalb des alten und des neuen Signals liegt**. Er senkt zum
   Beispiel erst die Amplitude und erhöht dann den Offset.

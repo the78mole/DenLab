@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
+use crate::ratings::above;
 use crate::setup::{address, Class, SimulatedOutput, SimulatedRatings};
 use crate::signal::{Shape, Signal};
 use crate::units::Ohm;
@@ -159,8 +160,8 @@ const FIRST_SIGNAL: Signal = Signal {
 impl Output {
     /// Trips OVP if a signal is above the threshold.
     fn trip(&mut self, signal: Signal) {
-        let above = |limit| signal.extreme().is_none_or(|volt| volt.abs() > limit);
-        if self.output_on && self.ovp_volt.is_some_and(above) {
+        let is_above = |limit| signal.extreme().is_none_or(|volt| above(volt.abs(), limit));
+        if self.output_on && self.ovp_volt.is_some_and(is_above) {
             self.output_on = false;
             self.tripped = Some(Trip::Ovp);
         }
