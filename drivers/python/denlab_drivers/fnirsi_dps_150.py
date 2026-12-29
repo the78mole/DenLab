@@ -105,8 +105,9 @@ class Dps150(driver.PowerSupply):
 
     def _check(self, volt: float | None, ampere: float | None, highest: tuple[float, float], of: str) -> None:
         for value, limit, unit in zip((volt, ampere), highest, "VA"):
-            # The instrument calculates with 32 bit.
-            if value is not None and value > limit + 1e-5:
+            # The instrument calculates with 32 bit. A limit that is not a number
+            # allows nothing.
+            if value is not None and not value <= limit + 1e-5:
                 raise Refused(f"{value:g} {unit} is more than the {limit:.4g} {unit} {of}")
 
     def connect(self) -> Info:
