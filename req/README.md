@@ -16,6 +16,7 @@ documents in `req/sdoc`.
 | `07_tests.sdoc` | Definition of tests, simulation, export as STD and ATML | `TST-` |
 | `08_operation.sdoc` | Command line, panels in the web UI, recording | `OPS-` |
 | `09_protection.sdoc` | Limits, switching off, access | `SAF-` |
+| `10_synchronisation.sdoc` | Triggers and clocks between instruments | `SYN-` |
 | `grammar.sgra` | Grammar shared by all documents | |
 
 Every system requirement references the user requirement it follows from with

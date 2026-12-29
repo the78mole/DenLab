@@ -16,6 +16,7 @@ in `req/sdoc`.
 | `07_tests.sdoc` | Definition von Tests, Simulation, Export als STD und ATML | `TST-` |
 | `08_operation.sdoc` | Kommandozeile, Bedienfelder der Weboberfläche, Aufzeichnung | `OPS-` |
 | `09_protection.sdoc` | Limits, Abschaltung, Zugriff | `SAF-` |
+| `10_synchronisation.sdoc` | Trigger und Takte zwischen Geräten | `SYN-` |
 | `grammar.sgra` | Gemeinsame Grammatik aller Dokumente | |
 
 Jede Systemanforderung verweist mit einer `Parent`-Relation auf die
