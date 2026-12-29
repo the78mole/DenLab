@@ -90,9 +90,18 @@
     },
     "Class": {
       "description": "Kind of an instrument. It determines what DenLab can do with it.",
-      "type": "string",
-      "enum": [
-        "PowerSupply"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "PowerSupply"
+          ]
+        },
+        {
+          "description": "It only measures. The user operates it with `denlab capture`.",
+          "type": "string",
+          "const": "Oscilloscope"
+        }
       ]
     },
     "Connection": {

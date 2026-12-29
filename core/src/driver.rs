@@ -1,5 +1,6 @@
 //! What every driver in Rust has in common: the driver protocol, the sign of
-//! life and the switch-off function. A driver only implements [`PowerSupply`].
+//! life and the switch-off function. A driver only implements [`PowerSupply`] or
+//! [`Oscilloscope`].
 //! `docs/driver-protocol.md` describes the same for other languages.
 //!
 //! @relation(ARCH-008, ARCH-009, SAF-009, scope=file)
@@ -218,6 +219,104 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
     }
 }
 
+/// Driver for an oscilloscope. It has no output that could be switched off.
+///
+/// @relation(INS-025, scope=class)
+pub trait Oscilloscope: Sized + Send + 'static {
+    /// Opens the connection.
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
+    /// Only succeeds if the instrument still answers.
+    fn read(&mut self) -> Outcome<()>;
+    /// Refuses settings that the instrument does not have.
+    fn capture(&mut self, settings: &pb::Capture) -> Outcome<pb::Waveforms>;
+}
+
+/// What the program of a driver needs, for every class of instruments.
+trait Device: Sized + Send + 'static {
+    const CHECKS_VALUES: bool = false;
+    /// The driver has to switch off by itself when the service is gone.
+    const HAS_OUTPUT: bool;
+
+    fn check(_config: &Config, _values: Values) -> Result<(), String> {
+        Ok(())
+    }
+    /// All outputs of the model, see [`PowerSupplies::outputs`].
+    fn outputs(config: &Config) -> Vec<pb::Output>;
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer>;
+    /// The switch-off function, with a connection of its own.
+    fn switch_off(config: &Config) -> Outcome<()>;
+}
+
+struct Supplies<T>(T);
+
+impl<T: PowerSupplies> Device for Supplies<T> {
+    const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const HAS_OUTPUT: bool = true;
+
+    fn check(config: &Config, values: Values) -> Result<(), String> {
+        T::check(config, values)
+    }
+
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        T::outputs(config)
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        T::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+        carry_out(&mut self.0, request).map(states)
+    }
+
+    fn switch_off(config: &Config) -> Outcome<()> {
+        let (mut device, _) = T::connect(config)?;
+        device.switch_all_off()?;
+        match device.read()?.iter().find(|state| state.output_on) {
+            Some(state) if state.output.is_empty() => {
+                Err(Failure::Refused("the output is still on".into()))
+            }
+            Some(state) => {
+                let reason = format!("the output {} is still on", state.output);
+                Err(Failure::Refused(reason))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+struct Scope<T>(T);
+
+impl<T: Oscilloscope> Device for Scope<T> {
+    const HAS_OUTPUT: bool = false;
+
+    /// It has none, which counts as one without a name and without ratings.
+    fn outputs(_config: &Config) -> Vec<pb::Output> {
+        vec![pb::Output::default()]
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        T::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+        match request {
+            Request::Read(_) => self.0.read()?,
+            Request::Capture(settings) => {
+                return self.0.capture(&settings).map(Answer::Waveforms);
+            }
+            Request::Stop(_) => {}
+            _ => return Err(Failure::Refused("an oscilloscope cannot do that".into())),
+        }
+        Ok(Answer::Oscilloscope(pb::OscilloscopeState {}))
+    }
+
+    fn switch_off(_config: &Config) -> Outcome<()> {
+        Ok(())
+    }
+}
+
 /// Compares set values with the ones read back from the instrument.
 ///
 /// @relation(INS-016, scope=function)
@@ -290,7 +389,7 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 /// The first message, with the outputs of the instrument.
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
-fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
+fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.to_string(),
@@ -423,6 +522,13 @@ fn failed(failure: Failure) -> Answer {
     })
 }
 
+/// What the service has told this driver about its instrument.
+pub fn config() -> Result<Config, String> {
+    std::env::var(CONFIG)
+        .map_err(|_| format!("{CONFIG} is not set. The service starts the drivers."))
+        .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()))
+}
+
 /// Runs a driver as a program: `run` connects to the service, `switch-off` is
 /// the switch-off function, which needs neither the service nor the driver, and
 /// `check` checks set values without the instrument.
@@ -434,10 +540,16 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
 
 /// Like [`main`], for an instrument whose outputs have names.
 pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
-    let config = std::env::var(CONFIG)
-        .map_err(|_| format!("{CONFIG} is not set. The service starts the drivers."))
-        .and_then(|json| serde_json::from_str::<Config>(&json).map_err(|e| e.to_string()));
-    let config = match config {
+    program::<Supplies<T>>(class, mode)
+}
+
+/// Like [`main`], for an oscilloscope.
+pub fn oscilloscope<T: Oscilloscope>(mode: &str) -> ExitCode {
+    program::<Scope<T>>(Class::Oscilloscope, mode)
+}
+
+fn program<T: Device>(class: Class, mode: &str) -> ExitCode {
+    let config = match config() {
         Ok(config) => config,
         Err(error) => {
             eprintln!("{error}");
@@ -450,7 +562,7 @@ pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
     if mode == "switch-off" {
         let started = Instant::now();
         loop {
-            match switch_off::<T>(&config) {
+            match T::switch_off(&config) {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(_) if started.elapsed() < RETRY => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -482,7 +594,7 @@ pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
 /// Reads a list of set values and writes for each why it is not valid, or null.
 ///
 /// @relation(INS-013, scope=function)
-fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
+fn check_all<T: Device>(config: &Config) -> ExitCode {
     let values: Vec<Values> = match serde_json::from_reader(std::io::stdin()) {
         Ok(values) if T::CHECKS_VALUES => values,
         Ok(_) => return ExitCode::FAILURE,
@@ -499,23 +611,7 @@ fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One attempt, with a connection of its own.
-fn switch_off<T: PowerSupplies>(config: &Config) -> Outcome<()> {
-    let (mut device, _) = T::connect(config)?;
-    device.switch_all_off()?;
-    match device.read()?.iter().find(|state| state.output_on) {
-        Some(state) if state.output.is_empty() => {
-            Err(Failure::Refused("the output is still on".into()))
-        }
-        Some(state) => {
-            let reason = format!("the output {} is still on", state.output);
-            Err(Failure::Refused(reason))
-        }
-        None => Ok(()),
-    }
-}
-
-async fn run<T: PowerSupplies>(
+async fn run<T: Device>(
     class: Class,
     config: Config,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
@@ -573,7 +669,7 @@ async fn run<T: PowerSupplies>(
             }
             Ok(Err(_)) | Err(_) => {
                 eprintln!("{}: the service does not respond", config.name);
-                if connected.load(Ordering::Acquire) {
+                if T::HAS_OUTPUT && connected.load(Ordering::Acquire) {
                     switch_off_alone(&queue).await?;
                 }
                 return Ok(ExitCode::FAILURE);
@@ -604,11 +700,11 @@ async fn run<T: PowerSupplies>(
                     loop {
                         match queue.next() {
                             Job::Request(id, request) => {
-                                let result = carry_out(&mut device, request);
-                                answer(id, result.map_or_else(failed, states));
+                                let result = device.carry_out(request);
+                                answer(id, result.unwrap_or_else(failed));
                             }
                             Job::Internal(request, done) => {
-                                let _ = done.send(carry_out(&mut device, request).is_ok());
+                                let _ = done.send(device.carry_out(request).is_ok());
                             }
                         }
                     }

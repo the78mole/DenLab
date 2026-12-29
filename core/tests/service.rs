@@ -1358,6 +1358,169 @@ fn driver_with_another_protocol_version_is_rejected() {
     );
 }
 
+const SCOPE: &str = "instruments:
+  scope: {class: Oscilloscope, driver: simulated}
+  supply: {class: PowerSupply, driver: simulated}
+connections:
+  out: [supply.+, scope.CH1, dut.OUT]
+  ground: [supply.-, scope.GND, dut.GND]
+";
+
+/// @relation(INS-025, scope=function)
+#[test]
+fn oscilloscope_captures_all_samples_around_the_trigger() {
+    let lab = Lab::new(SCOPE);
+    let capture = lab.ok(&[
+        "capture",
+        "scope",
+        "--channel",
+        "1=500 mV",
+        "--channel",
+        "2",
+        "--time",
+        "100 us",
+        "--trigger",
+        "1 V",
+        "--falling",
+        "-o",
+        "capture.csv",
+    ]);
+    assert_eq!(capture["trigger_sample"], 1250);
+    assert_eq!(capture["channels"][0]["number"], 1);
+    assert_eq!(capture["channels"][1]["clipped"], false);
+    let volts = capture["channels"][0]["volt"].as_array().unwrap();
+    assert_eq!((&volts[1249], &volts[1250]), (&json!(2.0), &json!(0.0)));
+    let csv = std::fs::read_to_string(lab.directory.path().join("capture.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 1 + volts.len());
+    assert_eq!(csv.lines().nth(1251), Some("0.000000e0,0,2"));
+
+    // A file is never overwritten, and JSON has the same content.
+    let again = ["capture", "scope", "--channel", "1", "--time", "1 ms", "-o"];
+    let error = lab.fails(1, &[&again[..], &["capture.csv"]].concat());
+    assert!(error.contains("already exists"), "{error}");
+    let shown = lab.ok(&[&again[..], &["capture.json"]].concat());
+    let json = std::fs::read(lab.directory.path().join("capture.json")).unwrap();
+    assert_eq!(shown, serde_json::from_slice::<Value>(&json).unwrap());
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-025, scope=function)
+#[test]
+fn oscilloscope_only_captures() {
+    let lab = Lab::new(SCOPE);
+    let status = lab.ok(&["status", "scope"]);
+    assert_eq!(status["connection"], "connected");
+    assert_eq!(status["state"], Value::Null);
+    for command in [
+        &["on", "scope"][..],
+        &["off", "scope"],
+        &["release", "scope"],
+        &["measure", "scope"],
+        &["set", "scope", "--voltage", "1 V"],
+    ] {
+        let error = lab.fails(4, command);
+        assert!(error.contains("is an oscilloscope"), "{error}");
+    }
+    let capture = |name, channel| ["capture", name, "--channel", channel, "--time", "1 ms"];
+    let error = lab.fails(4, &capture("supply", "1"));
+    assert!(error.contains("not an oscilloscope"), "{error}");
+    let error = lab.fails(5, &capture("scope", "7"));
+    assert!(error.contains("no channel 7"), "{error}");
+    // It has nothing to switch off.
+    let off = lab.ok(&["all-off"]);
+    let outputs = off["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1, "{off}");
+    assert_eq!(outputs[0]["name"], "supply");
+    lab.ok(&["stop"]);
+}
+
+/// The service reads every instrument all the time and gives up after 1 s
+/// without an answer. That must not happen while a trigger is awaited.
+///
+/// @relation(INS-025, scope=function)
+#[test]
+fn waiting_for_a_trigger_does_not_lose_the_connection() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let error = lab.fails(
+        5,
+        &[
+            "capture",
+            "scope",
+            "--channel",
+            "1",
+            "--time",
+            "1 ms",
+            "--trigger",
+            "3 V",
+        ],
+    );
+    assert!(error.contains("no trigger within 2 s"), "{error}");
+    assert_eq!(lab.ok(&["status", "scope"])["connection"], "connected");
+    assert_eq!(lab.ok(&["status", "supply"])["state"]["output_on"], true);
+    lab.ok(&["stop"]);
+}
+
+/// The command must not wait for the time that the capture could have taken.
+///
+/// @relation(SAF-008, INS-025, scope=function)
+#[test]
+fn driver_that_ends_during_a_capture_ends_the_command() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V"]);
+    lab.fault("scope", "crash-capture");
+    let started = Instant::now();
+    let capture = ["capture", "scope", "--channel", "1", "--time", "1 ms"];
+    let error = lab.fails(5, &capture);
+    assert!(error.contains("the driver does not answer"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+    lab.ok(&["stop"]);
+}
+
+/// The instrument still answers when the service reads it.
+///
+/// @relation(SAF-008, INS-025, scope=function)
+#[test]
+fn connection_lost_during_a_capture_switches_off_the_outputs() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let capture = ["capture", "scope", "--channel", "1", "--time", "1 ms"];
+    let huge = [&capture[..], &["--trigger", "1 V", "--timeout", "1e20 s"]].concat();
+    lab.fails(4, &huge);
+    lab.fault("scope", "lost-capture");
+    let error = lab.fails(5, &capture);
+    assert!(error.contains("the capture was aborted"), "{error}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.ok(&["status", "supply"])["state"]["output_on"] == true {
+        assert!(Instant::now() < deadline, "the output is still on");
+    }
+    lab.ok(&["stop"]);
+}
+
+/// @relation(SAF-008, scope=function)
+#[test]
+fn lost_oscilloscope_switches_off_the_outputs() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let fault = mock::fault(&lab.state(), "scope");
+    std::fs::write(&fault, "lost").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.ok(&["status", "supply"])["state"]["output_on"] == true {
+        assert!(Instant::now() < deadline, "the output is still on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = lab.ok(&["status", "scope"]);
+    assert_eq!(status["connection"], "lost");
+    // It has no output that could still be on.
+    let error = status["error"].as_str().unwrap();
+    assert!(!error.contains("output"), "{error}");
+    std::fs::remove_file(&fault).unwrap();
+    lab.ok(&["stop"]);
+}
+
 /// The instrument has a third output, which the setup does not use.
 const OUTPUTS: &str = "instruments:
   supply:
