@@ -238,7 +238,10 @@ def test_outputs_of_one_instrument(tmp_path):
         assert "always may be on: DenLab cannot switch it" in warnings[1]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
-        assert lab.ok("all-off")["not_switchable"] == ["supply.always"]
+        results = lab.ok("all-off")
+        assert results["not_switchable"] == ["supply.always"]
+        # Otherwise, the driver was ended.
+        assert results["outputs"][0]["detail"] == "confirmed by the instrument"
         assert on() == []
         lab.ok("on", "supply.ch2")
         service.kill()

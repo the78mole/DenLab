@@ -81,8 +81,11 @@ class TwoOutputs(PowerSupplies):
         self.change(output, output_on=on)
 
     def switch_all_off(self):
-        for output in ("ch1", "ch2", "aux"):
-            self.switch(output, False)
+        # In one step: replacing the file several times can take longer than the
+        # service waits, if the disk is slow.
+        file = Path(self.config.connection["port"])
+        off = {name: output | {"output_on": name == "always"} for name, output in self.load().items()}
+        store(file, off)
 
 
 if __name__ == "__main__":
