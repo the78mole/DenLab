@@ -329,6 +329,20 @@ impl Test {
         values
     }
 
+    /// The times of a step at which its signals `used` are checked together.
+    pub fn times(used: &[&Signal]) -> Vec<Second> {
+        let mut events = Vec::from_iter(used.iter().flat_map(|s| &s.events).map(|e| e.at.0));
+        events.sort_by(f64::total_cmp);
+        let mut times = events.clone();
+        for pair in events.windows(2) {
+            let part = |part| pair[0] + (pair[1] - pair[0]) * part as f64 / PARTS as f64;
+            times.extend((1..PARTS).map(part));
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        times.into_iter().map(Second).collect()
+    }
+
     /// As YAML, with `notes` as comments at the beginning.
     pub fn yaml(&self, notes: &[String]) -> String {
         let comment = |note: &String| format!("# {}\n", note.replace(['\n', '\r'], " "));

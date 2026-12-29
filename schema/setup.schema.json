@@ -408,6 +408,16 @@
     "Simulation": {
       "type": "object",
       "properties": {
+        "connected_terminals": {
+          "description": "Terminals of different outputs that are connected inside the instrument,\nsuch as `[[ch1.-, ch2.-]]`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "functions": {
           "description": "All functions of an instrument with several ones. If not stated, it has\nthose that the setup uses.",
           "type": "object",
@@ -437,6 +447,10 @@
         "ratings": {
           "description": "Ratings of the instrument. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "total_power": {
+          "description": "Highest power of all outputs together. Unknown if not stated.",
+          "$ref": "#/$defs/Watt"
         }
       },
       "additionalProperties": false

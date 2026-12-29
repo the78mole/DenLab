@@ -95,6 +95,23 @@ class Ratings:
 
 
 @dataclass
+class InstrumentRatings:
+    """What applies to all outputs of an instrument together.
+
+    @relation(INS-019, scope=class)
+    """
+
+    #: Highest power of all outputs together in watts. ``None``: unknown.
+    max_watt: float | None = None
+    #: The instrument itself keeps this power below ``max_watt``. Switching off
+    #: because of too much power does not count.
+    limits_power: bool = False
+    #: Terminals of different outputs that are connected inside the instrument,
+    #: such as ``[["ch1.-", "ch2.-"]]``.
+    connected: list[list[str]] = field(default_factory=list)
+
+
+@dataclass
 class Info:
     manufacturer: str
     model: str
@@ -108,6 +125,8 @@ class Info:
     ratings: Ratings | None = None
     #: The same by name for an instrument with several outputs.
     outputs: dict[str, Ratings] = field(default_factory=dict)
+    #: The same for all outputs together. ``limits_power`` applies as stated here.
+    instrument: InstrumentRatings | None = None
 
 
 @dataclass
@@ -253,6 +272,15 @@ class PowerSupplies:
         @relation(INS-019, scope=function)
         """
         raise NotImplementedError
+
+    def instrument(self) -> InstrumentRatings:
+        """What applies to all outputs of the model together.
+
+        It runs before :meth:`connect` and must not use the instrument.
+
+        @relation(INS-019, scope=function)
+        """
+        return InstrumentRatings()
 
     def resolution(self, output: str) -> tuple[float, float]:
         """Resolution of the set values in volts and amperes."""
@@ -586,6 +614,14 @@ class Runner:
     def ratings(self, ratings: Ratings | None) -> Any:
         return None if ratings is None else self.pb.Ratings(**asdict(ratings))
 
+    def instrument(self, ratings: InstrumentRatings | None) -> Any:
+        if ratings is None:
+            return None
+        connected = [self.pb.ConnectedTerminals(terminals=terminals) for terminals in ratings.connected]
+        return self.pb.InstrumentRatings(
+            max_watt=ratings.max_watt, limits_power=ratings.limits_power, connected=connected
+        )
+
     def operate(self, welcome_id: int) -> None:
         """Thread of the instrument."""
         answers = self.context.socket(self.zmq.PUSH)
@@ -603,6 +639,7 @@ class Runner:
             output_stays_on=info.output_stays_on,
             ratings=self.ratings(info.ratings),
             outputs=self.outputs(info.outputs),
+            instrument=self.instrument(info.instrument),
         )
         answers.send(self.message(welcome_id, connected=connected))
         while True:
@@ -633,6 +670,7 @@ class Runner:
             instrument_class="PowerSupply",
             checks_values=self.driver.checks_values(),
             coupling=COUPLINGS[self.driver.COUPLING],
+            instrument=self.instrument(self.driver.instrument()),
         )
         # @relation(ARCH-012, INS-019, scope=line)
         if list(outputs) == [""]:

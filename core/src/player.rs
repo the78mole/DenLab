@@ -452,6 +452,16 @@ fn checks(
     checks
 }
 
+/// Whether an output gets more power at this time than before. A test need not
+/// state a value that DenLab cannot set. It stays the same then.
+fn rises(old: &Settings, new: &Settings) -> bool {
+    let watt = |settings: &Settings| match settings.output_on {
+        true => settings.volt.unwrap_or(1.0) * settings.ampere.unwrap_or(1.0),
+        false => 0.0,
+    };
+    watt(new) > watt(old)
+}
+
 /// Says which set value of a test an instrument cannot reach.
 ///
 /// @relation(INS-019, scope=function)
@@ -568,6 +578,33 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 }
 
 impl Service {
+    /// Says where all outputs of an instrument together would deliver too much
+    /// in a test. Outputs that the test does not use are only checked when it
+    /// switches on.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn too_much_together(&self, test: &Test, instrument: &str) -> Option<String> {
+        let setup = &self.setup.setup;
+        test.steps.iter().find_map(|step| {
+            let signals = step.signals.values().filter_map(|signal| {
+                let output = signal.instrument(setup).ok()?;
+                (setup.outputs[output].instrument == instrument).then_some((output, signal))
+            });
+            let signals = Vec::from_iter(signals);
+            let used = Vec::from_iter(signals.iter().map(|(_, signal)| *signal));
+            Test::times(&used).into_iter().find_map(|at| {
+                let on = signals.iter().filter_map(|(output, signal)| {
+                    let settings = signal.settings(at.0);
+                    settings
+                        .output_on
+                        .then_some((*output, settings.volt, settings.ampere))
+                });
+                let reason = self.check_together(instrument, &Vec::from_iter(on)).err()?;
+                Some(format!("step \"{}\": at {at}: {reason}", step.name))
+            })
+        })
+    }
+
     /// Checks a test without setting anything on an instrument.
     ///
     /// @relation(TST-034, TST-035, INS-019, scope=function)
@@ -612,6 +649,9 @@ impl Service {
                 invalid
                     .find_map(|((place, _), reason)| Some(format!("{place}: {name}: {}", reason?)))
             });
+        }
+        for instrument in setup.instruments.keys() {
+            problem = problem.or_else(|| self.too_much_together(test, instrument));
         }
         TestCheck { problem, unchecked }
     }
@@ -691,6 +731,7 @@ impl Service {
                         .or_else(|| not_measured(&test, setup, name, &ratings))
                         .or_else(|| switched_alone(&test, setup, name, &instrument, &ratings))
                 });
+                let problem = problem.or_else(|| self.too_much_together(&test, &instrument));
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
@@ -965,9 +1006,23 @@ impl Service {
                 run.delay = run.delay.max(delay);
                 longer
             });
-            let changes = groups
-                .values_mut()
-                .map(|group| self.apply(group, time, abort));
+            let mut instruments = BTreeMap::<&str, Vec<_>>::new();
+            for group in groups.values_mut() {
+                let instrument = &self.setup.setup.outputs[group[0].name].instrument;
+                instruments.entry(instrument).or_default().push(group);
+            }
+            // An instrument first lowers its power. Otherwise, all its outputs
+            // together could have too much in between (INS-019).
+            let changes = instruments.into_values().map(|mut groups| async move {
+                let lower = groups
+                    .iter_mut()
+                    .map(|group| self.lower(group, time, abort));
+                try_join_all(lower).await?;
+                let raise = groups
+                    .iter_mut()
+                    .map(|group| self.raise(group, time, abort));
+                try_join_all(raise).await
+            });
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
                 receive(measured)?;
@@ -999,11 +1054,35 @@ impl Service {
         all.min().expect("there is at least this one")
     }
 
-    /// Brings outputs that only switch together to what applies at this time.
-    /// The values of all are set before they are switched on.
+    /// The first half of bringing outputs that only switch together to what
+    /// applies at this time: switches off and sets the values of those that do not
+    /// get more power.
     ///
-    /// @relation(SAF-017, scope=function)
-    async fn apply(
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn lower(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        abort: &Abort,
+    ) -> Result<(), String> {
+        aborted(abort)?;
+        self.all_still_on(group)?;
+        let was_on = group[0].settings.output_on;
+        let is_on = group[0].signal.settings(time).output_on;
+        if was_on && !is_on {
+            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
+            self.planned_off(&outputs).await?;
+            for output in &mut *group {
+                output.settings.output_on = false;
+            }
+        }
+        self.set_group(group, time, false).await
+    }
+
+    /// The second half: the other values, and switching on after all are set.
+    ///
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn raise(
         &self,
         group: &mut [Playing<'_>],
         time: f64,
@@ -1014,16 +1093,28 @@ impl Service {
         let first = group[0].name;
         let switched_off = self.switched_off(first);
         aborted(abort)?;
-        for output in group.iter().filter(|output| output.settings.output_on) {
-            self.still_on(output.name)?;
-        }
+        self.all_still_on(group)?;
+        self.set_group(group, time, true).await?;
         let was_on = group[0].settings.output_on;
         let is_on = group[0].signal.settings(time).output_on;
-        if was_on && !is_on {
-            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
-            self.planned_off(&outputs).await?;
+        if !was_on && is_on {
+            let on = self.switch_on_for_test(first, &switched_off);
+            on.await
+                .map_err(|e| format!("at {time:.3} s: {first}: {}", e.message))?;
         }
-        let error = |name: &str, e: Error| format!("at {time:.3} s: {name}: {}", e.message);
+        for output in group {
+            output.settings.output_on = is_on;
+        }
+        Ok(())
+    }
+
+    /// Sets the values of the outputs that get more power, or of the others.
+    async fn set_group(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        rising: bool,
+    ) -> Result<(), String> {
         for Playing {
             name,
             signal,
@@ -1031,18 +1122,18 @@ impl Service {
         } in group
         {
             let new = signal.settings(time);
+            if rises(settings, &new) != rising {
+                continue;
+            }
             let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
             let volt = changed(settings.volt, new.volt);
             let ampere = changed(settings.ampere, new.ampere);
             if volt.is_some() || ampere.is_some() {
                 let set = self.set_for_test(name, volt, ampere);
-                set.await.map_err(|e| error(name, e))?;
+                set.await
+                    .map_err(|e| format!("at {time:.3} s: {name}: {}", e.message))?;
             }
-            *settings = new;
-        }
-        if !was_on && is_on {
-            let on = self.switch_on_for_test(first, &switched_off);
-            on.await.map_err(|e| error(first, e))?;
+            (settings.volt, settings.ampere) = (new.volt, new.ampere);
         }
         Ok(())
     }
@@ -1066,6 +1157,11 @@ impl Service {
             }
         }
         Ok(())
+    }
+
+    fn all_still_on(&self, group: &[Playing<'_>]) -> Result<(), String> {
+        let mut on = group.iter().filter(|output| output.settings.output_on);
+        on.try_for_each(|output| self.still_on(output.name))
     }
 
     /// An error if an output is off that must be on, for example because a
@@ -1134,6 +1230,24 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(INS-019, scope=function)
+    #[test]
+    fn output_with_a_fixed_value_rises_too() {
+        let at = |volt, ampere, output_on| Settings {
+            volt,
+            ampere,
+            output_on,
+        };
+        for volt in [None, Some(5.0)] {
+            let (low, high) = (at(volt, Some(1.0), true), at(volt, Some(3.0), true));
+            assert!(rises(&low, &high));
+            assert!(!rises(&high, &low));
+            assert!(!rises(&low, &low));
+            assert!(rises(&at(volt, Some(3.0), false), &low));
+            assert!(!rises(&low, &at(volt, Some(3.0), false)));
+        }
     }
 
     /// @relation(TST-011, TST-012, TST-015, scope=function)

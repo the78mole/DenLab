@@ -319,6 +319,19 @@ of each one name the others, such as `switched_with: [ch2]`.
 
 ![Test bench with two outputs that only switch together](images/switch-together.png)
 
+If the driver states a highest power for all outputs together, DenLab adds up the
+highest power that the set values of all outputs allow that are on, also of those
+that the setup does not name. It rejects `on`, `set` and a test above it. There is
+also a warning if terminals that are connected inside the instrument are in
+different nets of the setup. In the simulation:
+
+```yaml
+    simulation:
+      total_power: 100 W
+      connected_terminals: [[ch1.-, ch2.-]]
+      outputs: {ch1: {}, ch2: {}}
+```
+
 Outputs can also be coupled on the instrument itself: in series, in parallel or by
 tracking. A set value for one then changes another one, too. DenLab neither sets
 nor switches on such outputs, and warns if they become coupled while one of them

@@ -25,7 +25,7 @@ use crate::capture::{Capture, Waveforms};
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::ratings::{above, same, Ratings};
+use crate::ratings::{above, same, InstrumentRatings, Ratings};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
@@ -136,6 +136,10 @@ pub struct InstrumentView {
     /// @relation(INS-019, scope=line)
     #[serde(default)]
     pub ratings: Option<Ratings>,
+    /// Highest power of all outputs of the instrument together. `null` if it is
+    /// unknown.
+    #[serde(default)]
+    pub total_watt: Option<f64>,
     /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
@@ -371,13 +375,8 @@ impl Limits {
         if ratings.has_opp {
             return Ok(());
         }
-        let threshold = self.current.filter(|_| ratings.has_ocp).map(|l| l.0);
-        let ampere = [ampere, threshold].into_iter().flatten().reduce(f64::min);
-        let allowed = volt.zip(ampere).map(|(volt, ampere)| volt * ampere);
-        // Otherwise, the output may deliver more than it is made for.
-        let rated = ratings.max_watt.filter(|_| ratings.limits_power);
-        let watt = [allowed, rated].into_iter().flatten();
-        let watt = watt.reduce(f64::min).ok_or_else(unknown)?;
+        let watt = self.highest_power(volt, ampere, Some(ratings));
+        let watt = watt.ok_or_else(unknown)?;
         match above(watt, limit.0) {
             true => Err(format!(
                 "the output can deliver {}, which is above the limit of {limit}",
@@ -385,6 +384,27 @@ impl Limits {
             )),
             false => Ok(()),
         }
+    }
+
+    /// The highest power that an output can have with these set values, as far
+    /// as it is known. `ratings` must only have the thresholds that DenLab sets.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn highest_power(
+        &self,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        ratings: Option<&Ratings>,
+    ) -> Option<f64> {
+        let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
+        let threshold = self.current.filter(|_| is(|r| r.fixed_ampere && r.has_ocp));
+        let ampere = ampere.into_iter().chain(threshold.map(|l| l.0));
+        let allowed = volt.zip(ampere.reduce(f64::min)).map(|(v, a)| v * a);
+        // Otherwise, the output may deliver more than it is made for.
+        let rated = ratings.and_then(|r| r.max_watt.filter(|_| r.limits_power));
+        let threshold = self.power.filter(|_| is(|r| r.fixed_ampere && r.has_opp));
+        let watts = [allowed, rated, threshold.map(|l| l.0)];
+        watts.into_iter().flatten().reduce(f64::min)
     }
 
     /// Warnings for values that DenLab cannot lower.
@@ -628,6 +648,13 @@ struct Instrument {
     ///
     /// @relation(INS-030, scope=line)
     capturing: tokio::sync::Mutex<()>,
+    /// What applies to all outputs together. Of the model while the instrument is
+    /// not connected.
+    rated: Mutex<InstrumentRatings>,
+    /// The same for each output, also for those that the setup does not name.
+    ratings: Mutex<OutputRatings>,
+    /// The nets of the setup by the terminals of this instrument, such as `ch1.-`.
+    nets: BTreeMap<String, String>,
     /// Held while it does, so that there is only one more process.
     checking: tokio::sync::Mutex<()>,
     /// Token of a driver that failed during a capture, and why.
@@ -644,6 +671,8 @@ struct Greeting {
     outputs: OutputRatings,
     /// The driver neither notices coupled outputs nor excludes them.
     may_be_coupled: bool,
+    /// Ratings of the model for all outputs together.
+    rated: InstrumentRatings,
 }
 
 type Functions = BTreeMap<String, Class>;
@@ -724,6 +753,15 @@ fn function_of(output: &str) -> &str {
     output
         .split_once('.')
         .map_or(output, |(function, _)| function)
+}
+
+/// Whether an output or an oscilloscope of the instrument has this name.
+fn has_terminals(hello: &pb::Hello, name: &str) -> bool {
+    let is_oscilloscope = |function: &pb::Function| {
+        function.name == name && function.instrument_class == Class::Oscilloscope.to_string()
+    };
+    hello.outputs.iter().any(|output| output.name == name)
+        || hello.functions.iter().any(is_oscilloscope)
 }
 
 /// The outputs that a driver states in its first message.
@@ -982,11 +1020,11 @@ impl Instrument {
             }
             _ => return Err(wrong()),
         };
+        let ratings = self.ratings.lock().unwrap().clone();
         let states: Vec<Measured> = states
             .into_iter()
             .map(|state| {
-                let own = self.outputs.iter().find(|own| own.output == state.output);
-                let ratings = own.and_then(|own| own.view().ratings);
+                let ratings = ratings.get(&state.output).cloned().flatten();
                 Measured {
                     state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
                     output: state.output,
@@ -1061,7 +1099,10 @@ impl Instrument {
     fn disconnected(&self, connection: Connection, error: String) {
         *self.token.lock().unwrap() = None;
         let greeting = self.greeting();
+        *self.rated.lock().unwrap() = greeting.clone().map(|g| g.rated).unwrap_or_default();
+        *self.ratings.lock().unwrap() = greeting.clone().map(|g| g.outputs).unwrap_or_default();
         let general = self.general_warnings();
+        let total_watt = self.rated.lock().unwrap().max_watt;
         for (i, output) in self.outputs.iter().enumerate() {
             let mut view = output.view.lock().unwrap();
             if view.error.as_ref() != Some(&error) {
@@ -1077,6 +1118,7 @@ impl Instrument {
             // The next instrument may be another one of the same model.
             let model = greeting.as_ref().map(|greeting| &greeting.outputs);
             view.ratings = model.and_then(|model| model.get(&output.output)?.clone());
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
             view.warnings.extend(general.clone());
         }
@@ -1132,7 +1174,66 @@ impl Instrument {
              another output, without a check of its limits"
                 .to_string()
         });
-        names.into_iter().map(warning).chain(coupled).collect()
+        let mut warnings = Vec::from_iter(names.into_iter().map(warning).chain(coupled));
+        warnings.extend(self.connected_warnings());
+        warnings
+    }
+
+    /// Warnings for terminals that are connected inside the instrument, although
+    /// they are in different nets of the setup.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn connected_warnings(&self) -> Vec<String> {
+        let rated = self.rated.lock().unwrap();
+        let warning = |terminals: &Vec<String>| {
+            let mut used = terminals.iter().filter_map(|terminal| {
+                let net = self.nets.get(terminal)?;
+                Some((terminal, net))
+            });
+            let (one, net) = used.next()?;
+            let (other, other_net) = used.find(|(_, other)| *other != net)?;
+            Some(format!(
+                "{one} and {other} are connected inside the instrument, but the setup has them \
+                 in the different nets {net} and {other_net}. This can be a short circuit"
+            ))
+        };
+        rated.connected.iter().filter_map(warning).collect()
+    }
+
+    /// Checks the power of all outputs together. `switched_on` are those that are
+    /// to be on as well, `changed` has new set values for one output.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn check_total(
+        &self,
+        states: &[Measured],
+        switched_on: &[&Output],
+        changed: Option<(&Output, Option<f64>, Option<f64>)>,
+    ) -> std::result::Result<(), String> {
+        let all_ratings = self.ratings.lock().unwrap().clone();
+        let mut watts = Vec::new();
+        for Measured { output, state, .. } in states {
+            let is_switched_on = switched_on.iter().any(|on| on.output == *output);
+            if !state.output_on && !is_switched_on {
+                continue;
+            }
+            let own = self.outputs.iter().find(|own| own.output == *output);
+            let ratings = all_ratings.get(output).cloned().flatten();
+            let has_thresholds =
+                |own: &Output| is_switched_on || own.has_thresholds.load(Ordering::SeqCst);
+            let ratings = match own.is_some_and(has_thresholds) {
+                true => ratings,
+                false => without_thresholds(ratings.as_ref()),
+            };
+            let (volt, ampere) = match changed.filter(|(own, ..)| own.output == *output) {
+                Some((_, volt, ampere)) => (volt, ampere),
+                None => highest(state, ratings.as_ref()),
+            };
+            let limits = own.map_or_else(Limits::default, |own| own.limits.clone());
+            let watt = limits.highest_power(volt, ampere, ratings.as_ref());
+            watts.push((self.address(output), watt));
+        }
+        self.rated.lock().unwrap().check(&watts)
     }
 
     /// The outputs that switch when this one does. It comes first. Also the names
@@ -1248,6 +1349,51 @@ pub struct Service {
     pub player: Player,
 }
 
+impl Service {
+    /// Checks the power of all outputs of an instrument that are on at the same
+    /// time, with their set values. One that is not known does not count.
+    ///
+    /// @relation(INS-019, scope=function)
+    pub(crate) fn check_together(
+        &self,
+        instrument: &str,
+        on: &[(&str, Option<f64>, Option<f64>)],
+    ) -> std::result::Result<(), String> {
+        let instrument = &self.instruments[instrument];
+        let watts = on.iter().filter_map(|(name, volt, ampere)| {
+            let own = instrument.outputs.iter().find(|own| own.name == *name)?;
+            let view = own.view();
+            // The test need not state what DenLab cannot set.
+            let fixed = view.ratings.as_ref();
+            let selected = view.state.and_then(|state| state.set_volt);
+            let fixed_volt = fixed
+                .filter(|r| r.fixed_volt)
+                .and_then(|r| selected.or(r.max_volt));
+            let fixed_ampere = fixed.filter(|r| r.fixed_ampere).and_then(|r| r.max_ampere);
+            let (volt, ampere) = (volt.or(fixed_volt), ampere.or(fixed_ampere));
+            let watt = own.limits.highest_power(volt, ampere, fixed)?;
+            Some((name.to_string(), Some(watt)))
+        });
+        let watts = Vec::from_iter(watts);
+        instrument.rated.lock().unwrap().check(&watts)
+    }
+}
+
+/// The nets of the setup by the terminals of an instrument, without its name.
+fn nets(setup: &setup::Setup, instrument: &str) -> BTreeMap<String, String> {
+    let mut nets = BTreeMap::new();
+    for (net, terminals) in &setup.connections {
+        for terminal in terminals {
+            if let Some((owner, terminal)) = terminal.split_once('.') {
+                if owner == instrument {
+                    nets.insert(terminal.to_string(), net.clone());
+                }
+            }
+        }
+    }
+    nets
+}
+
 fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
     let limits = &supply.limits;
     Output {
@@ -1271,6 +1417,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
                 watt: limits.power.map(|l| l.0),
             },
             ratings: None,
+            total_watt: None,
             state: None,
             warnings: Vec::new(),
         }),
@@ -1312,6 +1459,9 @@ impl Service {
                     recorder: recorder.clone(),
                     greeting: Mutex::default(),
                     capturing: tokio::sync::Mutex::default(),
+                    rated: Mutex::default(),
+                    ratings: Mutex::default(),
+                    nets: nets(&setup.setup, name),
                     checking: tokio::sync::Mutex::default(),
                     failed: watch::Sender::default(),
                 };
@@ -1566,6 +1716,9 @@ impl Service {
         };
         let model = stated_outputs(&hello).and_then(|outputs| {
             let functions = instrument.fits_functions(&hello);
+            let rated = hello.instrument.clone().unwrap_or_default();
+            let checked = InstrumentRatings::new(rated, |name| has_terminals(&hello, name));
+            let rated = checked.clone().unwrap_or_default();
             // Also if the setup does not fit: switching off needs to know which
             // outputs cannot be switched.
             if functions.is_ok() || !hello.functions.is_empty() {
@@ -1575,9 +1728,13 @@ impl Service {
                     outputs: outputs.clone(),
                     may_be_coupled: outputs.len() > 1
                         && hello.coupling() == pb::Coupling::Unspecified,
+                    rated: rated.clone(),
                 });
+                *instrument.rated.lock().unwrap() = rated;
+                *instrument.ratings.lock().unwrap() = outputs.clone();
             }
             functions?;
+            checked?;
             instrument.fits(&outputs).map(|()| outputs)
         });
         let model = match model {
@@ -1593,9 +1750,11 @@ impl Service {
             }
         };
         let general = instrument.general_warnings();
+        let total_watt = instrument.rated.lock().unwrap().max_watt;
         for output in &instrument.outputs {
             let mut view = output.view.lock().unwrap();
             view.ratings = model.get(&output.output).cloned().flatten();
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
             view.warnings.extend(general.clone());
         }
@@ -1647,21 +1806,35 @@ impl Service {
                 return Err(ConnectError::Rejected(reason.into()));
             }
         }
+        if let Some(rated) = info.instrument {
+            let actual = InstrumentRatings::new(rated, |name| has_terminals(&hello, name));
+            let actual = actual.map_err(ConnectError::Rejected)?;
+            let mut rated = instrument.rated.lock().unwrap();
+            let model = std::mem::take(&mut *rated);
+            *rated = actual.or_model(model);
+        }
+        let total_watt = instrument.rated.lock().unwrap().max_watt;
         let info = Info {
             manufacturer: info.manufacturer,
             model: info.model,
             serial_number: info.serial_number,
             output_stays_on: info.output_stays_on,
         };
-        for output in &instrument.outputs {
-            let mut view = output.view.lock().unwrap();
-            let model = model.get(&output.output).cloned().flatten();
-            let actual = actual.get(&output.output).cloned().flatten();
-            view.connection = Connection::Connected;
-            view.ratings = match actual {
+        let ratings = model.into_iter().map(|(name, model)| {
+            let actual = actual.get(&name).cloned().flatten();
+            let ratings = match actual {
                 Some(actual) => Some(actual.or_model(model.as_ref())),
                 None => model,
             };
+            (name, ratings)
+        });
+        let ratings = OutputRatings::from_iter(ratings);
+        *instrument.ratings.lock().unwrap() = ratings.clone();
+        for output in &instrument.outputs {
+            let mut view = output.view.lock().unwrap();
+            view.connection = Connection::Connected;
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
+            view.ratings = ratings.get(&output.output).cloned().flatten();
             view.error = None;
             view.info = Some(info.clone());
         }
@@ -2377,7 +2550,10 @@ impl Service {
             ratings.check(volt, None).map_err(rejected)?;
             ratings.check(None, ampere).map_err(rejected)?;
         }
-        let state = self.current(target, &token).await?;
+        let states = self.current(instrument, &token).await?;
+        let state = states.iter().find(|state| state.output == output.output);
+        let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+        let state = &state.state;
         let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
         let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
         let volt = settable("voltage", volt, fixed_volt, state.set_volt, Volt)?;
@@ -2387,7 +2563,7 @@ impl Service {
                 .command_to(target, &token, Request::Read(pb::Read {}))
                 .await;
         }
-        let (old_volt, old_ampere) = highest(&state, ratings.as_ref());
+        let (old_volt, old_ampere) = highest(state, ratings.as_ref());
         let (new_volt, new_ampere) = (volt.or(old_volt), ampere.or(old_ampere));
         // The value that is not changed may already be above its limit. That
         // must not prevent lowering the other one.
@@ -2399,12 +2575,27 @@ impl Service {
         // A test sets one value after the other while the output is off. The old
         // other one does not matter then: switching on checks both again.
         let matters = user == User::Client || state.output_on;
-        if matters && above(power(new_volt, new_ampere), power(old_volt, old_ampere)) {
+        let old_power = power(old_volt, old_ampere);
+        // An unknown power may have been lower.
+        let rises = old_power.is_nan() || above(power(new_volt, new_ampere), old_power);
+        if matters && rises {
             limits
                 .check_power(new_volt, new_ampere, ratings.as_ref())
                 .map_err(rejected)?;
             if let (Some(ratings), Some(volt), Some(ampere)) = (&ratings, new_volt, new_ampere) {
                 ratings.check_power(volt, ampere).map_err(rejected)?;
+            }
+            // Lowering one value is possible, also if the other one is unknown.
+            let rises = |new: Option<f64>, old: Option<f64>| match (new, old) {
+                (Some(new), Some(old)) => above(new, old),
+                (new, _) => new.is_some(),
+            };
+            let rises = rises(new_volt, old_volt) || rises(new_ampere, old_ampere);
+            if state.output_on && rises {
+                let changed = Some((output, new_volt, new_ampere));
+                instrument
+                    .check_total(&states, &[], changed)
+                    .map_err(rejected)?;
             }
         }
         let set = Request::Set(pb::Set {
@@ -2415,14 +2606,10 @@ impl Service {
         self.command_to(target, &token, set).await
     }
 
-    async fn current(&self, target: Target<'_>, token: &str) -> Result<State> {
-        let states = self.read(target.instrument, token).await;
+    async fn current(&self, instrument: &Instrument, token: &str) -> Result<Vec<Measured>> {
+        let states = self.read(instrument, token).await;
         states
             .map_err(not_carried_out)?
-            .and_then(|states| {
-                let own = |state: &Measured| state.output == target.output.output;
-                states.into_iter().find(own).map(|own| own.state)
-            })
             .ok_or_else(|| not_carried_out("the instrument cannot be read"))
     }
 
@@ -2570,6 +2757,9 @@ impl Service {
             })?;
             requests.push(request);
         }
+        instrument
+            .check_total(&states, &outputs, None)
+            .map_err(|reason| rejected(format!("the output stays off: {reason}")))?;
         let mut on = requests.remove(0);
         on.together = requests;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);

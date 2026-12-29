@@ -2005,6 +2005,143 @@ fn rejected_driver_has_said_what_cannot_be_switched() {
     );
 }
 
+/// @relation(INS-019, scope=function)
+#[test]
+fn power_of_all_outputs_together() {
+    let lab = Lab::new(&OUTPUTS.replace(
+        "    simulation:\n",
+        "    simulation:\n      total_power: 20 W\n      connected_terminals: [[ch1.-, ch2.-]]\n",
+    ));
+    let status = lab.ok(&["status", "supply.ch1"]);
+    assert_eq!(status["total_watt"], 20.0);
+    // Both are connected to the same net.
+    assert_eq!(status["warnings"].to_string(), "[]");
+    lab.ok(&["set", "supply.ch1", "--voltage", "5 V", "--current", "3 A"]);
+    lab.ok(&["set", "supply.ch2", "--voltage", "5 V", "--current", "2 A"]);
+    lab.ok(&["on", "supply.ch1"]);
+    let error = lab.fails(4, &["on", "supply.ch2"]);
+    assert!(error.contains("can deliver 25 W"), "{error}");
+    assert!(
+        error.contains("supply.ch1 15 W, supply.ch2 10 W"),
+        "{error}"
+    );
+    assert!(!lab.instrument("supply.ch2").output_on);
+    lab.ok(&["set", "supply.ch2", "--current", "1 A"]);
+    lab.ok(&["on", "supply.ch2"]);
+    let error = lab.fails(4, &["set", "supply.ch1", "--current", "3.1 A"]);
+    assert!(error.contains("20.5 W"), "{error}");
+    // Nobody can lower the sum in one step, so lowering is always possible.
+    lab.switch_on_third();
+    let mut third = lab.instrument("supply.ch3");
+    third.set_ampere = 1.0;
+    lab.prepare("supply.ch3", &third);
+    lab.ok(&["set", "supply.ch1", "--current", "2.9 A"]);
+    // The output that the setup does not name counts too.
+    lab.ok(&["off", "supply.ch2"]);
+    lab.ok(&["set", "supply.ch2", "--current", "0.7 A"]);
+    let error = lab.fails(4, &["on", "supply.ch2"]);
+    assert!(error.contains("supply.ch3 3.3 W"), "{error}");
+    lab.ok(&["all-off"]);
+
+    // A test says it before it switches anything on.
+    let signal = |hi: &str, at: &str, ampere: u32| {
+        format!(
+            "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: {at}, \
+             voltage: 5 V, current_limit: {ampere} A, output: true}}]}}"
+        )
+    };
+    let file = lab.directory.path().join("test.yaml");
+    let write = |second: u32| {
+        let signals = [signal("A", "0 s", 3), signal("B", "0.2 s", second)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Both, duration: 0.4 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+    };
+    write(2);
+    let run = ["test", "run", "--real", file.to_str().unwrap()];
+    let error = lab.fails(4, &run);
+    assert!(
+        error.contains("step \"Both\": at 0.2 s: all outputs together"),
+        "{error}"
+    );
+    // Nothing was switched on.
+    assert!(lab.outputs_on().is_empty());
+    write(1);
+    lab.ok(&run);
+    // Together, both always have 20 W, so the falling one must be first.
+    let ramp = |hi: &str, from: u32, to: u32| {
+        format!(
+            "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: 0 s, \
+             voltage: 5 V, current_limit: {from} A, output: true}}, {{at: 0.4 s, \
+             current_limit: {to} A, transition: linear}}]}}"
+        )
+    };
+    for (first, second) in [((3, 2), (1, 2)), ((2, 3), (2, 1))] {
+        let signals = [ramp("A", first.0, first.1), ramp("B", second.0, second.1)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Ramps, duration: 0.5 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+        lab.ok(&run);
+    }
+}
+
+/// The sum stays at 20 W, whichever output falls. So it must be first.
+///
+/// @relation(INS-019, SAF-017, scope=function)
+#[test]
+fn power_of_outputs_that_only_switch_together() {
+    let switched = |ch: &str, other| format!("{ch}: {{ratings: {{switched_with: [{other}]}}}}");
+    let mut setup = OUTPUTS.replace(
+        "    simulation:\n",
+        "    simulation:\n      total_power: 20 W\n",
+    );
+    setup = setup.replace("ch1: {load: 10 Ohm}", &switched("ch1", "ch2"));
+    setup = setup.replace("ch2: {ratings: {current: 2 A}}", &switched("ch2", "ch1"));
+    let lab = Lab::new(&setup);
+    let file = lab.directory.path().join("test.yaml");
+    for (a, b) in [((2, 3), (2, 1)), ((2, 1), (2, 3))] {
+        let signal = |hi: &str, (from, to): (u32, u32)| {
+            format!(
+                "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: 0 s, \
+                 voltage: 5 V, current_limit: {from} A, output: true}}, {{at: 0.2 s, \
+                 current_limit: {to} A}}]}}"
+            )
+        };
+        let signals = [signal("A", a), signal("B", b)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Swap, duration: 0.4 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+        lab.ok(&["test", "run", "--real", file.to_str().unwrap()]);
+        assert_eq!(lab.instrument("supply.ch1").set_ampere, f64::from(a.1));
+        assert!(lab.outputs_on().is_empty());
+    }
+}
+
+/// @relation(INS-019, scope=function)
+#[test]
+fn connected_terminals_in_different_nets() {
+    let lab = Lab::new(
+        &OUTPUTS
+            .replace(
+                "    simulation:\n",
+                "    simulation:\n      connected_terminals: [[ch1.-, ch2.-]]\n",
+            )
+            .replace(
+                "  ground: [supply.ch1.-, supply.ch2.-, dut.GND]",
+                "  ground: [supply.ch1.-, dut.GND]\n  other: [supply.ch2.-, dut.C]",
+            ),
+    );
+    let warnings = lab.ok(&["status", "supply.ch2"])["warnings"].to_string();
+    assert!(
+        warnings.contains("ch1.- and ch2.- are connected"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("different nets ground and other"),
+        "{warnings}"
+    );
+}
+
 /// @relation(INS-021, scope=function)
 #[test]
 fn coupled_outputs_are_neither_set_nor_switched_on() {
@@ -2341,6 +2478,51 @@ fn coupled_outputs_of_a_function_are_not_switched_on() {
     let error = lab.fails(5, &["on", name]);
     assert!(error.contains("supply.ch1 and aux are coupled"), "{error}");
     assert!(lab.outputs_on().is_empty());
+}
+
+/// @relation(INS-019, INS-028, scope=function)
+#[test]
+fn outputs_of_all_functions_count_for_the_power_together() {
+    let connected = "connected_terminals: [[supply.ch1.-, scope.GND]]";
+    let combo = COMBO.replace(
+        "    simulation:\n      functions:",
+        &format!("    simulation:\n      total_power: 20 W\n      {connected}\n      functions:"),
+    );
+    let lab = Lab::new(&combo);
+    let status = lab.ok(&["status", "combo.scope"]);
+    assert_eq!(status["total_watt"], Value::Null);
+    assert_eq!(status["warnings"].to_string(), "[]");
+    // The setup does not name this output.
+    let aux = mock::Output {
+        output_on: true,
+        set_volt: 5.0,
+        set_ampere: 3.0,
+        ..Default::default()
+    };
+    lab.prepare("combo.aux", &aux);
+    let name = "combo.supply.ch1";
+    lab.ok(&["set", name, "--voltage", "5 V", "--current", "2 A"]);
+    let error = lab.fails(4, &["on", name]);
+    assert!(error.contains("can deliver 25 W"), "{error}");
+    assert!(error.contains("combo.aux 15 W"), "{error}");
+    lab.ok(&["set", name, "--current", "1 A"]);
+    lab.ok(&["on", name]);
+    lab.ok(&["off", "combo"]);
+    lab.ok(&["stop"]);
+
+    // The shield of the probe would connect the output with something else.
+    let lab = Lab::new(&combo.replace(
+        "[combo.supply.ch1.-, combo.scope.GND, dut.GND]",
+        "[combo.supply.ch1.-, dut.GND]\n  other: [combo.scope.GND, dut.OUT]",
+    ));
+    for name in ["combo.scope", "combo.supply.ch1"] {
+        let warnings = lab.ok(&["status", name])["warnings"].to_string();
+        assert!(
+            warnings.contains("supply.ch1.- and scope.GND are connected"),
+            "{warnings}"
+        );
+    }
+    lab.ok(&["stop"]);
 }
 
 /// @relation(INS-030, SAF-012, scope=function)

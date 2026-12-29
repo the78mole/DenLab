@@ -162,6 +162,14 @@ pub trait PowerSupplies: Sized + Send + 'static {
     /// @relation(INS-019, scope=function)
     fn outputs(config: &Config) -> Vec<pb::Output>;
 
+    /// What applies to all outputs of the model together: the highest power and
+    /// the terminals that are connected inside the instrument.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn instrument(_config: &Config) -> pb::InstrumentRatings {
+        pb::InstrumentRatings::default()
+    }
+
     /// Resolution of the set values of an output in volts and amperes. Values
     /// read back may differ by half of it.
     fn resolution(&self, output: &str) -> (f64, f64);
@@ -306,6 +314,9 @@ trait Device: Sized + Send + 'static {
     }
     /// All outputs of the model, see [`PowerSupplies::outputs`].
     fn outputs(config: &Config) -> Vec<pb::Output>;
+    fn instrument(_config: &Config) -> pb::InstrumentRatings {
+        pb::InstrumentRatings::default()
+    }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
     /// `None` if the answer comes later from `waiting`.
     fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>>;
@@ -330,6 +341,10 @@ impl<T: PowerSupplies> Device for Supplies<T> {
 
     fn outputs(config: &Config) -> Vec<pb::Output> {
         T::outputs(config)
+    }
+
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        T::instrument(config)
     }
 
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
@@ -381,6 +396,10 @@ impl<T: Combined> Device for Functions<T> {
 
     fn outputs(config: &Config) -> Vec<pb::Output> {
         T::outputs(config)
+    }
+
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        T::instrument(config)
     }
 
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
@@ -556,6 +575,7 @@ fn hello<T: Device>(class: Option<Class>, config: &Config) -> pb::Hello {
         functions: functions.collect(),
         checks_values: T::CHECKS_VALUES,
         coupling: T::COUPLING.into(),
+        instrument: Some(T::instrument(config)),
         ..Default::default()
     };
     let all_switchable = !outputs.iter().any(is_unswitchable);
