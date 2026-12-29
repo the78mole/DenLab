@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import two_outputs
 from denlab_drivers.fnirsi_dps_150 import SET
 
 ROOT = Path(__file__).parents[3]
@@ -214,7 +215,7 @@ def test_outputs_of_one_instrument(tmp_path):
     file.write_text(json.dumps(setup))
 
     def on():
-        return [name for name, output in json.loads(state.read_text()).items() if output["output_on"]]
+        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
 
     try:
         service = lab.start("serve")
@@ -227,12 +228,9 @@ def test_outputs_of_one_instrument(tmp_path):
         test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}
         assert "ch2 only has 3.3 V and 5 V" in lab.check(test)["problem"]
         # Somebody switches on the other output on the instrument itself.
-        outputs = json.loads(state.read_text())
+        outputs = two_outputs.load(state)
         outputs["ch1"]["output_on"] = True
-        # In one step: the driver may read the file at any time.
-        changed = tmp_path / "changed.json"
-        changed.write_text(json.dumps(outputs))
-        changed.replace(state)
+        two_outputs.store(state, outputs, suffix=".changed")
         assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]

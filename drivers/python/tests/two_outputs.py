@@ -4,6 +4,7 @@
 """
 
 import json
+import time
 from pathlib import Path
 
 from denlab_drivers.driver import Info, PowerSupplies, Ratings, Refused, State, main
@@ -11,18 +12,35 @@ from denlab_drivers.driver import Info, PowerSupplies, Ratings, Refused, State, 
 OFF = {"output_on": False, "set_volt": 0.0, "set_ampere": 0.0}
 
 
+def again(action):
+    """On Windows, replacing and reading a file at the same time fails."""
+    for _ in range(100):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.005)
+    return action()
+
+
+def load(file):
+    return json.loads(again(file.read_text)) if file.exists() else {"ch1": OFF, "ch2": OFF}
+
+
+def store(file, outputs, suffix=".new"):
+    """In one step, because others may read the file at any time."""
+    new = file.with_suffix(suffix)
+    new.write_text(json.dumps(outputs))
+    again(lambda: new.replace(file))
+
+
 class TwoOutputs(PowerSupplies):
     def load(self):
-        file = Path(self.config.connection["port"])
-        return json.loads(file.read_text()) if file.exists() else {"ch1": OFF, "ch2": OFF}
+        return load(Path(self.config.connection["port"]))
 
     def change(self, output, **values):
         state = self.load()
         state[output] = state[output] | values
-        file = Path(self.config.connection["port"])
-        new = file.with_suffix(".new")
-        new.write_text(json.dumps(state))
-        new.replace(file)
+        store(Path(self.config.connection["port"]), state)
 
     def check(self, output, volt, ampere):
         if output == "ch2" and volt not in (None, 3.3, 5.0):
