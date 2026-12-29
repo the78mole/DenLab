@@ -70,12 +70,12 @@ Differences from the library, and what to expect:
 - **Scale:** the library was measured on a board with the revision 1.06. On
   revision 1.08, its voltages would be about 16 to 18 % too high at 500 MSa/s
   and 1 GSa/s, and about 4 % at the slower rates. This driver uses the same scale for all rates on all
-  revisions but 1.06. Only 1.08 has been measured. Against a
-  multimeter, 2 V and 10 V were 1 to 2 % too high at 0.5, 1 and 5 V per division.
-  With the calibrator (2 V, 1 kHz), all channels are within 5 %. The ranges below
-  0.5 V and above 5 V per division have not been checked.
-- **Zero:** at 2 V and 5 V per division, 0 V can be off by about one step of the
-  converter (0.04 divisions) or slightly more. The driver does not correct that.
+  revisions but 1.06. Only 1.08 has been measured. With 1 V to
+  12 V DC, its slope is within 1.6 % on all channels at 0.5, 1, 2 and 5 V per
+  division. The reference was a power supply that was compared to a multimeter at
+  2 V and 10 V. The other ranges have not been checked.
+- **Zero:** at 2 V and 5 V per division, 0 V can be off by up to 0.07 divisions,
+  which is not quite two steps of the converter. It differs between the channels. The driver does not correct that.
 - **Trigger:** the instrument reports the trigger about 230 ns late. The driver
   looks for the edge in the samples and reports the first sample behind it. If it
   finds none, it reports the expected place, which can be off by some samples.

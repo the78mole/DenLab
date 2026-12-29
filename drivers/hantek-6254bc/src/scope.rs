@@ -52,7 +52,7 @@ pub fn failure(error: Error) -> Failure {
 /// the sampling rate. On all others, the gain of the converter makes up for
 /// that, and the scale is the same at every rate. Measured on a unit with the PCB
 /// 1.08: with the calibrator at 0.5, 1 and 2 V per division on all channels, and
-/// with 1 to 12 V DC against a multimeter on channel 1 and 2.
+/// with 1 to 12 V DC at 0.5 to 5 V per division on all channels.
 fn counts_per_div(pcb: &str, library: f64) -> f64 {
     match parse_pcb_revision(pcb.as_bytes()) {
         106 => library,

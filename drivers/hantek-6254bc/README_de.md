@@ -72,12 +72,13 @@ Abweichungen von der Bibliothek, und was zu erwarten ist:
 - **Skala:** Die Bibliothek wurde an einer Platine der Revision 1.06 vermessen.
   Bei Revision 1.08 wären ihre Spannungen bei 500 MSa/s und 1 GSa/s um etwa 16
   bis 18 % zu hoch, bei den langsameren Raten um etwa 4 %. Dieser Treiber nutzt bei allen Revisionen außer 1.06
-  für alle Raten dieselbe Skala. Gemessen ist nur 1.08. Gegen ein
-  Multimeter lagen 2 V und 10 V bei 0,5, 1 und 5 V pro Skalenteil um 1 bis 2 % zu
-  hoch. Mit dem Kalibrator (2 V, 1 kHz) liegen alle Kanäle innerhalb von 5 %. Die
-  Bereiche unter 0,5 V und über 5 V pro Skalenteil sind nicht geprüft.
-- **Nullpunkt:** Bei 2 V und 5 V pro Skalenteil kann 0 V um etwa eine Stufe des
-  Wandlers (0,04 Skalenteile) oder etwas mehr daneben liegen. Der Treiber
+  für alle Raten dieselbe Skala. Gemessen ist nur 1.08. Mit 1 V
+  bis 12 V Gleichspannung stimmt die Steigung auf allen Kanälen bei 0,5, 1, 2 und
+  5 V pro Skalenteil auf 1,6 %. Referenz war ein Netzgerät, das bei 2 V und 10 V
+  mit einem Multimeter verglichen wurde. Die anderen Bereiche sind nicht geprüft.
+- **Nullpunkt:** Bei 2 V und 5 V pro Skalenteil kann 0 V um bis zu
+  0,07 Skalenteile daneben liegen, das sind knapp zwei Stufen des Wandlers. Der
+  Fehler ist je Kanal verschieden. Der Treiber
   korrigiert das nicht.
 - **Trigger:** Das Gerät meldet den Trigger etwa 230 ns zu spät. Der Treiber
   sucht die Flanke in den Abtastwerten und meldet den ersten Wert dahinter.
