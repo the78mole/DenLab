@@ -25,7 +25,7 @@ COMMENT: >>>
 [REQUIREMENT]
 MID: e14c013622bb42eebc996606e5e03d53
 UID: SYN-001
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Trigger terminals of an instrument
 STATEMENT: >>>
@@ -35,7 +35,7 @@ RATIONALE: >>>
 Events are, for example, the start of a waveform or an exceeded level, actions the start of a waveform or of a recording. ATML describes the same with trigger ports that have a direction and a type.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Trigger-Anschlüsse eines Geräts
@@ -44,7 +44,7 @@ Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts an
 
 Begründung: Ereignisse sind zum Beispiel der Beginn eines Signalverlaufs oder ein überschrittener Pegel, Aktionen der Start eines Signalverlaufs oder einer Aufnahme. ATML beschreibt dasselbe mit Trigger-Ports, die eine Richtung und einen Typ haben.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -55,7 +55,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 22cc7db839384d149045bd434d2bd9c5
 UID: SYN-002
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Reference clock
 STATEMENT: >>>
@@ -65,7 +65,7 @@ RATIONALE: >>>
 A trigger only aligns the start. Afterwards, instruments with separate clocks drift apart: with a difference of 25 ppm, by 25 µs in every second.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Referenztakt
@@ -74,7 +74,7 @@ Aussage: Ein Treiber muss angeben, welche Quellen sein Gerät für seinen Refere
 
 Begründung: Ein Trigger gleicht nur den Beginn ab. Danach laufen Geräte mit getrennten Takten auseinander: bei 25 ppm Unterschied um 25 µs in jeder Sekunde.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -85,7 +85,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: ac5ea3a2c9014c31953b2d94a9b488e2
 UID: SYN-003
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Trigger and clock lines in the setup
 STATEMENT: >>>
@@ -95,7 +95,7 @@ RATIONALE: >>>
 No second kind of connection is needed, and the lines appear in the diagram and in the ATML export. Two outputs on one line can damage each other.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Trigger- und Taktleitungen im Aufbau
@@ -104,7 +104,7 @@ Aussage: Der Aufbau muss Kabel für Trigger und Takte wie alle anderen Verbindun
 
 Begründung: Es braucht keine zweite Art von Verbindung, und die Leitungen erscheinen im Diagramm und im ATML-Export. Zwei Ausgänge auf einer Leitung können sich gegenseitig beschädigen.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -115,7 +115,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: f92d8373450549f1b60990b15d89eedb
 UID: SYN-004
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Lines of a chassis
 STATEMENT: >>>
@@ -125,7 +125,7 @@ RATIONALE: >>>
 In a PXI chassis, the backplane connects the instruments: eight shared trigger lines, star triggers with equal lengths from the system timing slot, and common clocks. Large chassis divide the trigger bus into segments. Programs other than DenLab may use lines too.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Leitungen eines Chassis
@@ -134,7 +134,7 @@ Aussage: Der Aufbau muss ein Chassis, zum Beispiel ein PXI-Chassis, und den Stec
 
 Begründung: In einem PXI-Chassis verbindet die Backplane die Geräte: acht gemeinsame Trigger-Leitungen, gleich lange Star-Trigger vom System-Timing-Steckplatz und gemeinsame Takte. Große Chassis teilen den Trigger-Bus in Segmente. Auch andere Programme als DenLab können Leitungen verwenden.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -145,7 +145,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 378970bfa762469fb85820b9a07c9fe9
 UID: SYN-005
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Timing controllers
 STATEMENT: >>>
@@ -155,7 +155,7 @@ RATIONALE: >>>
 Such an instrument has no signal for the device under test. It is comparable to a switch matrix for triggers. A route that remains could later trigger another instrument.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Timing-Controller
@@ -164,7 +164,7 @@ Aussage: DenLab muss eine Geräteklasse ``TimingController`` für Geräte haben,
 
 Begründung: Ein solches Gerät hat kein Signal für den Prüfling. Es ist mit einer Schaltmatrix für Trigger vergleichbar. Ein stehengebliebener Weg könnte später ein anderes Gerät auslösen.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -175,7 +175,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a7e89032b01049ff87d8c5c8ef3d2df9
 UID: SYN-006
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Synchronisation in a test
 STATEMENT: >>>
@@ -185,7 +185,7 @@ RATIONALE: >>>
 STD (IEEE 1641) has the inputs Sync and Gate for every signal and own components for events. A test then also runs in another setup with other lines and can be exported ([LINK: TST-020]).
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Synchronisierung in einem Test
@@ -194,7 +194,7 @@ Aussage: Ein Test muss für jedes Signal angeben können, welches Ereignis es st
 
 Begründung: STD (IEEE 1641) hat für jedes Signal die Eingänge Sync und Gate und eigene Bausteine für Ereignisse. Ein Test läuft dann auch in einem anderen Aufbau mit anderen Leitungen und lässt sich exportieren ([LINK: TST-020]).
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -205,7 +205,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 550e32ca2bab4fbb999c32b117a4e280
 UID: SYN-007
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Path of a trigger
 STATEMENT: >>>
@@ -215,7 +215,7 @@ RATIONALE: >>>
 A software trigger needs no cable and is sufficient for slow processes, for example with a permitted error of 100 ms. The user decides this with the permitted time error. A silent replacement of a hardware trigger would make measurements misleading.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Weg eines Triggers
@@ -224,7 +224,7 @@ Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten
 
 Begründung: Ein Software-Trigger braucht kein Kabel und reicht für langsame Vorgänge, zum Beispiel bei 100 ms zulässigem Fehler. Das entscheidet der Nutzer mit dem zulässigen Zeitfehler. Ein stillschweigender Ersatz eines Hardware-Triggers würde Messungen irreführend machen.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -235,7 +235,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d9813526aaf346a3bcbebb4917781ff4
 UID: SYN-012
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Software triggers
 STATEMENT: >>>
@@ -245,7 +245,7 @@ RATIONALE: >>>
 Many instruments have no trigger terminals, and slow processes do not need them, for example switching on a load once a voltage is stable. The computer does not guarantee its reaction time, so an estimate before the test is not sufficient. IEEE 1671 has a trigger type for software too.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Software-Trigger
@@ -254,7 +254,7 @@ Aussage: Der Dienst muss selbst die Quelle eines Triggers sein können: Tritt ei
 
 Begründung: Viele Geräte haben keine Trigger-Anschlüsse, und langsame Vorgänge brauchen keine, zum Beispiel das Zuschalten einer Last, sobald eine Spannung stabil ist. Der Rechner garantiert seine Reaktionszeit nicht, deshalb reicht eine Schätzung vor dem Test nicht. Auch IEEE 1671 kennt einen Trigger-Typ für Software.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -265,7 +265,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 84b6340da916404596a12e881ff375e8
 UID: SYN-013
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Cancel software triggers when switching off
 STATEMENT: >>>
@@ -275,7 +275,7 @@ RATIONALE: >>>
 Otherwise, a command that is already on its way, or a service that continues after a pause, could switch an output on again after "All Outputs Off".
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Software-Trigger beim Abschalten aufheben
@@ -284,7 +284,7 @@ Aussage: Alle Prüfungen für das Bedienen eines Ausgangs müssen auch für eine
 
 Begründung: Sonst könnte ein Befehl, der schon unterwegs ist, oder ein Dienst, der nach einer Pause weiterläuft, einen Ausgang nach „All Outputs Off“ wieder einschalten.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -295,7 +295,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e432ffb01ed24aa7b2e3278606da2597
 UID: SYN-008
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Arm before the start
 STATEMENT: >>>
@@ -305,7 +305,7 @@ RATIONALE: >>>
 An oscilloscope that is not ready yet misses the trigger. One that triggers on interference or by itself (auto trigger) records something else, and the test could pass by mistake. Without a time limit, a missing cable would block the test.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Vor dem Start scharf schalten
@@ -314,7 +314,7 @@ Aussage: DenLab muss zuerst alle Geräte vorbereiten (scharf schalten), die auf 
 
 Begründung: Ein Oszilloskop, das noch nicht bereit ist, verpasst den Trigger. Eines, das durch eine Störung oder von selbst auslöst (Auto-Trigger), zeichnet etwas anderes auf, und der Test könnte irrtümlich bestehen. Ohne zeitliche Grenze würde ein fehlendes Kabel den Test blockieren.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -325,7 +325,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 86178a16902b4c84a5d5fc63e37472d4
 UID: SYN-009
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Outputs that a trigger can switch
 STATEMENT: >>>
@@ -335,7 +335,7 @@ RATIONALE: >>>
 A hardware trigger acts without the service, so the service cannot reject anything at that moment. Without disarming, an output could switch on after "All Outputs Off".
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ausgänge, die ein Trigger schalten kann
@@ -344,7 +344,7 @@ Aussage: Einen Ausgang scharf zu schalten, den ein Trigger einschalten oder änd
 
 Begründung: Ein Hardware-Trigger wirkt ohne den Dienst, der Dienst kann in diesem Moment also nichts ablehnen. Ohne das Aufheben könnte ein Ausgang nach „All Outputs Off“ einschalten.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -355,7 +355,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: dda96a28453741deb53896b7cb06dbde
 UID: SYN-010
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Common time of synchronised recordings
 STATEMENT: >>>
@@ -365,7 +365,7 @@ RATIONALE: >>>
 Only then can curves of several instruments be compared in one diagram. The timestamps of the service from [LINK: ARCH-011] are too inexact for this.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Gemeinsame Zeit synchronisierter Aufnahmen
@@ -374,7 +374,7 @@ Aussage: Aufnahmen und erzeugte Signale, die derselbe Trigger synchronisiert, m�
 
 Begründung: Nur dann lassen sich Kurven mehrerer Geräte in einem Diagramm vergleichen. Die Zeitstempel des Dienstes aus [LINK: ARCH-011] sind dafür zu ungenau.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -385,7 +385,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 5bade30a01f648a481e4ee242796fd3f
 UID: SYN-011
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Show synchronisation in the web UI
 STATEMENT: >>>
@@ -395,7 +395,7 @@ RATIONALE: >>>
 A PXI chassis alone has many lines. Shown all the time, they would hide the signals that matter for the device under test.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Synchronisierung in der Weboberfläche zeigen
@@ -404,7 +404,7 @@ Aussage: Der Prüfplatz muss Trigger- und Taktleitungen zeigen können, untersch
 
 Begründung: Schon ein PXI-Chassis hat viele Leitungen. Ständig angezeigt würden sie die Signale verdecken, auf die es für den Prüfling ankommt.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

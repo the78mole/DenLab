@@ -573,7 +573,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 956019d55beb4355aa74c854672aa23a
 UID: INS-028
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Instruments with several functions
 STATEMENT: >>>
@@ -583,7 +583,7 @@ RATIONALE: >>>
 With two separate entries for one instrument, two drivers would compete for the same connection. ATML also describes one instrument with several resources and capabilities.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräte mit mehreren Funktionen
@@ -592,7 +592,7 @@ Aussage: Ein Treiber muss mehrere Funktionen eines Geräts anbieten können, zum
 
 Begründung: Bei zwei getrennten Einträgen für ein Gerät würden zwei Treiber um dieselbe Verbindung konkurrieren. Auch ATML beschreibt ein Gerät mit mehreren Ressourcen und Fähigkeiten.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -603,7 +603,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 583cc029c22143758d069b8aa9e88c17
 UID: INS-029
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Several kinds of signals at one output
 STATEMENT: >>>
@@ -613,7 +613,7 @@ RATIONALE: >>>
 Two entries for the same terminals could have different limits or be switched on at the same time. A sine wave with 5 V amplitude and 10 V offset reaches 15 V. AC voltage is dangerous at lower values than DC voltage.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Mehrere Signalarten an einem Ausgang
@@ -622,7 +622,7 @@ Aussage: Kann ein Gerät am selben Ausgang mehrere Arten von Signalen erzeugen, 
 
 Begründung: Zwei Einträge für dieselben Klemmen könnten verschiedene Grenzen haben oder gleichzeitig eingeschaltet sein. Ein Sinus mit 5 V Amplitude und 10 V Offset erreicht 15 V. Wechselspannung ist schon bei niedrigeren Werten gefährlich als Gleichspannung.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -633,7 +633,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 586a382fd9354eaba10b34358cdee570
 UID: INS-030
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Functions that affect each other
 STATEMENT: >>>
@@ -643,7 +643,7 @@ RATIONALE: >>>
 An oscilloscope can wait many seconds for a trigger. In an instrument that also has a generator, this must not delay switching off. Some instruments have fewer channels or a lower sampling rate while their generator is running.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Funktionen, die sich beeinflussen
@@ -652,7 +652,7 @@ Aussage: Während eine Funktion eines Geräts beschäftigt ist, zum Beispiel auf
 
 Begründung: Ein Oszilloskop kann viele Sekunden auf einen Trigger warten. Bei einem Gerät, das auch einen Generator hat, darf das ein Abschalten nicht verzögern. Manche Geräte haben weniger Kanäle oder eine niedrigere Abtastrate, solange ihr Generator läuft.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -663,7 +663,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e62798d458214f908b2c196fedafeba1
 UID: INS-031
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Function generators
 STATEMENT: >>>
@@ -673,7 +673,7 @@ RATIONALE: >>>
 Arbitrary waveform generators (AWG) belong to this class too. Many generators show the voltage for a load of 50 Ohm. Without this load, the voltage at the terminals is twice as high.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Funktionsgeneratoren
@@ -682,7 +682,7 @@ Aussage: DenLab muss eine Geräteklasse ``FunctionGenerator`` für Geräte haben
 
 Begründung: Auch Arbiträrgeneratoren (AWG) gehören zu dieser Klasse. Viele Generatoren zeigen die Spannung für eine Last von 50 Ohm an. Ohne diese Last ist die Spannung an den Klemmen doppelt so hoch.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

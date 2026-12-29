@@ -344,7 +344,7 @@ Kommentar: [Claude] Wunsch von the78mole, am 26.12.2026 bestätigt.
 [REQUIREMENT]
 MID: d3f452d2cab541abae27a82dd12f1108
 UID: UR-016
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Synchronise instruments
 STATEMENT: >>>
@@ -354,7 +354,7 @@ RATIONALE: >>>
 A command from the computer reaches two instruments at slightly different times, often milliseconds apart. An oscilloscope that has to record the start of a waveform needs a trigger from the generator.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräte synchronisieren
@@ -363,5 +363,5 @@ Aussage: Der Nutzer muss Geräte über Trigger und gemeinsame Takte miteinander 
 
 Begründung: Ein Befehl vom Rechner erreicht zwei Geräte zu leicht verschiedenen Zeiten, oft mit Millisekunden Abstand. Ein Oszilloskop, das den Beginn eines Signalverlaufs aufzeichnen soll, braucht einen Trigger vom Generator.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<

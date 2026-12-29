@@ -623,7 +623,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 82e9eee8ef6a4d319643c393fc314e3f
 UID: TST-039
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Wait for a condition
 STATEMENT: >>>
@@ -633,7 +633,7 @@ RATIONALE: >>>
 Many tests only need an order: switch on the power supply, wait until the voltage has been reached, then start testing. The timing is not critical there, and a fixed waiting time would be too short or longer than needed. This is different from a synchronisation according to [LINK: SYN-006], which is about when exactly two signals start.
 <<<
 COMMENT: >>>
-[Claude] Use case described by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Use case described by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Auf eine Bedingung warten
@@ -642,7 +642,7 @@ Aussage: Der Nutzer muss auf der Zeitleiste eines Testschritts einen Punkt setze
 
 Begründung: Viele Tests brauchen nur eine Reihenfolge: Netzteil einschalten, warten, bis die Spannung erreicht ist, dann mit dem Testen beginnen. Das Timing ist dabei unkritisch, und eine feste Wartezeit wäre zu kurz oder länger als nötig. Das ist etwas anderes als eine Synchronisierung nach [LINK: SYN-006], bei der es darauf ankommt, wann genau zwei Signale beginnen.
 
-Kommentar: [Claude] Anwendungsfall von the78mole am 29.12.2026 beschrieben, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Anwendungsfall von the78mole am 29.12.2026 beschrieben, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -651,7 +651,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 9c7f6e4fb0d94912a5c94d74c7777d00
 UID: TST-040
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Behaviour while waiting for a condition
 STATEMENT: >>>
@@ -661,7 +661,7 @@ RATIONALE: >>>
 Otherwise, an old measured value could end the wait although the output has only just been switched on. If a test waits until a voltage has dropped, "All Outputs Off" would meet the condition, and a later event could switch an output on again.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Verhalten beim Warten auf eine Bedingung
@@ -670,7 +670,7 @@ Aussage: Während ein Test nach [LINK: TST-039] wartet, muss die Zeitleiste steh
 
 Begründung: Sonst könnte ein alter Messwert das Warten beenden, obwohl der Ausgang gerade erst eingeschaltet wurde. Wartet ein Test, bis eine Spannung gesunken ist, würde „All Outputs Off“ die Bedingung erfüllen, und ein späteres Ereignis könnte einen Ausgang wieder einschalten.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -827,7 +827,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 1e9b284a2a4b4419b619832db356087a
 UID: TST-038
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Instruments with several functions on the test bench
 STATEMENT: >>>
@@ -837,7 +837,7 @@ RATIONALE: >>>
 The generator of a combined instrument feeds the device under test and belongs on the left, its oscilloscope belongs on the right. The user must still see that both depend on the same instrument.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräte mit mehreren Funktionen auf dem Prüfplatz
@@ -846,7 +846,7 @@ Aussage: Der Prüfplatz muss jede Funktion eines Geräts als eigenes stilisierte
 
 Begründung: Der Generator eines Kombigeräts speist den Prüfling und gehört nach links, sein Oszilloskop gehört nach rechts. Der Nutzer muss trotzdem sehen, dass beide vom selben Gerät abhängen.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

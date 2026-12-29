@@ -284,7 +284,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e5e69eaa59e54ea6a3fd584a653bd671
 UID: MOD-015
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Functions in the setup
 STATEMENT: >>>
@@ -294,7 +294,7 @@ RATIONALE: >>>
 Existing setups stay valid. The addresses follow the same pattern as those of outputs in [LINK: MOD-014], for example ``combo.supply.ch1``.
 <<<
 COMMENT: >>>
-[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Funktionen im Aufbau
@@ -303,7 +303,7 @@ Aussage: Der Aufbau muss die Funktionen eines Geräts nennen, die er verwendet, 
 
 Begründung: Bestehende Aufbauten bleiben gültig. Die Adressen folgen demselben Muster wie die der Ausgänge in [LINK: MOD-014], zum Beispiel ``combo.supply.ch1``.
 
-Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
