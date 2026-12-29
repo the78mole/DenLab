@@ -105,6 +105,16 @@ The outputs of an instrument can have names. The driver then
 A driver for an instrument with one output leaves all this out and sends version
 1, so it also works with an older service.
 
+## All outputs together
+
+If the instrument cannot deliver the highest power at all outputs at the same time,
+state its highest total power in `instrument.max_watt` of `Hello`, and
+`limits_power` if it keeps this power by itself. DenLab otherwise rejects set
+values and switching on above it. Also state the terminals of different outputs
+that are connected inside the instrument in `connected`, such as `ch1.-` and
+`ch2.-`. DenLab warns if the setup has them in different nets. `Connected` can
+state other values for the actual instrument.
+
 ## Outputs that cannot be switched
 
 If an output cannot be switched remotely, state `unswitchable` in its ratings, in

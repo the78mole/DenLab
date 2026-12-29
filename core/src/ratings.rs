@@ -220,6 +220,93 @@ impl Ratings {
     }
 }
 
+/// What applies to all outputs of an instrument together.
+///
+/// @relation(INS-019, scope=class)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InstrumentRatings {
+    pub max_watt: Option<f64>,
+    /// The instrument itself keeps the power below `max_watt`.
+    limits_power: bool,
+    /// Terminals such as "ch1.-" that are connected inside the instrument.
+    pub connected: Vec<Vec<String>>,
+}
+
+impl InstrumentRatings {
+    /// Refuses values that cannot be true. `is_output` tells whether the
+    /// instrument has an output with this name.
+    pub fn new(
+        ratings: pb::InstrumentRatings,
+        is_output: impl Fn(&str) -> bool,
+    ) -> Result<Self, String> {
+        if let Some(watt) = ratings.max_watt.filter(|w| !w.is_finite() || *w < 0.0) {
+            return Err(format!(
+                "the driver states {watt} as power of all outputs together"
+            ));
+        }
+        let mut connected = Vec::new();
+        for pb::ConnectedTerminals { terminals } in ratings.connected {
+            let is_terminal = |terminal: &&String| {
+                let parts = terminal.rsplit_once('.');
+                parts.is_some_and(|(output, name)| is_output(output) && !name.is_empty())
+            };
+            if let Some(wrong) = terminals.iter().find(|terminal| !is_terminal(terminal)) {
+                return Err(format!(
+                    "the driver states the connected terminal \"{wrong}\", but it has no such output"
+                ));
+            }
+            connected.push(terminals);
+        }
+        Ok(Self {
+            max_watt: ratings.max_watt,
+            limits_power: ratings.limits_power,
+            connected,
+        })
+    }
+
+    /// See [`Ratings::or_model`].
+    pub fn or_model(self, model: Self) -> Self {
+        Self {
+            max_watt: self.max_watt.or(model.max_watt),
+            limits_power: self.limits_power,
+            connected: match self.connected.is_empty() {
+                true => model.connected,
+                false => self.connected,
+            },
+        }
+    }
+
+    /// Checks the highest power of all outputs that are on, by their names.
+    /// `None` is a power that nobody knows.
+    pub fn check(&self, watts: &[(String, Option<f64>)]) -> Result<(), String> {
+        let Some(max) = self.max_watt.filter(|_| !self.limits_power) else {
+            return Ok(());
+        };
+        if let Some((name, _)) = watts.iter().find(|(_, watt)| watt.is_none()) {
+            return Err(format!(
+                "the power of {name} is unknown, so all outputs together may exceed the {} of \
+                 the instrument",
+                Watt(max)
+            ));
+        }
+        let sum = watts.iter().filter_map(|(_, watt)| *watt).sum();
+        if !above(sum, max) {
+            return Ok(());
+        }
+        let each = watts.iter().filter_map(|(name, watt)| {
+            let watt = Watt((*watt)?);
+            Some(format!("{name} {watt}"))
+        });
+        Err(format!(
+            "all outputs together can deliver {}, which is more than the {} of the instrument \
+             ({})",
+            Watt(sum),
+            Watt(max),
+            Vec::from_iter(each).join(", ")
+        ))
+    }
+}
+
 /// Such as "0 V to 30 V, 5 A, 150 W".
 impl fmt::Display for Ratings {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {

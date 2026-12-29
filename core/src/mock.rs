@@ -293,6 +293,20 @@ impl PowerSupplies for Simulated {
             .collect()
     }
 
+    /// @relation(INS-019, scope=function)
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        let connected = config.simulation.connected_terminals.iter();
+        pb::InstrumentRatings {
+            max_watt: config.simulation.total_power.map(|watt| watt.0),
+            limits_power: false,
+            connected: connected
+                .map(|terminals| pb::ConnectedTerminals {
+                    terminals: terminals.clone(),
+                })
+                .collect(),
+        }
+    }
+
     fn resolution(&self, _output: &str) -> (f64, f64) {
         (0.001, 0.0001)
     }

@@ -72,7 +72,22 @@ message Hello {
   // Whether the driver notices that outputs are coupled (INS-021). Only matters
   // for an instrument with several outputs.
   Coupling coupling = 7;
+  // What applies to the whole instrument with several outputs (INS-019).
+  InstrumentRatings instrument = 8;
 }
+
+message InstrumentRatings {
+  // Highest power of all outputs together. Missing if it is unknown.
+  optional double max_watt = 1;
+  // The instrument itself keeps the power of all outputs together below
+  // max_watt. Set values may then allow more. Switching off does not count.
+  bool limits_power = 2;
+  // Terminals of different outputs that are connected inside the instrument.
+  repeated ConnectedTerminals connected = 3;
+}
+
+// Two or more terminals, such as "ch1.-" and "ch2.-".
+message ConnectedTerminals { repeated string terminals = 1; }
 
 // Outputs are coupled if the instrument has connected them in series or in
 // parallel, or if one follows the set values of another one (tracking).
@@ -161,6 +176,9 @@ message Connected {
   Ratings ratings = 5;
   // The same for outputs with names. Only outputs of Hello can be here.
   repeated Output outputs = 6;
+  // The same for the whole instrument. If it is here, limits_power applies as
+  // stated.
+  InstrumentRatings instrument = 7;
 }
 
 // The request was not carried out.
