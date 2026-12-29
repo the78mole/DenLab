@@ -195,7 +195,8 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 7 | a test has run, but a measured value was not as expected |
 
 After `denlab off`, `all-off` and `stop`, code 0 also means that the
-switch-off function of a driver was used because the driver did not respond.
+switch-off function of a driver was used because the driver did not respond or
+did not confirm that the output is off. The answer names the reason.
 
 ## Setup file
 

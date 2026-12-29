@@ -205,7 +205,7 @@ Dateien aber löschen.
 
 Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
 Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
-reagiert hat.
+reagiert oder das Abschalten nicht bestätigt hat. Die Antwort nennt den Grund.
 
 ## Aufbau-Datei
 
