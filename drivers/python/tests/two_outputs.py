@@ -7,6 +7,7 @@ always on. Two more only switch together.
 
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from denlab_drivers.driver import Info, InstrumentRatings, PowerSupplies, Ratings, Refused, State, main
@@ -68,7 +69,9 @@ class TwoOutputs(PowerSupplies):
         return InstrumentRatings(max_watt=50.0, connected=[["ch1.-", "ch2.-"]])
 
     def connect(self):
-        return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)}, instrument=InstrumentRatings(max_watt=40.0))
+        always = replace(ALWAYS, max_ampere=2.4)
+        outputs = {"ch2": Ratings(max_ampere=3.0), "always": always}
+        return Info("DenLab", "Two outputs", outputs=outputs, instrument=InstrumentRatings(max_watt=40.0))
 
     def read(self):
         states = {

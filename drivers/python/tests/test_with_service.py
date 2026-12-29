@@ -237,6 +237,17 @@ def test_outputs_of_one_instrument(tmp_path, state):
         assert (view["ratings"]["max_ampere"], view["total_watt"]) == (3, 40)
         lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
         assert lab.ok("on", "supply.ch2")["state"]["volt"] == 5
+        # Only the connected instrument has said that "always" has 28.8 W. The
+        # second time, the old voltage is unknown.
+        # @relation(INS-019, scope=line)
+        for volt in (5.0, None):
+            outputs = two_outputs.load(state)
+            outputs["ch2"]["set_volt"] = volt
+            two_outputs.store(state, outputs, suffix=".changed")
+            result = lab.run("set", "supply.ch2", "--voltage", "5 V", "--current", "3 A")
+            assert result.returncode == 4, result
+            assert "supply.always 28.8 W" in result.stdout + result.stderr
+        lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
         events = [{"at": "0 s", "voltage": "4 V", "current_limit": "1 A", "output": True}]
         signal = {"type": "dc_supply", "hi": "dut.A", "lo": "dut.GND", "events": events}
         test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}

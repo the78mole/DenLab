@@ -452,15 +452,13 @@ fn checks(
     checks
 }
 
-/// Whether outputs get more power at this time than before.
-fn rises(group: &[Playing<'_>], time: f64) -> bool {
+/// Whether an output gets more power at this time than before.
+fn rises(old: &Settings, new: &Settings) -> bool {
     let watt = |settings: &Settings| match (settings.output_on, settings.volt, settings.ampere) {
         (true, Some(volt), Some(ampere)) => volt * ampere,
         _ => 0.0,
     };
-    let new = group.iter().map(|output| output.signal.settings(time));
-    let old = group.iter().map(|output| watt(&output.settings));
-    new.map(|new| watt(&new)).sum::<f64>() > old.sum()
+    watt(new) > watt(old)
 }
 
 /// Says which set value of a test an instrument cannot reach.
@@ -1007,17 +1005,22 @@ impl Service {
                 run.delay = run.delay.max(delay);
                 longer
             });
-            let mut instruments = BTreeMap::<&str, [Vec<_>; 2]>::new();
+            let mut instruments = BTreeMap::<&str, Vec<_>>::new();
             for group in groups.values_mut() {
                 let instrument = &self.setup.setup.outputs[group[0].name].instrument;
-                let changes = instruments.entry(instrument).or_default();
-                changes[usize::from(rises(group, time))].push(self.apply(group, time, abort));
+                instruments.entry(instrument).or_default().push(group);
             }
             // An instrument first lowers its power. Otherwise, all its outputs
             // together could have too much in between (INS-019).
-            let changes = instruments.into_values().map(|[lower, rise]| async {
+            let changes = instruments.into_values().map(|mut groups| async move {
+                let lower = groups
+                    .iter_mut()
+                    .map(|group| self.lower(group, time, abort));
                 try_join_all(lower).await?;
-                try_join_all(rise).await
+                let raise = groups
+                    .iter_mut()
+                    .map(|group| self.raise(group, time, abort));
+                try_join_all(raise).await
             });
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
@@ -1050,11 +1053,37 @@ impl Service {
         all.min().expect("there is at least this one")
     }
 
-    /// Brings outputs that only switch together to what applies at this time.
-    /// The values of all are set before they are switched on.
+    /// The first half of bringing outputs that only switch together to what
+    /// applies at this time: switches off and sets the values of those that do not
+    /// get more power.
     ///
-    /// @relation(SAF-017, scope=function)
-    async fn apply(
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn lower(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        abort: &Abort,
+    ) -> Result<(), String> {
+        aborted(abort)?;
+        for output in group.iter().filter(|output| output.settings.output_on) {
+            self.still_on(output.name)?;
+        }
+        let was_on = group[0].settings.output_on;
+        let is_on = group[0].signal.settings(time).output_on;
+        if was_on && !is_on {
+            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
+            self.planned_off(&outputs).await?;
+            for output in &mut *group {
+                output.settings.output_on = false;
+            }
+        }
+        self.set_group(group, time, false).await
+    }
+
+    /// The second half: the other values, and switching on after all are set.
+    ///
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn raise(
         &self,
         group: &mut [Playing<'_>],
         time: f64,
@@ -1065,16 +1094,27 @@ impl Service {
         let first = group[0].name;
         let switched_off = self.switched_off(first);
         aborted(abort)?;
-        for output in group.iter().filter(|output| output.settings.output_on) {
-            self.still_on(output.name)?;
-        }
+        self.set_group(group, time, true).await?;
         let was_on = group[0].settings.output_on;
         let is_on = group[0].signal.settings(time).output_on;
-        if was_on && !is_on {
-            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
-            self.planned_off(&outputs).await?;
+        if !was_on && is_on {
+            let on = self.switch_on_for_test(first, &switched_off);
+            on.await
+                .map_err(|e| format!("at {time:.3} s: {first}: {}", e.message))?;
         }
-        let error = |name: &str, e: Error| format!("at {time:.3} s: {name}: {}", e.message);
+        for output in group {
+            output.settings.output_on = is_on;
+        }
+        Ok(())
+    }
+
+    /// Sets the values of the outputs that get more power, or of the others.
+    async fn set_group(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        rising: bool,
+    ) -> Result<(), String> {
         for Playing {
             name,
             signal,
@@ -1082,18 +1122,18 @@ impl Service {
         } in group
         {
             let new = signal.settings(time);
+            if rises(settings, &new) != rising {
+                continue;
+            }
             let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
             let volt = changed(settings.volt, new.volt);
             let ampere = changed(settings.ampere, new.ampere);
             if volt.is_some() || ampere.is_some() {
                 let set = self.set_for_test(name, volt, ampere);
-                set.await.map_err(|e| error(name, e))?;
+                set.await
+                    .map_err(|e| format!("at {time:.3} s: {name}: {}", e.message))?;
             }
-            *settings = new;
-        }
-        if !was_on && is_on {
-            let on = self.switch_on_for_test(first, &switched_off);
-            on.await.map_err(|e| error(first, e))?;
+            (settings.volt, settings.ampere) = (new.volt, new.ampere);
         }
         Ok(())
     }

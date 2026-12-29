@@ -636,6 +636,8 @@ struct Instrument {
     /// What applies to all outputs together. Of the model while the instrument is
     /// not connected.
     rated: Mutex<InstrumentRatings>,
+    /// The same for each output, also for those that the setup does not name.
+    ratings: Mutex<OutputRatings>,
     /// The nets of the setup by the terminals of this instrument, such as `ch1.-`.
     nets: BTreeMap<String, String>,
     /// Held while it does, so that there is only one more process.
@@ -815,15 +817,11 @@ impl Instrument {
             }
             _ => Vec::new(),
         };
-        let greeting = self.greeting().map_or_else(BTreeMap::new, |g| g.outputs);
+        let ratings = self.ratings.lock().unwrap().clone();
         let states: Vec<Measured> = states
             .into_iter()
             .map(|state| {
-                let own = self.outputs.iter().find(|own| own.output == state.output);
-                let ratings = match own {
-                    Some(own) => own.view().ratings,
-                    None => greeting.get(&state.output).cloned().flatten(),
-                };
+                let ratings = ratings.get(&state.output).cloned().flatten();
                 Measured {
                     state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
                     output: state.output,
@@ -896,6 +894,7 @@ impl Instrument {
         *self.token.lock().unwrap() = None;
         let greeting = self.greeting();
         *self.rated.lock().unwrap() = greeting.clone().map(|g| g.rated).unwrap_or_default();
+        *self.ratings.lock().unwrap() = greeting.clone().map(|g| g.outputs).unwrap_or_default();
         let general = self.general_warnings();
         let total_watt = self.rated.lock().unwrap().max_watt;
         for (i, output) in self.outputs.iter().enumerate() {
@@ -1005,7 +1004,7 @@ impl Instrument {
         switched_on: &[&Output],
         changed: Option<(&Output, Option<f64>, Option<f64>)>,
     ) -> std::result::Result<(), String> {
-        let greeting = self.greeting().map_or_else(BTreeMap::new, |g| g.outputs);
+        let all_ratings = self.ratings.lock().unwrap().clone();
         let mut watts = Vec::new();
         for Measured { output, state, .. } in states {
             let is_switched_on = switched_on.iter().any(|on| on.output == *output);
@@ -1013,10 +1012,7 @@ impl Instrument {
                 continue;
             }
             let own = self.outputs.iter().find(|own| own.output == *output);
-            let ratings = match own {
-                Some(own) => own.view().ratings,
-                None => greeting.get(output).cloned().flatten(),
-            };
+            let ratings = all_ratings.get(output).cloned().flatten();
             let has_thresholds =
                 |own: &Output| is_switched_on || own.has_thresholds.load(Ordering::SeqCst);
             let ratings = match own.is_some_and(has_thresholds) {
@@ -1257,6 +1253,7 @@ impl Service {
                     recorder: recorder.clone(),
                     greeting: Mutex::default(),
                     rated: Mutex::default(),
+                    ratings: Mutex::default(),
                     nets: nets(&setup.setup, name),
                     checking: tokio::sync::Mutex::default(),
                     failed: watch::Sender::default(),
@@ -1522,6 +1519,7 @@ impl Service {
                 rated: rated.clone(),
             });
             *instrument.rated.lock().unwrap() = rated;
+            *instrument.ratings.lock().unwrap() = outputs.clone();
             checked
                 .and_then(|_| instrument.fits(&outputs))
                 .map(|()| outputs)
@@ -1608,16 +1606,21 @@ impl Service {
             serial_number: info.serial_number,
             output_stays_on: info.output_stays_on,
         };
-        for output in &instrument.outputs {
-            let mut view = output.view.lock().unwrap();
-            let model = model[&output.output].clone();
-            let actual = actual.get(&output.output).cloned().flatten();
-            view.connection = Connection::Connected;
-            view.total_watt = total_watt;
-            view.ratings = match actual {
+        let ratings = model.into_iter().map(|(name, model)| {
+            let actual = actual.get(&name).cloned().flatten();
+            let ratings = match actual {
                 Some(actual) => Some(actual.or_model(model.as_ref())),
                 None => model,
             };
+            (name, ratings)
+        });
+        let ratings = OutputRatings::from_iter(ratings);
+        *instrument.ratings.lock().unwrap() = ratings.clone();
+        for output in &instrument.outputs {
+            let mut view = output.view.lock().unwrap();
+            view.connection = Connection::Connected;
+            view.total_watt = total_watt;
+            view.ratings = ratings[&output.output].clone();
             view.error = None;
             view.info = Some(info.clone());
         }
@@ -2338,7 +2341,10 @@ impl Service {
         // A test sets one value after the other while the output is off. The old
         // other one does not matter then: switching on checks both again.
         let matters = user == User::Client || state.output_on;
-        if matters && above(power(new_volt, new_ampere), power(old_volt, old_ampere)) {
+        let old_power = power(old_volt, old_ampere);
+        // An unknown power may have been lower.
+        let rises = old_power.is_nan() || above(power(new_volt, new_ampere), old_power);
+        if matters && rises {
             limits
                 .check_power(new_volt, new_ampere, ratings.as_ref())
                 .map_err(rejected)?;

@@ -2085,6 +2085,38 @@ fn power_of_all_outputs_together() {
     }
 }
 
+/// The sum stays at 20 W, whichever output falls. So it must be first.
+///
+/// @relation(INS-019, SAF-017, scope=function)
+#[test]
+fn power_of_outputs_that_only_switch_together() {
+    let switched = |ch: &str, other| format!("{ch}: {{ratings: {{switched_with: [{other}]}}}}");
+    let mut setup = OUTPUTS.replace(
+        "    simulation:\n",
+        "    simulation:\n      total_power: 20 W\n",
+    );
+    setup = setup.replace("ch1: {load: 10 Ohm}", &switched("ch1", "ch2"));
+    setup = setup.replace("ch2: {ratings: {current: 2 A}}", &switched("ch2", "ch1"));
+    let lab = Lab::new(&setup);
+    let file = lab.directory.path().join("test.yaml");
+    for (a, b) in [((2, 3), (2, 1)), ((2, 1), (2, 3))] {
+        let signal = |hi: &str, (from, to): (u32, u32)| {
+            format!(
+                "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: 0 s, \
+                 voltage: 5 V, current_limit: {from} A, output: true}}, {{at: 0.2 s, \
+                 current_limit: {to} A}}]}}"
+            )
+        };
+        let signals = [signal("A", a), signal("B", b)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Swap, duration: 0.4 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+        lab.ok(&["test", "run", "--real", file.to_str().unwrap()]);
+        assert_eq!(lab.instrument("supply.ch1").set_ampere, f64::from(a.1));
+        assert!(lab.outputs_on().is_empty());
+    }
+}
+
 /// @relation(INS-019, scope=function)
 #[test]
 fn connected_terminals_in_different_nets() {
