@@ -348,7 +348,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Synchronise instruments
 STATEMENT: >>>
-The user must be able to synchronise instruments with each other through triggers and common clocks, more exactly than commands from the computer allow.
+The user must be able to synchronise instruments with each other through triggers and common clocks. If the requirements on the timing are high, this must be more exact than commands from the computer allow. If they are not, triggers must work through commands from the computer, without additional cables.
 <<<
 RATIONALE: >>>
 A command from the computer reaches two instruments at slightly different times, often milliseconds apart. An oscilloscope that has to record the start of a waveform needs a trigger from the generator.
@@ -359,7 +359,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Geräte synchronisieren
 
-Aussage: Der Nutzer muss Geräte über Trigger und gemeinsame Takte miteinander synchronisieren können, genauer als es mit Befehlen vom Rechner geht.
+Aussage: Der Nutzer muss Geräte über Trigger und gemeinsame Takte miteinander synchronisieren können. Sind die Anforderungen an das Timing hoch, muss das genauer sein, als es mit Befehlen vom Rechner geht. Sind sie es nicht, müssen Trigger über Befehle vom Rechner funktionieren, ohne zusätzliche Kabel.
 
 Begründung: Ein Befehl vom Rechner erreicht zwei Geräte zu leicht verschiedenen Zeiten, oft mit Millisekunden Abstand. Ein Oszilloskop, das den Beginn eines Signalverlaufs aufzeichnen soll, braucht einen Trigger vom Generator.
 

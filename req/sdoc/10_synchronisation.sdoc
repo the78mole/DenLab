@@ -29,7 +29,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Trigger terminals of an instrument
 STATEMENT: >>>
-A driver must state the trigger inputs and outputs of its instrument, the events that the instrument can signal and the actions that a trigger can start. For every trigger input, it must state the edges or levels it reacts to and the permitted voltage, and for every trigger output its voltage and whether several such outputs may drive one line. It must state the delay and its variation (jitter), or state that they are unknown. It must also state trigger connections inside the instrument, for example from its generator to its oscilloscope.
+A driver must state the trigger inputs and outputs of its instrument, the events that the instrument can signal and the actions that a trigger can start. It must also state, for an instrument without trigger terminals too, every action that a command from the computer can start (software trigger), how long it takes until the instrument has executed it, or that this is unknown, and whether the instrument confirms it. For every trigger input, it must state the edges or levels it reacts to and the permitted voltage, and for every trigger output its voltage and whether several such outputs may drive one line. It must state the delay and its variation (jitter), or state that they are unknown. It must also state trigger connections inside the instrument, for example from its generator to its oscilloscope.
 <<<
 RATIONALE: >>>
 Events are, for example, the start of a waveform or an exceeded level, actions the start of a waveform or of a recording. ATML describes the same with trigger ports that have a direction and a type.
@@ -40,7 +40,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Trigger-Anschlüsse eines Geräts
 
-Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts angeben, die Ereignisse, die das Gerät melden kann, und die Aktionen, die ein Trigger auslösen kann. Für jeden Trigger-Eingang muss er die Flanken oder Pegel angeben, auf die er reagiert, und die zulässige Spannung, für jeden Trigger-Ausgang seine Spannung und ob mehrere solche Ausgänge eine Leitung treiben dürfen. Er muss die Verzögerung und ihre Schwankung (Jitter) angeben oder angeben, dass sie unbekannt sind. Er muss auch Trigger-Verbindungen im Inneren des Geräts angeben, zum Beispiel von seinem Generator zu seinem Oszilloskop.
+Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts angeben, die Ereignisse, die das Gerät melden kann, und die Aktionen, die ein Trigger auslösen kann. Er muss, auch bei einem Gerät ohne Trigger-Anschlüsse, jede Aktion angeben, die ein Befehl vom Rechner auslösen kann (Software-Trigger), wie lange es dauert, bis das Gerät sie ausgeführt hat, oder dass das unbekannt ist, und ob das Gerät sie bestätigt. Für jeden Trigger-Eingang muss er die Flanken oder Pegel angeben, auf die er reagiert, und die zulässige Spannung, für jeden Trigger-Ausgang seine Spannung und ob mehrere solche Ausgänge eine Leitung treiben dürfen. Er muss die Verzögerung und ihre Schwankung (Jitter) angeben oder angeben, dass sie unbekannt sind. Er muss auch Trigger-Verbindungen im Inneren des Geräts angeben, zum Beispiel von seinem Generator zu seinem Oszilloskop.
 
 Begründung: Ereignisse sind zum Beispiel der Beginn eines Signalverlaufs oder ein überschrittener Pegel, Aktionen der Start eines Signalverlaufs oder einer Aufnahme. ATML beschreibt dasselbe mit Trigger-Ports, die eine Richtung und einen Typ haben.
 
@@ -179,7 +179,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Synchronisation in a test
 STATEMENT: >>>
-A test must be able to state for every signal which event starts it (``sync``) and during which event it is active (``gate``), as in STD. The event must be the start of another signal, a level that a signal at a terminal of the device under test crosses, or a clock. The test must not name trigger lines or instruments for this. The user must be able to state a delay and the largest permitted time error.
+A test must be able to state for every signal which event starts it (``sync``) and during which event it is active (``gate``), as in STD. The event must be the start of another signal, a level that a signal at a terminal of the device under test or another measured value crosses, or a clock. The test must not name trigger lines or instruments for this. The user must be able to state a delay and the largest permitted time error.
 <<<
 RATIONALE: >>>
 STD (IEEE 1641) has the inputs Sync and Gate for every signal and own components for events. A test then also runs in another setup with other lines and can be exported ([LINK: TST-020]).
@@ -190,7 +190,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Synchronisierung in einem Test
 
-Aussage: Ein Test muss für jedes Signal angeben können, welches Ereignis es startet (``sync``) und während welches Ereignisses es aktiv ist (``gate``), wie in STD. Das Ereignis muss der Beginn eines anderen Signals, ein Pegel, den ein Signal an einer Klemme des Prüflings kreuzt, oder ein Takt sein. Der Test darf dafür keine Trigger-Leitungen oder Geräte nennen. Der Nutzer muss eine Verzögerung und den größten zulässigen Zeitfehler angeben können.
+Aussage: Ein Test muss für jedes Signal angeben können, welches Ereignis es startet (``sync``) und während welches Ereignisses es aktiv ist (``gate``), wie in STD. Das Ereignis muss der Beginn eines anderen Signals, ein Pegel, den ein Signal an einer Klemme des Prüflings oder ein anderer Messwert kreuzt, oder ein Takt sein. Der Test darf dafür keine Trigger-Leitungen oder Geräte nennen. Der Nutzer muss eine Verzögerung und den größten zulässigen Zeitfehler angeben können.
 
 Begründung: STD (IEEE 1641) hat für jedes Signal die Eingänge Sync und Gate und eigene Bausteine für Ereignisse. Ein Test läuft dann auch in einem anderen Aufbau mit anderen Leitungen und lässt sich exportieren ([LINK: TST-020]).
 
@@ -207,22 +207,22 @@ MID: 550e32ca2bab4fbb999c32b117a4e280
 UID: SYN-007
 STATUS: Proposed
 STAGE: Later
-TITLE: Hardware trigger or rejection
+TITLE: Path of a trigger
 STATEMENT: >>>
-DenLab must choose a hardware path for every synchronisation in a test on real instruments. It can consist of trigger lines in the setup, of connections inside an instrument, or of a measuring input to whose level the instrument itself reacts. If there is none, or if its time error is larger than permitted or unknown although the test states a limit, DenLab must reject the test before it starts and name the reason. It must not use commands from the computer instead. The result must name the path used and its time error, as far as known. In a simulation, the synchronisation must also work without such a path, but DenLab must report that the path is missing.
+DenLab must choose the path for every synchronisation in a test on real instruments. A path in hardware can consist of trigger lines in the setup, of connections inside an instrument, or of a measuring input to whose level the instrument itself reacts. If the test states a largest permitted time error, DenLab must prefer a hardware path whose time error is known and small enough, and otherwise may use a software trigger according to [LINK: SYN-012] if its expected time error is small enough. An unknown time error must count as too large. If the test states none, DenLab must only use a hardware path. If no path is suitable, DenLab must reject the test before it starts and name the reason. The result must name the path used and its time error, as far as known. In a simulation, the synchronisation must also work without a suitable path, but DenLab must report that the path is missing.
 <<<
 RATIONALE: >>>
-If only the timeline matters, the test can give signals the same time on it, and commands from the computer are sufficient. ``sync`` therefore always means more than that. A silent replacement would make measurements misleading.
+A software trigger needs no cable and is sufficient for slow processes, for example with a permitted error of 100 ms. The user decides this with the permitted time error. A silent replacement of a hardware trigger would make measurements misleading.
 <<<
 COMMENT: >>>
 [Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
 <<<
 COMMENT: >>>
-[DE] Hardware-Trigger oder Ablehnung
+[DE] Weg eines Triggers
 
-Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten einen Weg in Hardware wählen. Er kann aus Trigger-Leitungen im Aufbau, aus Verbindungen im Inneren eines Geräts oder aus einem Messeingang bestehen, auf dessen Pegel das Gerät selbst reagiert. Gibt es keinen, oder ist sein Zeitfehler größer als zulässig oder unbekannt, obwohl der Test eine Grenze nennt, muss DenLab den Test vor dem Start ablehnen und den Grund nennen. Es darf nicht stattdessen Befehle vom Rechner verwenden. Das Ergebnis muss den verwendeten Weg und seinen Zeitfehler nennen, soweit bekannt. In einer Simulation muss die Synchronisierung auch ohne einen solchen Weg funktionieren, DenLab muss aber melden, dass er fehlt.
+Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten den Weg wählen. Ein Weg in Hardware kann aus Trigger-Leitungen im Aufbau, aus Verbindungen im Inneren eines Geräts oder aus einem Messeingang bestehen, auf dessen Pegel das Gerät selbst reagiert. Nennt der Test einen größten zulässigen Zeitfehler, muss DenLab einen Weg in Hardware bevorzugen, dessen Zeitfehler bekannt und klein genug ist, und darf sonst einen Software-Trigger nach [LINK: SYN-012] verwenden, wenn dessen erwarteter Zeitfehler klein genug ist. Ein unbekannter Zeitfehler muss als zu groß gelten. Nennt der Test keinen, darf DenLab nur einen Weg in Hardware verwenden. Ist kein Weg geeignet, muss DenLab den Test vor dem Start ablehnen und den Grund nennen. Das Ergebnis muss den verwendeten Weg und seinen Zeitfehler nennen, soweit bekannt. In einer Simulation muss die Synchronisierung auch ohne einen geeigneten Weg funktionieren, DenLab muss aber melden, dass er fehlt.
 
-Begründung: Kommt es nur auf die Zeitleiste an, kann der Test Signalen darauf dieselbe Zeit geben, und Befehle vom Rechner reichen. ``sync`` bedeutet deshalb immer mehr als das. Ein stillschweigender Ersatz würde Messungen irreführend machen.
+Begründung: Ein Software-Trigger braucht kein Kabel und reicht für langsame Vorgänge, zum Beispiel bei 100 ms zulässigem Fehler. Das entscheidet der Nutzer mit dem zulässigen Zeitfehler. Ein stillschweigender Ersatz eines Hardware-Triggers würde Messungen irreführend machen.
 
 Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
 <<<
@@ -231,6 +231,66 @@ RELATIONS:
   VALUE: UR-016
 - TYPE: Parent
   VALUE: UR-009
+
+[REQUIREMENT]
+MID: d9813526aaf346a3bcbebb4917781ff4
+UID: SYN-012
+STATUS: Proposed
+STAGE: Later
+TITLE: Software triggers
+STATEMENT: >>>
+The service must be able to act as the source of a trigger: when an event according to [LINK: SYN-006] occurs, it starts the actions by commands to the drivers. It must recognise the event from the start of a signal, from measured values or from a message of an instrument. It must only react to an event that occurs after it has begun to wait. DenLab must state the expected time error before the test, including the interval between two measurements and the time that the drivers need. During the test, it must determine the largest possible time error: from the last measurement before the event, or from the start of the signal, to the confirmation that the instrument has executed the action. Without a confirmation, the time that the driver states for the execution must be added. If this error is larger than the test permits, or cannot be determined, the test step must fail. The time limit from [LINK: SYN-008] must also apply to a software trigger.
+<<<
+RATIONALE: >>>
+Many instruments have no trigger terminals, and slow processes do not need them, for example switching on a load once a voltage is stable. The computer does not guarantee its reaction time, so an estimate before the test is not sufficient. IEEE 1671 has a trigger type for software too.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Software-Trigger
+
+Aussage: Der Dienst muss selbst die Quelle eines Triggers sein können: Tritt ein Ereignis nach [LINK: SYN-006] ein, löst er die Aktionen durch Befehle an die Treiber aus. Er muss das Ereignis am Beginn eines Signals, an Messwerten oder an einer Meldung eines Geräts erkennen. Er darf nur auf ein Ereignis reagieren, das eintritt, nachdem er zu warten begonnen hat. DenLab muss vor dem Test den erwarteten Zeitfehler nennen, einschließlich des Abstands zwischen zwei Messungen und der Zeit, die die Treiber brauchen. Während des Tests muss es den größtmöglichen Zeitfehler bestimmen: von der letzten Messung vor dem Ereignis oder vom Beginn des Signals bis zur Bestätigung, dass das Gerät die Aktion ausgeführt hat. Ohne Bestätigung muss die Zeit dazukommen, die der Treiber für die Ausführung angibt. Ist dieser Fehler größer, als der Test erlaubt, oder lässt er sich nicht bestimmen, muss der Testschritt fehlschlagen. Die zeitliche Grenze aus [LINK: SYN-008] muss auch für einen Software-Trigger gelten.
+
+Begründung: Viele Geräte haben keine Trigger-Anschlüsse, und langsame Vorgänge brauchen keine, zum Beispiel das Zuschalten einer Last, sobald eine Spannung stabil ist. Der Rechner garantiert seine Reaktionszeit nicht, deshalb reicht eine Schätzung vor dem Test nicht. Auch IEEE 1671 kennt einen Trigger-Typ für Software.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 84b6340da916404596a12e881ff375e8
+UID: SYN-013
+STATUS: Proposed
+STAGE: Later
+TITLE: Cancel software triggers when switching off
+STATEMENT: >>>
+All checks for operating an output must apply to a command from a software trigger as well. If a check rejects the command, the test step must fail and DenLab must switch off according to [LINK: TST-008]. Every time outputs are switched off, unless the test itself switches off a single output as planned, all waiting software triggers of the test must be cancelled. This must also apply if a driver switches off without a sign of life of the service ([LINK: SAF-009]) or with the switch-off function ([LINK: SAF-010]). A driver must reject a command from a software trigger that was sent before it switched off or that belongs to a cancelled trigger.
+<<<
+RATIONALE: >>>
+Otherwise, a command that is already on its way, or a service that continues after a pause, could switch an output on again after "All Outputs Off".
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Software-Trigger beim Abschalten aufheben
+
+Aussage: Alle Prüfungen für das Bedienen eines Ausgangs müssen auch für einen Befehl aus einem Software-Trigger gelten. Lehnt eine Prüfung den Befehl ab, muss der Testschritt fehlschlagen und DenLab nach [LINK: TST-008] abschalten. Jedes Mal, wenn Ausgänge abgeschaltet werden, außer der Test selbst schaltet einen einzelnen Ausgang planmäßig ab, müssen alle wartenden Software-Trigger des Tests aufgehoben werden. Das muss auch gelten, wenn ein Treiber ohne Lebenszeichen des Dienstes ([LINK: SAF-009]) oder mit der Abschaltfunktion ([LINK: SAF-010]) abschaltet. Ein Treiber muss einen Befehl aus einem Software-Trigger ablehnen, der vor dem Abschalten gesendet wurde oder zu einem aufgehobenen Trigger gehört.
+
+Begründung: Sonst könnte ein Befehl, der schon unterwegs ist, oder ein Dienst, der nach einer Pause weiterläuft, einen Ausgang nach „All Outputs Off“ wieder einschalten.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-016
+- TYPE: Parent
+  VALUE: UR-012
 
 [REQUIREMENT]
 MID: e432ffb01ed24aa7b2e3278606da2597
@@ -329,7 +389,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Show synchronisation in the web UI
 STATEMENT: >>>
-The test bench must be able to show trigger and clock lines, distinguishable from the lines to the device under test, and must be able to hide them. The timeline must show which event starts a signal. If the user moves the event, everything that it starts must move with it. The user must be able to create a synchronisation there without choosing a trigger line, and must see at once if the setup has no path for it.
+The test bench must be able to show trigger and clock lines, distinguishable from the lines to the device under test, and must be able to hide them. The timeline must show which event starts a signal. If the user moves the event, everything that it starts must move with it. The user must be able to create a synchronisation there without choosing a trigger line, and must see at once which kind of path (hardware or software) DenLab will use, or that no path is suitable.
 <<<
 RATIONALE: >>>
 A PXI chassis alone has many lines. Shown all the time, they would hide the signals that matter for the device under test.
@@ -340,7 +400,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Synchronisierung in der Weboberfläche zeigen
 
-Aussage: Der Prüfplatz muss Trigger- und Taktleitungen zeigen können, unterscheidbar von den Leitungen zum Prüfling, und sie ausblenden können. Die Zeitleiste muss zeigen, welches Ereignis ein Signal startet. Verschiebt der Nutzer das Ereignis, muss sich alles mitverschieben, was es startet. Der Nutzer muss dort eine Synchronisierung anlegen können, ohne eine Trigger-Leitung zu wählen, und sofort sehen, wenn der Aufbau keinen Weg dafür hat.
+Aussage: Der Prüfplatz muss Trigger- und Taktleitungen zeigen können, unterscheidbar von den Leitungen zum Prüfling, und sie ausblenden können. Die Zeitleiste muss zeigen, welches Ereignis ein Signal startet. Verschiebt der Nutzer das Ereignis, muss sich alles mitverschieben, was es startet. Der Nutzer muss dort eine Synchronisierung anlegen können, ohne eine Trigger-Leitung zu wählen, und sofort sehen, welche Art von Weg (Hardware oder Software) DenLab verwenden wird, oder dass kein Weg geeignet ist.
 
 Begründung: Schon ein PXI-Chassis hat viele Leitungen. Ständig angezeigt würden sie die Signale verdecken, auf die es für den Prüfling ankommt.
 
