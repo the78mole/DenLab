@@ -341,6 +341,19 @@ pub struct SimulatedRatings {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Watt")]
     pub power: Option<Watt>,
+    /// The only voltages that the output can have, instead of `voltage`. If it
+    /// has several fixed ones, the highest one is selected, but the instrument
+    /// does not say which.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub voltages: Vec<Volt>,
+    /// The voltage cannot be set by DenLab.
+    pub fixed_voltage: bool,
+    /// The current cannot be set by DenLab. It is limited to `current`.
+    pub fixed_current: bool,
+    /// The instrument does not measure this output.
+    pub not_measured: bool,
+    /// The instrument has no thresholds for OCP and OPP.
+    pub without_thresholds: bool,
 }
 
 impl<'de> Deserialize<'de> for Driver {

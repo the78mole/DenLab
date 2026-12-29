@@ -25,7 +25,7 @@ use crate::capture::{Capture, Waveforms};
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::ratings::{above, Ratings};
+use crate::ratings::{above, same, Ratings};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
@@ -179,7 +179,8 @@ pub struct LimitsView {
     pub watt: Option<f64>,
 }
 
-/// Measurement and status of a power supply.
+/// Measurement and status of a power supply. A value that the instrument does
+/// not state or measure is `null`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// Time of the measurement on the clock of the service.
@@ -187,11 +188,11 @@ pub struct State {
     /// @relation(ARCH-011, scope=line)
     pub time: String,
     pub output_on: bool,
-    pub set_volt: f64,
-    pub set_ampere: f64,
-    pub volt: f64,
-    pub ampere: f64,
-    pub watt: f64,
+    pub set_volt: Option<f64>,
+    pub set_ampere: Option<f64>,
+    pub volt: Option<f64>,
+    pub ampere: Option<f64>,
+    pub watt: Option<f64>,
     /// `CV` or `CC` while the output is on.
     pub regulation: Option<String>,
     /// Protection that has switched off the output, such as `OVP`.
@@ -210,6 +211,31 @@ fn time_text(time_ns: u64) -> String {
 }
 
 impl State {
+    /// What the driver has reported, and what the ratings say about the rest.
+    ///
+    /// @relation(INS-018, scope=function)
+    fn of(state: &pb::PowerSupplyState, time_ns: u64, ratings: Option<&Ratings>) -> Self {
+        let mut state = Self::new(state, time_ns);
+        let Some(ratings) = ratings else { return state };
+        // A driver might send 0 for what it does not know.
+        if ratings.fixed_volt {
+            let reported = state.set_volt.filter(|volt| *volt > 0.0);
+            state.set_volt = match ratings.volts[..] {
+                [volt] => reported.or(Some(volt)),
+                _ => reported,
+            };
+        }
+        if ratings.fixed_ampere {
+            let reported = state.set_ampere.filter(|ampere| *ampere > 0.0);
+            let known = reported.into_iter().chain(ratings.max_ampere);
+            state.set_ampere = known.reduce(f64::max);
+        }
+        state.volt = state.volt.filter(|_| !ratings.unmeasured_volt);
+        state.ampere = state.ampere.filter(|_| !ratings.unmeasured_ampere);
+        state.watt = state.volt.and(state.ampere).and(state.watt);
+        state
+    }
+
     fn new(state: &pb::PowerSupplyState, time_ns: u64) -> Self {
         let regulation = match state.regulation() {
             pb::Regulation::Unspecified => None,
@@ -224,14 +250,15 @@ impl State {
             pb::Protection::OverTemperature => Some("OTP"),
             pb::Protection::Other => Some("other"),
         };
+        let known = |value: f64| Some(value).filter(|value| !value.is_nan());
         Self {
             time: time_text(time_ns),
             output_on: state.output_on,
-            set_volt: state.set_volt,
-            set_ampere: state.set_ampere,
-            volt: state.volt,
-            ampere: state.ampere,
-            watt: state.volt * state.ampere,
+            set_volt: known(state.set_volt),
+            set_ampere: known(state.set_ampere),
+            volt: known(state.volt),
+            ampere: known(state.ampere),
+            watt: known(state.volt * state.ampere),
             regulation: regulation.map(Into::into),
             tripped: tripped.map(Into::into),
             controls_locked: state.controls_locked,
@@ -267,29 +294,171 @@ impl Limits {
         Ok(())
     }
 
-    /// Warnings for an output that is already on. Measurements are inaccurate,
-    /// so they count from 1 % above the limit.
+    /// Whether an output may be on with the set values in `state`. Where DenLab
+    /// cannot set a value and does not know it, the highest possible one counts.
     ///
-    /// @relation(SAF-014, scope=function)
-    fn warnings(&self, state: &State) -> Vec<String> {
+    /// @relation(SAF-001, SAF-019, scope=function)
+    fn check_on(
+        &self,
+        state: &State,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<(), String> {
+        self.check_voltage(state, ratings)?;
+        self.check_current(state, ratings)?;
+        let (volt, ampere) = highest(state, ratings);
+        self.check_power(volt, ampere, ratings)
+    }
+
+    fn check_voltage(
+        &self,
+        state: &State,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<(), String> {
+        let (volt, _) = highest(state, ratings);
+        let volt = volt.ok_or("the voltage is unknown, so it counts as above the limit")?;
+        self.check(Some(volt), None)
+            .map_err(|reason| match state.set_volt {
+                Some(_) => reason,
+                None => format!("the instrument does not state the selected voltage: {reason}"),
+            })
+    }
+
+    fn check_current(
+        &self,
+        state: &State,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<(), String> {
+        let fixed = ratings.filter(|ratings| ratings.fixed_ampere);
+        match (state.set_ampere, self.current) {
+            (_, Some(_)) if fixed.is_some_and(|ratings| ratings.has_ocp) => Ok(()),
+            (None, None) if fixed.is_some() => Ok(()),
+            (None, _) => Err("the current is unknown, so it counts as above the limit".into()),
+            (ampere, _) => self.check(None, ampere),
+        }
+    }
+
+    /// Checks the highest power that an output can have with these set values.
+    /// `None` is a value that nobody knows.
+    ///
+    /// @relation(SAF-001, SAF-019, scope=function)
+    fn check_power(
+        &self,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<(), String> {
+        let Some(limit) = self.power else {
+            return Ok(());
+        };
+        let power = Self {
+            voltage: Volt(f64::MAX),
+            current: None,
+            power: self.power,
+        };
+        let unknown = || "the power is unknown, so it counts as above the limit".to_string();
+        let Some(ratings) = ratings.filter(|ratings| ratings.fixed_ampere) else {
+            let (volt, ampere) = volt.zip(ampere).ok_or_else(unknown)?;
+            return power.check(Some(volt), Some(ampere));
+        };
+        if ratings.has_opp {
+            return Ok(());
+        }
+        let threshold = self.current.filter(|_| ratings.has_ocp).map(|l| l.0);
+        let ampere = [ampere, threshold].into_iter().flatten().reduce(f64::min);
+        let allowed = volt.zip(ampere).map(|(volt, ampere)| volt * ampere);
+        // Otherwise, the output may deliver more than it is made for.
+        let rated = ratings.max_watt.filter(|_| ratings.limits_power);
+        let watt = [allowed, rated].into_iter().flatten();
+        let watt = watt.reduce(f64::min).ok_or_else(unknown)?;
+        match above(watt, limit.0) {
+            true => Err(format!(
+                "the output can deliver {}, which is above the limit of {limit}",
+                Watt(watt)
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Warnings for an output that is already on. Measurements are inaccurate,
+    /// so they count from 1 % above the limit. `ratings` must only have the
+    /// thresholds that DenLab has set.
+    ///
+    /// @relation(SAF-014, SAF-019, scope=function)
+    fn warnings(&self, state: &State, ratings: Option<&Ratings>) -> Vec<String> {
         if !state.output_on {
             return Vec::new();
         }
         let mut warnings = Vec::new();
-        for (what, value, limit) in [
-            ("set voltage", state.set_volt, Some(self.voltage.0)),
-            ("set current", state.set_ampere, self.current.map(|l| l.0)),
-            ("voltage", state.volt / 1.01, Some(self.voltage.0)),
-            ("current", state.ampere / 1.01, self.current.map(|l| l.0)),
-            ("power", state.watt / 1.01, self.power.map(|l| l.0)),
+        let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
+        let (fixed_volt, fixed_ampere) = (is(|r| r.fixed_volt), is(|r| r.fixed_ampere));
+        // DenLab cannot lower these values.
+        let (volt, ampere) = highest(state, ratings);
+        for (is_fixed, check) in [
+            (fixed_volt, self.check_voltage(state, ratings)),
+            (fixed_ampere, self.check_current(state, ratings)),
+            (
+                fixed_volt || fixed_ampere,
+                self.check_power(volt, ampere, ratings),
+            ),
         ] {
-            if limit.is_some_and(|limit| above(value, limit)) {
+            let reason = check.err().filter(|_| is_fixed);
+            warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
+        }
+        let (no_volt, no_ampere) = (is(|r| r.unmeasured_volt), is(|r| r.unmeasured_ampere));
+        let (volts, amperes) = (Some(self.voltage.0), self.current.map(|l| l.0));
+        for (what, value, scale, limit, left_out) in [
+            ("set voltage", state.set_volt, 1.0, volts, fixed_volt),
+            ("set current", state.set_ampere, 1.0, amperes, fixed_ampere),
+            ("voltage", state.volt, 1.01, volts, no_volt),
+            ("current", state.ampere, 1.01, amperes, no_ampere),
+            (
+                "power",
+                state.watt,
+                1.01,
+                self.power.map(|l| l.0),
+                no_volt || no_ampere,
+            ),
+        ] {
+            // A value that is missing although it should be there may be anything.
+            let value = value.unwrap_or(f64::NAN) / scale;
+            if !left_out && limit.is_some_and(|limit| above(value, limit)) {
                 warnings.push(format!(
                     "The output is on and its {what} is above the limit"
                 ));
             }
         }
         warnings
+    }
+}
+
+/// The highest set values that an output can have now, as far as they are known.
+fn highest(state: &State, ratings: Option<&Ratings>) -> (Option<f64>, Option<f64>) {
+    let fixed = ratings.filter(|ratings| ratings.fixed_volt);
+    let volt = state
+        .set_volt
+        .or(fixed.and_then(|ratings| ratings.max_volt));
+    (volt, state.set_ampere)
+}
+
+/// A set value that is to be sent to the instrument. A fixed one is not, but it
+/// may be stated if it is the right one.
+///
+/// @relation(INS-018, scope=function)
+fn settable<T: std::fmt::Display>(
+    what: &str,
+    value: Option<f64>,
+    is_fixed: bool,
+    now: Option<f64>,
+    unit: impl Fn(f64) -> T,
+) -> Result<Option<f64>> {
+    match (value, now) {
+        (Some(value), _) if !is_fixed => Ok(Some(value)),
+        (None, _) => Ok(None),
+        (Some(value), Some(now)) if same(value, now) => Ok(None),
+        (_, now) => Err(rejected(format!(
+            "DenLab cannot set the {what} of this output. It is {}",
+            now.map_or("unknown".into(), |now| unit(now).to_string())
+        ))),
     }
 }
 
@@ -313,6 +482,8 @@ struct Output {
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
+    /// DenLab has set the thresholds since it was connected.
+    has_thresholds: AtomicBool,
     /// For a test that evaluates the measurements.
     measured: broadcast::Sender<State>,
 }
@@ -322,7 +493,7 @@ impl Output {
         self.view.lock().unwrap().clone()
     }
 
-    fn contradiction(&self, ratings: Option<Ratings>) -> Option<String> {
+    fn contradiction(&self, ratings: Option<&Ratings>) -> Option<String> {
         ratings?.contradiction(&self.limits)
     }
 }
@@ -388,7 +559,7 @@ fn stated_outputs(hello: &pb::Hello) -> std::result::Result<OutputRatings, Strin
     match hello.protocol_version {
         pb::VERSION => output_ratings(vec![pb::Output {
             name: String::new(),
-            ratings: hello.ratings,
+            ratings: hello.ratings.clone(),
         }]),
         pb::VERSION_OUTPUTS if hello.outputs.is_empty() => {
             Err("the driver does not state any output".into())
@@ -466,9 +637,13 @@ impl Instrument {
         };
         let states: Vec<Measured> = states
             .into_iter()
-            .map(|state| Measured {
-                state: State::new(&state, answer.service_time_ns),
-                output: state.output,
+            .map(|state| {
+                let own = self.outputs.iter().find(|own| own.output == state.output);
+                let ratings = own.and_then(|own| own.view().ratings);
+                Measured {
+                    state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
+                    output: state.output,
+                }
             })
             .collect();
         let mut names: Vec<_> = states.iter().map(|state| &state.output).collect();
@@ -514,8 +689,15 @@ impl Instrument {
         {
             return;
         }
-        view.warnings = output.limits.warnings(&state);
-        let contradiction = output.contradiction(view.ratings);
+        // Before DenLab has switched on, nobody knows what the thresholds are.
+        let has = output.has_thresholds.load(Ordering::SeqCst);
+        let ratings = view.ratings.clone().map(|ratings| Ratings {
+            has_ocp: ratings.has_ocp && has,
+            has_opp: ratings.has_opp && has,
+            ..ratings
+        });
+        view.warnings = output.limits.warnings(&state, ratings.as_ref());
+        let contradiction = output.contradiction(view.ratings.as_ref());
         view.warnings.extend(contradiction);
         view.warnings.extend_from_slice(others);
         let recorder = &self.recorder;
@@ -536,13 +718,14 @@ impl Instrument {
                 }
                 self.recorder.connection(&output.name, Err(error.clone()));
             }
+            output.has_thresholds.store(false, Ordering::SeqCst);
             view.connection = connection;
             view.error = Some(error.clone());
             view.state = None;
             // The next instrument may be another one of the same model.
             let model = greeting.as_ref().map(|greeting| &greeting.outputs);
-            view.ratings = model.and_then(|model| *model.get(&output.output)?);
-            view.warnings = Vec::from_iter(output.contradiction(view.ratings));
+            view.ratings = model.and_then(|model| model.get(&output.output)?.clone());
+            view.warnings = Vec::from_iter(output.contradiction(view.ratings.as_ref()));
         }
     }
 
@@ -631,6 +814,7 @@ fn output(address: &str, supply: &setup::Supply, config: &setup::Instrument) -> 
             warnings: Vec::new(),
         }),
         switched_off: AtomicU64::new(0),
+        has_thresholds: AtomicBool::new(false),
         measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
     }
 }
@@ -933,7 +1117,7 @@ impl Service {
             }
         };
         for output in &instrument.outputs {
-            output.view.lock().unwrap().ratings = model[&output.output];
+            output.view.lock().unwrap().ratings = model[&output.output].clone();
         }
         *instrument.greeting.lock().unwrap() = Some(Greeting {
             checks_values: hello.checks_values,
@@ -976,10 +1160,13 @@ impl Service {
         };
         for output in &instrument.outputs {
             let mut view = output.view.lock().unwrap();
-            let model = model[&output.output];
-            let actual = actual.get(&output.output).copied().flatten();
+            let model = model[&output.output].clone();
+            let actual = actual.get(&output.output).cloned().flatten();
             view.connection = Connection::Connected;
-            view.ratings = actual.map(|actual| actual.or_model(model)).or(model);
+            view.ratings = match actual {
+                Some(actual) => Some(actual.or_model(model.as_ref())),
+                None => model,
+            };
             view.error = None;
             view.info = Some(info.clone());
         }
@@ -1634,28 +1821,33 @@ impl Service {
             ratings.check(None, ampere).map_err(rejected)?;
         }
         let state = self.current(target, &token).await?;
-        let (new_volt, new_ampere) = (
-            volt.unwrap_or(state.set_volt),
-            ampere.unwrap_or(state.set_ampere),
-        );
+        let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
+        let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        let volt = settable("voltage", volt, fixed_volt, state.set_volt, Volt)?;
+        let ampere = settable("current", ampere, fixed_ampere, state.set_ampere, Ampere)?;
+        if volt.is_none() && ampere.is_none() {
+            return self
+                .command_to(target, &token, Request::Read(pb::Read {}))
+                .await;
+        }
+        let (old_volt, old_ampere) = highest(&state, ratings.as_ref());
+        let (new_volt, new_ampere) = (volt.or(old_volt), ampere.or(old_ampere));
         // The value that is not changed may already be above its limit. That
         // must not prevent lowering the other one.
-        let power = Limits {
-            voltage: Volt(f64::MAX),
-            current: None,
-            power: limits.power,
+        // A fixed one stays the same, so it does not matter if it is unknown.
+        let or = |fixed: bool| if fixed { 1.0 } else { f64::NAN };
+        let power = |volt: Option<f64>, ampere: Option<f64>| {
+            volt.unwrap_or(or(fixed_volt)) * ampere.unwrap_or(or(fixed_ampere))
         };
         // A test sets one value after the other while the output is off. The old
         // other one does not matter then: switching on checks both again.
         let matters = user == User::Client || state.output_on;
-        if matters && above(new_volt * new_ampere, state.set_volt * state.set_ampere) {
-            power
-                .check(Some(new_volt), Some(new_ampere))
+        if matters && above(power(new_volt, new_ampere), power(old_volt, old_ampere)) {
+            limits
+                .check_power(new_volt, new_ampere, ratings.as_ref())
                 .map_err(rejected)?;
-            if let Some(ratings) = &ratings {
-                ratings
-                    .check_power(new_volt, new_ampere)
-                    .map_err(rejected)?;
+            if let (Some(ratings), Some(volt), Some(ampere)) = (&ratings, new_volt, new_ampere) {
+                ratings.check_power(volt, ampere).map_err(rejected)?;
             }
         }
         let set = Request::Set(pb::Set {
@@ -1771,11 +1963,24 @@ impl Service {
         let token = self.ready(instrument).await?;
         let state = self.current(target, &token).await?;
         let limits = &output.limits;
-        let (volt, ampere) = (Some(state.set_volt), Some(state.set_ampere));
         let ratings = output.view().ratings;
+        let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
+        let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        let possible = || {
+            let Some(ratings) = &ratings else {
+                return Ok(());
+            };
+            let settable = state.set_ampere.filter(|_| !fixed_ampere);
+            ratings.check(state.set_volt, None)?;
+            ratings.check(None, settable)?;
+            match (state.set_volt, state.set_ampere) {
+                (Some(volt), Some(ampere)) => ratings.check_power(volt, ampere),
+                _ => Ok(()),
+            }
+        };
         limits
-            .check(volt, ampere)
-            .and_then(|()| ratings.map_or(Ok(()), |ratings| ratings.check(volt, ampere)))
+            .check_on(&state, ratings.as_ref())
+            .and_then(|()| possible())
             .map_err(|reason| rejected(format!("the output stays off: {reason}")))?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let expected = self.expect(&token, id);
@@ -1785,9 +1990,15 @@ impl Service {
             if output.switched_off.load(Ordering::SeqCst) != switched_off {
                 return Err(rejected("the output was switched off in the meantime"));
             }
+            // The driver cannot compare what only the ratings say.
+            let volts = ratings.as_ref().map_or(0, |ratings| ratings.volts.len());
+            let checked = |value: Option<f64>, is_reported: bool| match value {
+                Some(value) if is_reported => value,
+                _ => f64::NAN,
+            };
             let on = Request::SwitchOn(pb::SwitchOn {
-                set_volt: state.set_volt,
-                set_ampere: state.set_ampere,
+                set_volt: checked(state.set_volt, !fixed_volt || volts != 1),
+                set_ampere: checked(state.set_ampere, !fixed_ampere),
                 ovp_volt: Some(limits.voltage.0),
                 ocp_ampere: limits.current.map(|limit| limit.0),
                 opp_watt: limits.power.map(|limit| limit.0),
@@ -1799,6 +2010,10 @@ impl Service {
             .wait(ANSWER_TIMEOUT)
             .await
             .map_err(not_carried_out)?;
+        // Failed can mean that the thresholds were not set.
+        if !matches!(answer.body, Some(Answer::Failed(_))) {
+            output.has_thresholds.store(true, Ordering::SeqCst);
+        }
         let view = self.view_after(target, answer)?;
         match &view.state {
             Some(state) if state.output_on => Ok(view),
@@ -1954,10 +2169,116 @@ mod tests {
             },
             0,
         );
-        assert!(limits().warnings(&state).is_empty());
-        state.set_volt = 13.0;
-        assert_eq!(limits().warnings(&state).len(), 1);
+        assert!(limits().warnings(&state, None).is_empty());
+        state.set_volt = Some(13.0);
+        assert_eq!(limits().warnings(&state, None).len(), 1);
         state.output_on = false;
-        assert!(limits().warnings(&state).is_empty());
+        assert!(limits().warnings(&state, None).is_empty());
+    }
+
+    fn fixed() -> Ratings {
+        Ratings {
+            max_volt: Some(5.0),
+            fixed_volt: true,
+            fixed_ampere: true,
+            unmeasured_volt: true,
+            unmeasured_ampere: true,
+            volts: vec![3.3, 5.0],
+            ..Default::default()
+        }
+    }
+
+    /// @relation(SAF-019, scope=function)
+    #[test]
+    fn what_nobody_can_keep_within_the_limit_counts_as_its_highest_value() {
+        // The instrument tells neither what is selected nor what it measures.
+        let unknown = pb::PowerSupplyState {
+            output_on: true,
+            set_volt: f64::NAN,
+            set_ampere: f64::NAN,
+            ..Default::default()
+        };
+        let check = |volt, ampere: Option<f64>, watt: Option<f64>, ratings: Ratings| {
+            let limits = Limits {
+                voltage: Volt(volt),
+                current: ampere.map(Ampere),
+                power: watt.map(Watt),
+            };
+            let state = State::of(&unknown, 0, Some(&ratings));
+            let problem = limits.check_on(&state, Some(&ratings)).err();
+            // An output that is already on has the same problem.
+            let warnings = limits.warnings(&state, Some(&ratings));
+            assert_eq!(warnings.is_empty(), problem.is_none(), "{warnings:?}");
+            problem.unwrap_or_default()
+        };
+        let known = |max_ampere, max_watt| Ratings {
+            max_ampere: Some(max_ampere),
+            max_watt,
+            ..fixed()
+        };
+        let limited = || Ratings {
+            limits_power: true,
+            ..known(3.0, Some(12.0))
+        };
+        let ocp = || Ratings {
+            has_ocp: true,
+            ..fixed()
+        };
+        let opp = || Ratings {
+            has_opp: true,
+            ..fixed()
+        };
+        for (volt, ampere, watt, ratings, reason) in [
+            (5.0, None, None, fixed(), ""),
+            (4.0, None, None, fixed(), "5 V is above the limit of 4 V"),
+            (5.0, Some(3.0), None, fixed(), "current is unknown"),
+            (5.0, Some(3.0), None, known(3.0, None), ""),
+            (
+                5.0,
+                Some(2.0),
+                None,
+                known(3.0, None),
+                "above the limit of 2 A",
+            ),
+            (5.0, Some(2.0), None, ocp(), ""),
+            (5.0, None, Some(15.0), fixed(), "power is unknown"),
+            (5.0, None, Some(15.0), known(3.0, None), ""),
+            (5.0, None, Some(14.0), known(3.0, None), "15 W"),
+            (5.0, None, Some(14.0), known(3.0, Some(12.0)), "15 W"),
+            (5.0, None, Some(14.0), limited(), ""),
+            (5.0, None, Some(1.0), opp(), ""),
+            (5.0, Some(2.0), Some(10.0), ocp(), ""),
+            (5.0, Some(2.0), Some(9.0), ocp(), "10 W"),
+        ] {
+            let problem = check(volt, ampere, watt, ratings);
+            assert!(problem.contains(reason), "{problem} instead of {reason}");
+            assert_eq!(problem.is_empty(), reason.is_empty(), "{problem}");
+        }
+    }
+
+    /// Only a driver that has said so before may leave out a value.
+    #[test]
+    fn missing_values_are_not_trusted() {
+        let missing = pb::PowerSupplyState {
+            output_on: true,
+            set_volt: 5.0,
+            set_ampere: f64::NAN,
+            volt: f64::NAN,
+            ampere: 0.1,
+            ..Default::default()
+        };
+        let state = State::of(&missing, 0, None);
+        assert!(limits().check_on(&state, None).is_err());
+        assert_eq!(limits().warnings(&state, None).len(), 3);
+        // Neither does 0 A for a fixed current mean that there is none.
+        let ratings = Ratings {
+            max_ampere: Some(3.0),
+            ..fixed()
+        };
+        let state = State::of(&pb::PowerSupplyState::default(), 0, Some(&ratings));
+        assert_eq!((state.set_volt, state.set_ampere), (None, Some(3.0)));
+        // 0 V of an output that is not measured is not a measurement.
+        let state = State::of(&pb::PowerSupplyState::default(), 0, Some(&fixed()));
+        assert_eq!((state.volt, state.ampere, state.watt), (None, None, None));
     }
 }

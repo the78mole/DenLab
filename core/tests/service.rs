@@ -1726,3 +1726,133 @@ fn outputs_of_one_instrument_are_signals_of_a_test() {
     assert_eq!(lab.aborted(test), "supply.ch2 was switched off");
     assert!(lab.outputs_on().is_empty());
 }
+
+/// @relation(INS-018, SAF-019, scope=function)
+#[test]
+fn output_with_a_fixed_voltage() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      select: {limits: {voltage: 5 V}}
+      logic: {limits: {voltage: 5 V, current: 3 A}}
+      high: {limits: {voltage: 4 V}}
+      open: {limits: {voltage: 5 V, current: 1 A}}
+      ocp: {limits: {voltage: 5 V, current: 1 A}}
+    simulation:
+      outputs:
+        select: {ratings: {voltages: [3.3 V, 5 V]}}
+        logic: {load: 5 Ohm, ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, \
+           fixed_current: true, not_measured: true, without_thresholds: true}}
+        high: {ratings: {voltages: [3.3 V, 5 V], fixed_voltage: true}}
+        ocp: {ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, fixed_current: true}}
+        open: {ratings: {voltages: [5 V], fixed_voltage: true, fixed_current: true, \
+           without_thresholds: true}}
+connections:
+  a: [supply.logic.+, dut.A]
+  b: [supply.select.+, dut.B]
+  c: [supply.high.+, dut.C]
+  ground: [supply.logic.-, supply.select.-, supply.high.-, dut.GND]
+",
+    );
+    // Only certain values can be set.
+    let set = |name: &'static str, volt: &'static str| ["set", name, "--voltage", volt];
+    lab.ok(&set("supply.select", "3.3 V"));
+    let error = lab.fails(4, &set("supply.select", "4 V"));
+    assert!(error.contains("only 3.3 V or 5 V"), "{error}");
+
+    // The right value is accepted, although nothing can be set.
+    lab.ok(&[
+        "set",
+        "supply.logic",
+        "--voltage",
+        "5 V",
+        "--current",
+        "3 A",
+    ]);
+    for (values, reason) in [
+        (["--voltage", "3.3 V"], "only 5 V"),
+        (["--current", "1 A"], "fixed at 3 A"),
+    ] {
+        let error = lab.fails(4, &[&["set", "supply.logic"][..], &values].concat());
+        assert!(error.contains(reason), "{error}");
+    }
+    let view = lab.ok(&["on", "supply.logic"]);
+    let state = &view["state"];
+    assert_eq!(
+        (&state["set_volt"], &state["set_ampere"]),
+        (&5.0.into(), &3.0.into())
+    );
+    for measured in ["volt", "ampere", "watt"] {
+        assert!(state[measured].is_null(), "{state}");
+    }
+    let text = lab.run(&["status", "supply.logic"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    for part in [
+        "Set:      5 V, 3 A",
+        "voltage unknown, current unknown, power unknown",
+        "5 V (fixed), 3 A (fixed)",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    lab.ok(&["off", "supply.logic"]);
+
+    // The instrument does not say that 5 V is selected, and nobody knows the
+    // current of the last one.
+    for (name, reason) in [
+        ("supply.high", "5 V is above the limit of 4 V"),
+        ("supply.open", "the current is unknown"),
+    ] {
+        let error = lab.fails(4, &["on", name]);
+        assert!(error.contains(reason), "{error}");
+        assert!(!lab.instrument(name).output_on);
+    }
+    // It was on before, so nobody knows whether OCP protects it.
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    lab.prepare("supply.high", &on);
+    let warnings = lab.ok(&["measure", "supply.high"])["warnings"].to_string();
+    assert!(
+        warnings.contains("5 V is above the limit of 4 V"),
+        "{warnings}"
+    );
+    lab.prepare("supply.ocp", &on);
+    let warnings = lab.ok(&["measure", "supply.ocp"])["warnings"].to_string();
+    assert!(
+        warnings.contains("3 A is above the limit of 1 A"),
+        "{warnings}"
+    );
+    lab.ok(&["off", "supply"]);
+    let view = lab.ok(&["on", "supply.ocp"]);
+    assert_eq!(view["warnings"], serde_json::json!([]));
+    lab.ok(&["off", "supply"]);
+
+    // The test sets 5 V and 3 A at first. A ramp is not possible.
+    let test = |events: &str, expected: &str| {
+        let text = format!(
+            "name: a\nsteps:\n- {{name: b, duration: 500 ms, {expected}signals: \
+             {{a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{events}]}}}}}}\n"
+        );
+        let file = lab.directory.path().join("fixed.yaml");
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap().to_string()
+    };
+    let on = "{at: 0 s, voltage: 5 V, current_limit: 3 A, output: true}";
+    lab.ok(&["test", "run", &test(on, "")]);
+    let voltage = "expected: [{signal: a, from: 0 s, to: 400 ms, voltage: {min: 4 V}}], ";
+    let error = lab.fails(4, &["test", "run", &test(on, voltage)]);
+    assert!(error.contains("does not measure the voltage"), "{error}");
+    let other = on.replace("5 V", "3 V");
+    let error = lab.fails(4, &["test", "run", &test(&other, "")]);
+    assert!(error.contains("only 5 V"), "{error}");
+    let unknown = test(&on.replace("3 A", "1 A").replace("5 V", "3.3 V"), "");
+    let text = std::fs::read_to_string(&unknown).unwrap();
+    std::fs::write(&unknown, text.replace("dut.A", "dut.C")).unwrap();
+    let error = lab.fails(4, &["test", "run", &unknown]);
+    assert!(error.contains("an unknown voltage"), "{error}");
+    assert!(!lab.instrument("supply.logic").output_on);
+}

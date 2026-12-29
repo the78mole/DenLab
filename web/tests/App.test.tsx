@@ -112,6 +112,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** @relation(INS-018, scope=function) */
+test("a fixed value cannot be entered, and possible ones are shown", () => {
+  const ratings = {
+    min_volt: 3.3,
+    max_volt: 5,
+    max_ampere: 3,
+    max_watt: null,
+    limits_power: false,
+    volts: [3.3, 5],
+    fixed_volt: false,
+    fixed_ampere: true,
+  };
+  render(<App />);
+  send(supply({ volt: null }, { ratings }));
+  expect(field("Voltage in V").disabled).toBe(false);
+  expect(field("Current in A").disabled).toBe(true);
+  screen.getByText("Only 3.3 or 5 V");
+  screen.getByText("Fixed");
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  send(supply({ set_volt: null }, { ratings: { ...ratings, fixed_volt: true } }));
+  expect(field("Voltage in V").disabled).toBe(true);
+  screen.getByText("Fixed or selected on the instrument");
+});
+
 /** @relation(OPS-004, scope=function) */
 test("every instrument in the setup has a panel", async () => {
   render(<App />);

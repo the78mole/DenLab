@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+import two_outputs
 from denlab_drivers.fnirsi_dps_150 import SET
 
 ROOT = Path(__file__).parents[3]
@@ -214,7 +215,7 @@ def test_outputs_of_one_instrument(tmp_path):
     file.write_text(json.dumps(setup))
 
     def on():
-        return [name for name, output in json.loads(state.read_text()).items() if output["output_on"]]
+        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
 
     try:
         service = lab.start("serve")
@@ -227,9 +228,9 @@ def test_outputs_of_one_instrument(tmp_path):
         test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}
         assert "ch2 only has 3.3 V and 5 V" in lab.check(test)["problem"]
         # Somebody switches on the other output on the instrument itself.
-        outputs = json.loads(state.read_text())
+        outputs = two_outputs.load(state)
         outputs["ch1"]["output_on"] = True
-        state.write_text(json.dumps(outputs))
+        two_outputs.store(state, outputs, suffix=".changed")
         assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
@@ -240,6 +241,44 @@ def test_outputs_of_one_instrument(tmp_path):
         while on():
             assert time.monotonic() < deadline, "an output is still on"
             time.sleep(0.01)
+    finally:
+        lab.run("stop")
+
+
+def test_output_with_a_fixed_voltage(tmp_path):
+    """@relation(INS-018, SAF-019, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"aux": {"limits": {"voltage": "5 V", "current": "2 A"}}}
+    setup["connections"] = {}
+
+    def start(**limits):
+        supply["outputs"]["aux"]["limits"].update(limits)
+        file.write_text(json.dumps(setup))
+
+    try:
+        start()
+        view = lab.ok("on", "supply.aux")
+        values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
+        assert values == [None, 2, None, None, None]
+        assert view["state"]["output_on"] and view["warnings"] == []
+        assert two_outputs.load(state)["aux"]["output_on"]
+        # Nobody knows whether 5 V is selected.
+        result = lab.run("set", "supply.aux", "--voltage", "5 V")
+        assert result.returncode == 4
+        assert "DenLab cannot set the voltage" in result.stdout + result.stderr
+        lab.ok("off", "supply.aux")
+        lab.run("stop")
+        # The switch may be at 5 V.
+        start(voltage="4 V")
+        result = lab.run("on", "supply.aux")
+        assert result.returncode == 4
+        assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
+        assert not two_outputs.load(state)["aux"]["output_on"]
     finally:
         lab.run("stop")
 

@@ -1,46 +1,72 @@
-"""Driver for a made-up power supply with two outputs, which is a file.
+"""Driver for a made-up power supply, which is a file. It has two outputs and a
+fixed one, whose voltage a switch on the instrument selects.
 
 @relation(INS-017, scope=file)
 """
 
 import json
+import time
 from pathlib import Path
 
 from denlab_drivers.driver import Info, PowerSupplies, Ratings, Refused, State, main
 
+AUX = Ratings(
+    volts=[3.3, 5.0], max_ampere=2.0, fixed_volt=True, fixed_ampere=True, unmeasured_volt=True, unmeasured_ampere=True
+)
 OFF = {"output_on": False, "set_volt": 0.0, "set_ampere": 0.0}
+
+
+def again(action):
+    """On Windows, replacing and reading a file at the same time fails."""
+    for _ in range(100):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.005)
+    return action()
+
+
+def load(file):
+    return json.loads(again(file.read_text)) if file.exists() else {"ch1": OFF, "ch2": OFF, "aux": OFF}
+
+
+def store(file, outputs, suffix=".new"):
+    """In one step, because others may read the file at any time."""
+    new = file.with_suffix(suffix)
+    new.write_text(json.dumps(outputs))
+    again(lambda: new.replace(file))
 
 
 class TwoOutputs(PowerSupplies):
     def load(self):
-        file = Path(self.config.connection["port"])
-        return json.loads(file.read_text()) if file.exists() else {"ch1": OFF, "ch2": OFF}
+        return load(Path(self.config.connection["port"]))
 
     def change(self, output, **values):
         state = self.load()
         state[output] = state[output] | values
-        file = Path(self.config.connection["port"])
-        new = file.with_suffix(".new")
-        new.write_text(json.dumps(state))
-        new.replace(file)
+        store(Path(self.config.connection["port"]), state)
 
     def check(self, output, volt, ampere):
         if output == "ch2" and volt not in (None, 3.3, 5.0):
             raise Refused(f"{output} only has 3.3 V and 5 V")
 
     def outputs(self):
-        return {"ch1": Ratings(max_volt=30.0), "ch2": None}
+        return {"ch1": Ratings(max_volt=30.0), "ch2": None, "aux": AUX}
 
     def connect(self):
         return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)})
 
     def read(self):
-        return {
+        states = {
             name: State(**output, volt=output["set_volt"] if output["output_on"] else 0.0, ampere=0.0)
             for name, output in self.load().items()
         }
+        aux = State(states["aux"].output_on, set_volt=None, set_ampere=None, volt=None, ampere=None)
+        return states | {"aux": aux}
 
     def set(self, output, volt, ampere):
+        if output == "aux":
+            raise ValueError("DenLab must not do this")
         values = {"set_volt": volt, "set_ampere": ampere}
         self.change(output, **{key: value for key, value in values.items() if value is not None})
 
@@ -51,7 +77,7 @@ class TwoOutputs(PowerSupplies):
         self.change(output, output_on=on)
 
     def switch_all_off(self):
-        for output in ("ch1", "ch2"):
+        for output in ("ch1", "ch2", "aux"):
             self.switch(output, False)
 
 

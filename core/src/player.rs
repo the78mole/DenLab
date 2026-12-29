@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
 use crate::driver::Values;
-use crate::ratings::Ratings;
+use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
@@ -432,11 +432,12 @@ fn checks(
         };
         if let Some(Range { min, max }) = &expected.voltage {
             let check = check(Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0));
-            checks.push(check.evaluated(states.clone().map(|state| state.volt)));
+            checks
+                .push(check.evaluated(states.clone().map(|state| state.volt.unwrap_or(f64::NAN))));
         }
         if let Some(Range { min, max }) = &expected.current {
             let check = check(Quantity::Current, min.map(|a| a.0), max.map(|a| a.0));
-            checks.push(check.evaluated(states.map(|state| state.ampere)));
+            checks.push(check.evaluated(states.map(|state| state.ampere.unwrap_or(f64::NAN))));
         }
     }
     checks
@@ -445,11 +446,62 @@ fn checks(
 /// Says which set value of a test an instrument cannot reach.
 ///
 /// @relation(INS-019, scope=function)
-fn outside_ratings(name: &str, places: &[(String, Values)], ratings: Ratings) -> Option<String> {
+fn outside_ratings(name: &str, places: &[(String, Values)], ratings: &Ratings) -> Option<String> {
     places.iter().find_map(|(place, values)| {
         let reason = ratings.check(values.volt, values.ampere).err()?;
         Some(format!("{place}: {name}: {reason}"))
     })
+}
+
+/// Says which voltage of a test is not the one of an output whose voltage DenLab
+/// cannot set. Only the connected instrument can tell what is selected.
+///
+/// @relation(INS-018, scope=function)
+fn not_selected(
+    name: &str,
+    places: &[(String, Values)],
+    ratings: &Ratings,
+    selected: Option<f64>,
+) -> Option<String> {
+    let mut places = places.iter().filter(|_| ratings.fixed_volt);
+    places.find_map(|(place, values)| {
+        let is_selected = |volt| selected.is_some_and(|selected| same(selected, volt));
+        let volt = values.volt.filter(|volt| !is_selected(*volt))?;
+        let now = selected.map_or("an unknown voltage".into(), |now| Volt(now).to_string());
+        Some(format!(
+            "{place}: {name}: DenLab cannot set {}, the output has {now}",
+            Volt(volt)
+        ))
+    })
+}
+
+/// Says which expected value an instrument does not measure.
+///
+/// @relation(INS-018, scope=function)
+fn not_measured(
+    test: &Test,
+    setup: &crate::setup::Setup,
+    name: &str,
+    ratings: &Ratings,
+) -> Option<String> {
+    let of_step = |step: &Step| {
+        step.expected.iter().find_map(|expected| {
+            let signal = step.signals.get(&expected.signal)?;
+            if signal.instrument(setup).ok()? != name {
+                return None;
+            }
+            let what = match expected {
+                _ if expected.voltage.is_some() && ratings.unmeasured_volt => "voltage",
+                _ if expected.current.is_some() && ratings.unmeasured_ampere => "current",
+                _ => return None,
+            };
+            Some(format!(
+                "step \"{}\": signal \"{}\": {name} does not measure the {what}",
+                step.name, expected.signal
+            ))
+        })
+    };
+    test.steps.iter().find_map(of_step)
 }
 
 /// Whether something is expected of a measurement.
@@ -486,7 +538,11 @@ impl Service {
         let (mut problem, mut unchecked) = (None, Vec::new());
         for (name, places, ratings, reasons) in join_all(checks).await {
             // Also if the driver cannot check values itself.
-            problem = problem.or_else(|| outside_ratings(name, &places, ratings?));
+            problem = problem.or_else(|| {
+                let ratings = ratings?;
+                outside_ratings(name, &places, &ratings)
+                    .or_else(|| not_measured(test, setup, name, &ratings))
+            });
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
                 continue;
@@ -567,7 +623,12 @@ impl Service {
             // Now it is connected, so these are the ratings of the instrument.
             let possible = self.free(name).await.and_then(|()| {
                 let ratings = self.view_of(name).ratings;
-                let problem = ratings.and_then(|r| outside_ratings(name, &values[&name[..]], r));
+                let problem = ratings.and_then(|ratings| {
+                    let selected = self.view_of(name).state.and_then(|state| state.set_volt);
+                    outside_ratings(name, &values[&name[..]], &ratings)
+                        .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
+                        .or_else(|| not_measured(&test, setup, name, &ratings))
+                });
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
@@ -984,11 +1045,11 @@ mod tests {
         let state = |ms: u64, volt, ampere| State {
             time: String::new(),
             output_on: true,
-            set_volt: 0.0,
-            set_ampere: 0.0,
-            volt,
-            ampere,
-            watt: 0.0,
+            set_volt: None,
+            set_ampere: None,
+            volt: Some(volt),
+            ampere: Some(ampere),
+            watt: None,
             regulation: None,
             tripped: None,
             controls_locked: false,

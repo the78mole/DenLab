@@ -459,7 +459,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 2dcf114e693a4491a41be01b09765847
 UID: INS-018
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Outputs with a fixed voltage
 STATEMENT: >>>

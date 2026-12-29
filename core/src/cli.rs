@@ -1004,6 +1004,11 @@ fn show_outputs(options: &Options, views: &Views) {
     });
 }
 
+/// @relation(INS-018, scope=function)
+fn or_unknown(what: &str, value: Option<impl std::fmt::Display>) -> String {
+    value.map_or(format!("{what} unknown"), |value| value.to_string())
+}
+
 fn print_instrument(view: &InstrumentView) {
     let connection = match view.connection {
         Connection::Connecting => "connecting",
@@ -1026,14 +1031,14 @@ fn print_instrument(view: &InstrumentView) {
         }
         println!(
             "  Set:      {}, {}",
-            Volt(state.set_volt),
-            Ampere(state.set_ampere)
+            or_unknown("voltage", state.set_volt.map(Volt)),
+            or_unknown("current", state.set_ampere.map(Ampere))
         );
         println!(
             "  Measured: {}, {}, {}",
-            Volt(state.volt),
-            Ampere(state.ampere),
-            Watt(state.watt)
+            or_unknown("voltage", state.volt.map(Volt)),
+            or_unknown("current", state.ampere.map(Ampere)),
+            or_unknown("power", state.watt.map(Watt))
         );
         if state.controls_locked {
             println!(

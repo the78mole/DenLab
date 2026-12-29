@@ -10,6 +10,7 @@ function. ``docs/driver-protocol.md`` describes the rules.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -59,6 +60,20 @@ class Ratings:
     #: lowering the voltage. Switching off because of too much power does not
     #: count.
     limits_power: bool = False
+    #: The only voltages that the output can have, such as 3.3 V and 5 V.
+    volts: list[float] = field(default_factory=list)
+    #: DenLab cannot set the voltage or the current. The current is then limited
+    #: to ``max_ampere``. The driver never gets such a value in ``set``.
+    fixed_volt: bool = False
+    fixed_ampere: bool = False
+    #: The instrument does not measure the voltage or the current.
+    unmeasured_volt: bool = False
+    unmeasured_ampere: bool = False
+    #: The instrument switches the output off by itself above the thresholds for
+    #: the current and the power in ``set_protection``. Only matters if
+    #: ``fixed_ampere`` is stated (SAF-019).
+    has_ocp: bool = False
+    has_opp: bool = False
 
 
 @dataclass
@@ -69,7 +84,9 @@ class Info:
     #: The output stays on if the driver loses the connection (SAF-015).
     output_stays_on: bool = True
     #: Ratings of this instrument, if they differ from those of the model. What
-    #: is None in them is as for the model.
+    #: is None in them is as for the model, and so are ``fixed_...`` and
+    #: ``unmeasured_...`` if they are False. ``limits_power``, ``has_ocp`` and
+    #: ``has_opp`` always apply as stated here.
     ratings: Ratings | None = None
     #: The same by name for an instrument with several outputs.
     outputs: dict[str, Ratings] = field(default_factory=dict)
@@ -80,10 +97,13 @@ class State:
     """What a power supply reports, in volts and amperes."""
 
     output_on: bool
-    set_volt: float
-    set_ampere: float
-    volt: float
-    ampere: float
+    #: ``None`` if DenLab cannot set the value and the instrument does not tell
+    #: it, for example which voltage a switch on it selects.
+    set_volt: float | None
+    set_ampere: float | None
+    #: ``None`` if the instrument does not measure it.
+    volt: float | None
+    ampere: float | None
     #: "CV" or "CC", None if unknown or switched off.
     regulation: str | None = None
     #: "OVP", "OCP", "OPP", "OTP" or another name, None if nothing has tripped.
@@ -315,8 +335,12 @@ def compare(
         (ampere, state.set_ampere, ampere_step, "A"),
     ):
         # Instruments often calculate with 32 bit, so a little more than half.
-        if wanted is not None and not abs(wanted - actual) <= resolution * 0.51:
-            raise Refused(f"the instrument is set to {actual:g} {unit} instead of {wanted:g} {unit}")
+        # Not a number: DenLab cannot set it.
+        if wanted is None or math.isnan(wanted):
+            continue
+        if actual is None or not abs(wanted - actual) <= resolution * 0.51:
+            found = "an unknown value" if actual is None else f"{actual:g} {unit}"
+            raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
 def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State]:
@@ -397,6 +421,11 @@ class Queue:
             return any(job.name == "switch_off" for job in self._jobs)
 
 
+def known(value: float | None) -> float:
+    """In the messages, "not a number" stands for an unknown value."""
+    return math.nan if value is None else value
+
+
 class Runner:
     """Connects a driver to the service."""
 
@@ -472,10 +501,10 @@ class Runner:
         return pb.PowerSupplyState(
             output=output,
             output_on=state.output_on,
-            set_volt=state.set_volt,
-            set_ampere=state.set_ampere,
-            volt=state.volt,
-            ampere=state.ampere,
+            set_volt=known(state.set_volt),
+            set_ampere=known(state.set_ampere),
+            volt=known(state.volt),
+            ampere=known(state.ampere),
             regulation=regulation,
             tripped=tripped,
             controls_locked=state.controls_locked,
@@ -600,14 +629,18 @@ def command_line() -> list[str]:
 
 def switch_off(driver_class: DriverClass, config: Config) -> str | None:
     """One attempt, with a connection of its own. Returns why it has failed."""
-    driver = create(driver_class, config)
     try:
+        driver = create(driver_class, config)
         driver.connect()
         driver.switch_all_off()
         on = [name for name, state in driver.read().items() if state.output_on]
         return f"the output {on[0]}".rstrip() + " is still on" if on else None
     except (Refused, Lost) as error:
         return str(error)
+    except Exception as error:  # noqa: BLE001
+        # This is the last resort, so it must try again after an error in the
+        # driver too.
+        return repr(error)
 
 
 def check(driver: PowerSupplies, values: list[dict[str, Any]]) -> list[str | None]:
