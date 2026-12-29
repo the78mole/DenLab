@@ -83,7 +83,8 @@ class Lab:
 
     def ok(self, *arguments):
         result = self.run(*arguments)
-        assert result.returncode == 0, result
+        # The whole answer, because pytest shortens a long value.
+        assert result.returncode == 0, f"{arguments}: {result.stdout}{result.stderr}"
         return json.loads(result.stdout)
 
     def check(self, test):
@@ -202,9 +203,7 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
         lab.run("stop")
 
 
-import pytest
-@pytest.mark.parametrize('n', range(120))
-def test_outputs_of_one_instrument(tmp_path, n):
+def test_outputs_of_one_instrument(tmp_path):
     """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
     file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
