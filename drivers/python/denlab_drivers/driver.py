@@ -29,6 +29,13 @@ PROTOCOL_VERSION_SWITCHING = 3
 #: Version of a driver with outputs that only switch together (SAF-017).
 PROTOCOL_VERSION_TOGETHER = 4
 EXIT_REJECTED = 3
+#: Values of :attr:`PowerSupplies.COUPLING` and their names in the protocol. Another
+#: one is an error, so that no typing mistake switches off a check.
+COUPLINGS = {
+    "unspecified": "COUPLING_UNSPECIFIED",
+    "impossible": "COUPLING_IMPOSSIBLE",
+    "detected": "COUPLING_DETECTED",
+}
 
 #: Seconds until the service has answered the greeting.
 WELCOME_TIMEOUT = 10.0
@@ -122,6 +129,9 @@ class State:
     controls_locked: bool = False
     #: When the instrument was read, on the clock time.monotonic().
     read_at: float = field(default_factory=time.monotonic)
+    #: Names of the outputs that are coupled with this one now, see
+    #: ``PowerSupplies.COUPLING``. Each of them names the others.
+    coupled_with: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -209,6 +219,12 @@ class PowerSupplies:
 
     @relation(INS-017, scope=class)
     """
+
+    #: Whether the driver notices that outputs are coupled in series, in parallel
+    #: or by tracking (INS-021): "detected" if :meth:`read` states them in
+    #: ``State.coupled_with``, "impossible" if the instrument cannot couple them.
+    #: Otherwise, DenLab shows a warning.
+    COUPLING: str = "unspecified"
 
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -356,6 +372,21 @@ def compare(
             raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
+def uncoupled(states: dict[str, State], output: str) -> None:
+    """Refuses an output that is coupled with another one: a set value would
+    change both, and nobody has checked the limits of the other one.
+
+    @relation(INS-021, scope=function)
+    """
+    for one, state in states.items():
+        for other in state.coupled_with:
+            if output in (one, other):
+                raise Refused(
+                    f"the outputs {one} and {other} are coupled on the instrument. DenLab only "
+                    "sets and switches on outputs that are not coupled"
+                )
+
+
 def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State]:
     """Carries out one request and returns the state of all outputs after it."""
 
@@ -364,6 +395,8 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
 
     if name == "set":
         volt, ampere = value("volt"), value("ampere")
+        if driver.COUPLING == "detected":
+            uncoupled(driver.read(), request.output)
         driver.set(request.output, volt, ampere)
         states = driver.read()
         compare(driver, states, request.output, volt, ampere)
@@ -371,11 +404,17 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
     if name == "switch_on":
         # @relation(SAF-003, SAF-017, INS-016, scope=line)
         outputs = [request, *request.together]
+        if driver.COUPLING == "detected":
+            # The thresholds could change those of the other output too.
+            states = driver.read()
+            for on in outputs:
+                uncoupled(states, on.output)
         for on in outputs:
             ovp, ocp, opp = (value(key, on) for key in ("ovp_volt", "ocp_ampere", "opp_watt"))
             driver.set_protection(on.output, ovp, ocp, opp)
         states = driver.read()
         for on in outputs:
+            uncoupled(states, on.output)
             compare(driver, states, on.output, on.set_volt, on.set_ampere)
         driver.switch(request.output, True)
     elif name == "switch_off" and request is not None and request.output:
@@ -538,6 +577,7 @@ class Runner:
             regulation=regulation,
             tripped=tripped,
             controls_locked=state.controls_locked,
+            coupled_with=state.coupled_with,
         )
 
     def outputs(self, outputs: dict[str, Ratings | None]) -> list[Any]:
@@ -592,6 +632,7 @@ class Runner:
             protocol_version=PROTOCOL_VERSION,
             instrument_class="PowerSupply",
             checks_values=self.driver.checks_values(),
+            coupling=COUPLINGS[self.driver.COUPLING],
         )
         # @relation(ARCH-012, INS-019, scope=line)
         if list(outputs) == [""]:

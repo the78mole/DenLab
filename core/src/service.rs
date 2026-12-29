@@ -625,6 +625,8 @@ struct Greeting {
     checks_values: bool,
     /// All outputs of the model with their ratings.
     outputs: OutputRatings,
+    /// The driver neither notices coupled outputs nor excludes them.
+    may_be_coupled: bool,
 }
 
 /// Ratings by the name of the output. It is empty for the only output of an
@@ -794,6 +796,7 @@ impl Instrument {
                 Measured {
                     state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
                     output: state.output,
+                    coupled_with: state.coupled_with,
                 }
             })
             .collect();
@@ -820,10 +823,12 @@ impl Instrument {
                 let output = &other.output;
                 format!("The output {output} is on, but the setup does not name it")
             });
-        let others: Vec<String> = on.chain(self.unnamed_warnings()).collect();
+        let others: Vec<String> = on.chain(self.general_warnings()).collect();
         for output in &self.outputs {
             if let Some(measured) = states.iter().find(|state| state.output == output.output) {
-                self.store_one(output, measured.state.clone(), &others);
+                let coupled = coupled_warning(states, &output.output);
+                let warnings = Vec::from_iter(coupled.into_iter().chain(others.clone()));
+                self.store_one(output, measured.state.clone(), &warnings);
             }
         }
     }
@@ -859,7 +864,7 @@ impl Instrument {
     fn disconnected(&self, connection: Connection, error: String) {
         *self.token.lock().unwrap() = None;
         let greeting = self.greeting();
-        let unnamed = self.unnamed_warnings();
+        let general = self.general_warnings();
         for (i, output) in self.outputs.iter().enumerate() {
             let mut view = output.view.lock().unwrap();
             if view.error.as_ref() != Some(&error) {
@@ -876,7 +881,7 @@ impl Instrument {
             let model = greeting.as_ref().map(|greeting| &greeting.outputs);
             view.ratings = model.and_then(|model| model.get(&output.output)?.clone());
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
-            view.warnings.extend(unnamed.clone());
+            view.warnings.extend(general.clone());
         }
     }
 
@@ -909,11 +914,12 @@ impl Instrument {
         names.map(Into::into).collect()
     }
 
-    /// Warnings for outputs that DenLab cannot switch and that nothing else
-    /// shows, because the setup does not name them.
+    /// Warnings that apply with and without a connection: for coupled outputs that
+    /// the driver would not notice, and for outputs that DenLab cannot switch and
+    /// that nothing else shows, because the setup does not name them.
     ///
-    /// @relation(SAF-018, scope=function)
-    fn unnamed_warnings(&self) -> Vec<String> {
+    /// @relation(SAF-018, INS-021, scope=function)
+    fn general_warnings(&self) -> Vec<String> {
         let mut names = self.unswitchable();
         names.retain(|name| self.outputs.iter().all(|own| own.output != *name));
         let warning = |name| {
@@ -922,7 +928,14 @@ impl Instrument {
                  name it"
             )
         };
-        names.into_iter().map(warning).collect()
+        let may_be_coupled = self.greeting().is_some_and(|g| g.may_be_coupled);
+        let coupled = may_be_coupled.then(|| {
+            "The driver cannot tell whether outputs are coupled (series, parallel, tracking). \
+             Check this on the instrument before switching on: a set value could also change \
+             another output, without a check of its limits"
+                .to_string()
+        });
+        names.into_iter().map(warning).chain(coupled).collect()
     }
 
     /// The outputs that switch when this one does. It comes first. Also the names
@@ -971,6 +984,45 @@ impl Instrument {
 struct Measured {
     output: String,
     state: State,
+    /// Names of the outputs that are coupled with it now.
+    coupled_with: Vec<String>,
+}
+
+/// Warning if an output is coupled with others.
+///
+/// @relation(INS-021, scope=function)
+fn coupled_warning(states: &[Measured], output: &str) -> Option<String> {
+    let mut others = BTreeSet::new();
+    for state in states {
+        let names = state.coupled_with.iter().map(String::as_str);
+        if state.output == output {
+            // Also one whose state the driver has left out.
+            others.extend(names);
+        } else if names.into_iter().any(|name| name == output) {
+            others.insert(&state.output);
+        }
+    }
+    others.remove(output);
+    if others.is_empty() {
+        return None;
+    }
+    let is_on = |name: &&str| {
+        let mut states = states.iter();
+        states.any(|state| state.output == *name && state.state.output_on)
+    };
+    let on = std::iter::once(output).chain(others.iter().copied());
+    let on = Vec::from_iter(on.filter(is_on)).join(" and ");
+    let others = Vec::from_iter(others).join(" and ");
+    Some(match on.is_empty() {
+        true => format!(
+            "The output is coupled with {others} on the instrument. DenLab neither sets it nor \
+             switches it on"
+        ),
+        false => format!(
+            "The output is coupled with {others} on the instrument while {on} is on. The limits \
+             may not hold: switch off and end the coupling"
+        ),
+    })
 }
 
 /// Why a driver has not carried out a request.
@@ -1317,6 +1369,7 @@ impl Service {
             // Also if the setup does not fit: switching off needs to know which
             // outputs cannot be switched.
             *instrument.greeting.lock().unwrap() = Some(Greeting {
+                may_be_coupled: outputs.len() > 1 && hello.coupling() == pb::Coupling::Unspecified,
                 checks_values: hello.checks_values,
                 outputs: outputs.clone(),
             });
@@ -1334,12 +1387,12 @@ impl Service {
                 return Err(ConnectError::Rejected(reason));
             }
         };
-        let unnamed = instrument.unnamed_warnings();
+        let general = instrument.general_warnings();
         for output in &instrument.outputs {
             let mut view = output.view.lock().unwrap();
             view.ratings = model[&output.output].clone();
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
-            view.warnings.extend(unnamed.clone());
+            view.warnings.extend(general.clone());
         }
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
@@ -2471,6 +2524,23 @@ mod tests {
             current: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
         }
+    }
+
+    /// @relation(INS-021, scope=function)
+    #[test]
+    fn coupled_output_without_a_state_is_named_too() {
+        let state = pb::PowerSupplyState {
+            output_on: true,
+            ..Default::default()
+        };
+        let states = [Measured {
+            output: "ch1".into(),
+            state: State::of(&state, 0, None),
+            coupled_with: vec!["ch2".into()],
+        }];
+        let warning = coupled_warning(&states, "ch1").unwrap();
+        assert!(warning.contains("with ch2 on the instrument while ch1 is on"));
+        assert!(coupled_warning(&states, "ch3").is_none());
     }
 
     /// @relation(SAF-001, scope=function)

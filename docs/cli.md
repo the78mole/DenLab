@@ -317,6 +317,16 @@ of each one name the others, such as `switched_with: [ch2]`.
 
 ![Test bench with two outputs that only switch together](images/switch-together.png)
 
+Outputs can also be coupled on the instrument itself: in series, in parallel or by
+tracking. A set value for one then changes another one, too. DenLab neither sets
+nor switches on such outputs, and warns if they become coupled while one of them
+is on. Switching off always works. If a driver cannot tell whether outputs are
+coupled, there is a warning; check it on the instrument then. In the simulation,
+write `"coupled_with":["ch2"]` into the file of an output, see
+[driver protocol](driver-protocol.md#simulate-errors).
+
+![Test bench with two outputs that were coupled while one of them is on](images/coupled.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the

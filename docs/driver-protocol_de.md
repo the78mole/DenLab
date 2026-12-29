@@ -127,6 +127,21 @@ sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
 und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
 auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
 
+## Gekoppelte Ausgänge
+
+Manche Geräte können ihre Ausgänge in Reihe oder parallel verbinden oder einen
+Ausgang einem anderen folgen lassen (Tracking). Ein Sollwert ändert dann auch den
+anderen Ausgang, dessen Grenzen niemand geprüft hat. Gib in `coupling` von `Hello`
+an, ob der Treiber das bemerkt:
+
+- `COUPLING_DETECTED`: Jede Antwort nennt die gekoppelten Ausgänge in
+  `coupled_with`, auch wenn sie aus sind. Unmittelbar vor `Set` und `SwitchOn`
+  liest der Treiber das aus dem Gerät und antwortet mit `Failed`, wenn der Ausgang
+  gekoppelt ist. Abschalten muss er gekoppelte Ausgänge trotzdem.
+- `COUPLING_IMPOSSIBLE`: Das Gerät kann seine Ausgänge nicht koppeln.
+- Sonst zeigt DenLab bei jedem Ausgang eine Warnung, schon bevor etwas
+  eingeschaltet wird.
+
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
 

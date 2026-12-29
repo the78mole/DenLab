@@ -2005,6 +2005,57 @@ fn rejected_driver_has_said_what_cannot_be_switched() {
     );
 }
 
+/// @relation(INS-021, scope=function)
+#[test]
+fn coupled_outputs_are_neither_set_nor_switched_on() {
+    let lab = Lab::new(OUTPUTS);
+    let values = ["--voltage", "5 V", "--current", "1 A"];
+    for name in ["supply.ch1", "supply.ch2"] {
+        lab.ok(&[&["set", name][..], &values].concat());
+    }
+    // Somebody couples both on the instrument itself.
+    let couple = |name: &str, coupled_with: &[&str]| {
+        let coupled_with = coupled_with.iter().map(|other| other.to_string()).collect();
+        let instrument = mock::Output {
+            coupled_with,
+            ..lab.instrument(name)
+        };
+        lab.prepare(name, &instrument);
+    };
+    let warnings = |name: &str| lab.ok(&["measure", name])["warnings"].to_string();
+    assert_eq!(warnings("supply.ch1"), "[]");
+    // One of them is enough, and the setup need not name the other one.
+    couple("supply.ch3", &["ch1"]);
+    assert!(warnings("supply.ch1").contains("coupled with ch3 on the instrument. DenLab neither"));
+    assert_eq!(warnings("supply.ch2"), "[]");
+    let before = lab.instrument("supply.ch1");
+    for arguments in [
+        &["set", "supply.ch1", "--voltage", "6 V"][..],
+        &["on", "supply.ch1"],
+    ] {
+        let error = lab.fails(5, arguments);
+        assert!(error.contains("ch3 and ch1 are coupled"), "{error}");
+    }
+    // The thresholds have not been changed either.
+    assert_eq!(lab.instrument("supply.ch1"), before);
+    lab.ok(&["on", "supply.ch2"]);
+
+    // Coupled while one of them is on.
+    couple("supply.ch3", &[]);
+    couple("supply.ch1", &["ch2"]);
+    for (name, other) in [("supply.ch1", "ch2"), ("supply.ch2", "ch1")] {
+        let expected = format!("coupled with {other} on the instrument while ch2 is on");
+        assert!(warnings(name).contains(&expected), "{}", warnings(name));
+    }
+    lab.ok(&["off", "supply.ch2"]);
+    assert!(!lab.instrument("supply.ch2").output_on);
+    couple("supply.ch1", &[]);
+    lab.ok(&["on", "supply.ch1"]);
+    couple("supply.ch1", &["ch2"]);
+    lab.ok(&["all-off"]);
+    assert!(lab.outputs_on().is_empty());
+}
+
 /// @relation(SAF-017, scope=function)
 #[test]
 fn outputs_that_only_switch_together() {
