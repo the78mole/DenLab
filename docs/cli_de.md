@@ -277,6 +277,8 @@ Grenze. Dasselbe gilt für die Leistung. Auch die Simulation kann das:
             without_thresholds: true  # weder OCP noch OPP
 ```
 
+![Prüfplatz mit einem Netzgerät, das einen einstellbaren Ausgang hat, einen festen ohne Messung und einen mit zwei möglichen Spannungen](images/fixed-voltage.png)
+
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
 einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge

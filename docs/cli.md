@@ -268,6 +268,8 @@ applies to the power. The simulation can do this too:
             without_thresholds: true  # neither OCP nor OPP
 ```
 
+![Test bench with a power supply that has an adjustable output, a fixed one that is not measured, and one with two possible voltages](images/fixed-voltage.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the
