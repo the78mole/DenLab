@@ -992,25 +992,27 @@ struct Measured {
 ///
 /// @relation(INS-021, scope=function)
 fn coupled_warning(states: &[Measured], output: &str) -> Option<String> {
-    let is_coupled = |state: &&Measured| {
-        let states_it = state.coupled_with.iter().any(|other| other == output);
-        let own = states.iter().find(|state| state.output == output);
-        state.output != output
-            && (states_it || own.is_some_and(|own| own.coupled_with.contains(&state.output)))
-    };
-    let others = Vec::from_iter(states.iter().filter(is_coupled));
+    let mut others = BTreeSet::new();
+    for state in states {
+        let names = state.coupled_with.iter().map(String::as_str);
+        if state.output == output {
+            // Also one whose state the driver has left out.
+            others.extend(names);
+        } else if names.into_iter().any(|name| name == output) {
+            others.insert(&state.output);
+        }
+    }
+    others.remove(output);
     if others.is_empty() {
         return None;
     }
-    let own = states.iter().filter(|state| state.output == output);
-    let on = own
-        .chain(others.iter().copied())
-        .filter(|state| state.state.output_on)
-        .map(|state| &state.output[..]);
-    let (on, others) = (
-        Vec::from_iter(on).join(" and "),
-        Vec::from_iter(others.iter().map(|state| &state.output[..])).join(" and "),
-    );
+    let is_on = |name: &&str| {
+        let mut states = states.iter();
+        states.any(|state| state.output == *name && state.state.output_on)
+    };
+    let on = std::iter::once(output).chain(others.iter().copied());
+    let on = Vec::from_iter(on.filter(is_on)).join(" and ");
+    let others = Vec::from_iter(others).join(" and ");
     Some(match on.is_empty() {
         true => format!(
             "The output is coupled with {others} on the instrument. DenLab neither sets it nor \
@@ -2522,6 +2524,23 @@ mod tests {
             current: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
         }
+    }
+
+    /// @relation(INS-021, scope=function)
+    #[test]
+    fn coupled_output_without_a_state_is_named_too() {
+        let state = pb::PowerSupplyState {
+            output_on: true,
+            ..Default::default()
+        };
+        let states = [Measured {
+            output: "ch1".into(),
+            state: State::of(&state, 0, None),
+            coupled_with: vec!["ch2".into()],
+        }];
+        let warning = coupled_warning(&states, "ch1").unwrap();
+        assert!(warning.contains("with ch2 on the instrument while ch1 is on"));
+        assert!(coupled_warning(&states, "ch3").is_none());
     }
 
     /// @relation(SAF-001, scope=function)

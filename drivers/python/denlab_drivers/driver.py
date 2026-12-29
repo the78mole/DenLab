@@ -127,11 +127,11 @@ class State:
     #: "OVP", "OCP", "OPP", "OTP" or another name, None if nothing has tripped.
     tripped: str | None = None
     controls_locked: bool = False
+    #: When the instrument was read, on the clock time.monotonic().
+    read_at: float = field(default_factory=time.monotonic)
     #: Names of the outputs that are coupled with this one now, see
     #: ``PowerSupplies.COUPLING``. Each of them names the others.
     coupled_with: list[str] = field(default_factory=list)
-    #: When the instrument was read, on the clock time.monotonic().
-    read_at: float = field(default_factory=time.monotonic)
 
 
 @dataclass
