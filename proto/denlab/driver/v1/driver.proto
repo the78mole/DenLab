@@ -86,6 +86,20 @@ message Ratings {
   // lowering the voltage. Set values may then allow more. Switching off
   // because of too much power does not count.
   bool limits_power = 5;
+  // The only voltages that the output can have, such as 3.3 V and 5 V
+  // (INS-018). They replace min_volt and max_volt.
+  repeated double volts = 6;
+  // DenLab cannot set the voltage or the current. The current is then limited
+  // to max_ampere. Set is not sent for such a value.
+  bool fixed_volt = 7;
+  bool fixed_ampere = 8;
+  // The instrument does not measure the voltage or the current.
+  bool unmeasured_volt = 9;
+  bool unmeasured_ampere = 10;
+  // The instrument switches the output off by itself above the threshold for
+  // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
+  bool has_ocp = 11;
+  bool has_opp = 12;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -112,7 +126,9 @@ message Connected {
   // The output stays on if the driver loses the connection (SAF-015).
   bool output_stays_on = 4;
   // Ratings of this instrument, if they differ from those in Hello. A value
-  // that is missing here is as in Hello.
+  // that is missing here is as in Hello. So are the fields fixed_ and
+  // unmeasured_ if they are false. The other ones that are true or false always
+  // apply as stated here.
   Ratings ratings = 5;
   // The same for outputs with names. Only outputs of Hello can be here.
   repeated Output outputs = 6;
@@ -142,7 +158,9 @@ message Set {
 
 message SwitchOn {
   // The set values that the service has checked against the limits. The driver
-  // must not switch on if the instrument has other ones (INS-016).
+  // must not switch on if the instrument has other ones (INS-016). "Not a
+  // number" for a value that DenLab cannot set and that the driver may not have
+  // reported: the driver does not compare it.
   double set_volt = 1;
   double set_ampere = 2;
   // Thresholds for OVP, OCP and OPP. The driver sets them before it switches
@@ -176,9 +194,12 @@ message Simulate {
 
 message PowerSupplyState {
   bool output_on = 1;
-  // Read from the instrument. If it cannot tell them, the values set last.
+  // Read from the instrument. If it cannot tell them, the values set last. "Not
+  // a number" if DenLab cannot set the value and the instrument does not tell it,
+  // for example which voltage a switch on it selects.
   double set_volt = 2;
   double set_ampere = 3;
+  // "Not a number" if the instrument does not measure it.
   double volt = 4;
   double ampere = 5;
   Regulation regulation = 6;

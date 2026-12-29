@@ -235,9 +235,12 @@ fn compare<T: PowerSupplies>(
         (volt, state.set_volt, resolution.0, "V"),
         (ampere, state.set_ampere, resolution.1, "A"),
     ] {
-        let Some(wanted) = wanted else { continue };
+        // Not a number: DenLab cannot set it.
+        let Some(wanted) = wanted.filter(|wanted| !wanted.is_nan()) else {
+            continue;
+        };
         // Instruments often calculate with 32 bit, so a little more than half.
-        if (wanted - actual).abs() > resolution * 0.51 {
+        if actual.is_nan() || (wanted - actual).abs() > resolution * 0.51 {
             return Err(Failure::Refused(format!(
                 "the instrument is set to {actual} {unit} instead of {wanted} {unit}"
             )));

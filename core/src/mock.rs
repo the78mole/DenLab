@@ -104,6 +104,7 @@ impl Output {
 /// An output with its file and its load.
 struct Channel {
     name: String,
+    ratings: SimulatedRatings,
     path: PathBuf,
     load: Option<f64>,
 }
@@ -143,15 +144,44 @@ impl Simulated {
 }
 
 impl Channel {
-    fn change(&self, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+    /// The state of the output, with what only the instrument determines.
+    ///
+    /// @relation(INS-018, scope=function)
+    fn load(&self) -> Result<Output, Failure> {
         let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        let ratings = &self.ratings;
+        if ratings.fixed_voltage {
+            let highest = ratings.voltages.iter().map(|volt| volt.0).reduce(f64::max);
+            let highest = highest.or(ratings.voltage.map(|volt| volt.0));
+            output.set_volt = highest.unwrap_or_default();
+        }
+        if ratings.fixed_current {
+            output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
+        }
+        Ok(output)
+    }
+
+    /// What the instrument says about its set values.
+    fn set_values(&self, output: &Output) -> (f64, f64) {
+        let ratings = &self.ratings;
+        let selected = ratings.fixed_voltage && ratings.voltages.len() > 1;
+        let unlimited = ratings.fixed_current && ratings.current.is_none();
+        let known = |value, unknown| if unknown { f64::NAN } else { value };
+        (
+            known(output.set_volt, selected),
+            known(output.set_ampere, unlimited),
+        )
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+        let mut output = self.load()?;
         output.controls_locked = true;
         change(&mut output);
         output.store(&self.path).map_err(Failure::Lost)
     }
 
     fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
-        let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        let mut output = self.load()?;
         let before = output.clone();
         let (volt, ampere, limited) = output.measure(self.load);
         if output != before {
@@ -168,12 +198,17 @@ impl Channel {
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
             Some(Trip::Opp) => pb::Protection::OverPower,
         };
+        let (set_volt, set_ampere) = self.set_values(&output);
+        let measured = |value| match self.ratings.not_measured {
+            true => f64::NAN,
+            false => value,
+        };
         Ok(pb::PowerSupplyState {
             output_on: output.output_on,
-            set_volt: output.set_volt,
-            set_ampere: output.set_ampere,
-            volt,
-            ampere,
+            set_volt,
+            set_ampere,
+            volt: measured(volt),
+            ampere: measured(ampere),
             regulation: regulation.into(),
             tripped: tripped.into(),
             controls_locked: output.controls_locked,
@@ -206,6 +241,13 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         max_ampere: ratings.current.map(|a| a.0),
         max_watt: ratings.power.map(|w| w.0),
         limits_power: false,
+        volts: ratings.voltages.iter().map(|v| v.0).collect(),
+        fixed_volt: ratings.fixed_voltage,
+        fixed_ampere: ratings.fixed_current,
+        unmeasured_volt: ratings.not_measured,
+        unmeasured_ampere: ratings.not_measured,
+        has_ocp: !ratings.without_thresholds,
+        has_opp: !ratings.without_thresholds,
     }
 }
 
@@ -241,6 +283,7 @@ impl PowerSupplies for Simulated {
                     Channel {
                         path: file(&config.state_dir, &address),
                         load: output.load.map(|Ohm(load)| load),
+                        ratings: output.ratings.unwrap_or_default(),
                         name,
                     }
                 })
@@ -272,6 +315,10 @@ impl PowerSupplies for Simulated {
         if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
             return Ok(());
         }
+        let ratings = &self.channel(output)?.ratings;
+        if volt.is_some() && ratings.fixed_voltage || ampere.is_some() && ratings.fixed_current {
+            return Err(Failure::Refused("this value cannot be set".into()));
+        }
         self.change(output, |output| {
             output.set_volt = volt.unwrap_or(output.set_volt);
             output.set_ampere = ampere.unwrap_or(output.set_ampere);
@@ -285,6 +332,8 @@ impl PowerSupplies for Simulated {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Result<(), Failure> {
+        let without = self.channel(output)?.ratings.without_thresholds;
+        let (ampere, watt) = (ampere.filter(|_| !without), watt.filter(|_| !without));
         self.change(output, |output| {
             output.ovp_volt = volt.or(output.ovp_volt);
             output.ocp_ampere = ampere.or(output.ocp_ampere);

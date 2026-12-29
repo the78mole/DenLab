@@ -316,6 +316,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.volt}
             current={state?.set_volt}
             invalid={supply.voltInvalid}
+            fixed={supply.voltFixed}
+            hint={supply.voltHint}
             onChange={supply.enterVolt}
           />
           <Field
@@ -324,6 +326,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.ampere}
             current={state?.set_ampere}
             invalid={supply.ampereInvalid}
+            fixed={supply.ampereFixed}
+            hint={supply.ampereHint}
             onChange={supply.enterAmpere}
           />
           <button

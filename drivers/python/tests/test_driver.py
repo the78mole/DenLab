@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from denlab_drivers.driver import Job, Queue, Runner
+from denlab_drivers.driver import Config, Job, PowerSupply, Queue, Runner, switch_off
 
 SECOND = 1_000_000_000
 
@@ -33,3 +33,14 @@ def test_switching_off_one_output_does_not_replace_requests_for_others():
     assert queue.next().id == 4
     assert queue.add(Job(5, "switch_off", SimpleNamespace(output=""))) == [2, 3]
     assert queue.next().id == 5
+
+
+def test_the_switch_off_function_survives_errors_in_the_driver():
+    """@relation(SAF-010, scope=function)"""
+
+    class Broken(PowerSupply):
+        def connect(self):
+            raise OSError("the port is busy")
+
+    # A reason means that it is tried again.
+    assert "the port is busy" in switch_off(Broken, Config("supply"))

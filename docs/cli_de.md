@@ -254,6 +254,31 @@ Die Namen bestimmt der Treiber. Passt der Aufbau nicht dazu, zeigt der Zustand
 des Geräts, welche Namen möglich sind. In Befehlen, Tests und Aufzeichnungen und
 in der Weboberfläche heißt ein Ausgang `supply.ch1`.
 
+Manche Ausgänge haben eine feste Spannung oder nur bestimmte, und manche werden
+nicht gemessen. Das gibt der Treiber an. DenLab lehnt dann jede andere Spannung
+ab, auch in einem Test, und zeigt die Messwerte als unbekannt. Ein Test muss die
+festen Werte nennen, kann also keinen Ausgang verwenden, der seine gewählte
+Spannung nicht meldet. DenLab schaltet keinen Ausgang ein, der seine Grenze
+überschreiten kann: Wählt ein Schalter am Gerät die Spannung und meldet das
+Gerät die gewählte nicht, zählt die höchste. Ein fester Strom muss innerhalb der
+Grenze liegen, außer das Gerät hat eine OCP. Ein unbekannter zählt als über der
+Grenze. Dasselbe gilt für die Leistung. Auch die Simulation kann das:
+
+```yaml
+    simulation:
+      outputs:
+        logic:
+          ratings:
+            voltages: [3.3 V, 5 V]    # nur diese, statt voltage
+            current: 3 A
+            fixed_voltage: true       # wird am Gerät gewählt
+            fixed_current: true       # immer auf 3 A begrenzt
+            not_measured: true
+            without_thresholds: true  # weder OCP noch OPP
+```
+
+![Prüfplatz mit einem Netzgerät, das einen einstellbaren Ausgang hat, einen festen ohne Messung und einen mit zwei möglichen Spannungen](images/fixed-voltage.png)
+
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
 einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge
