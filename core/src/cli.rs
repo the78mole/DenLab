@@ -344,6 +344,7 @@ fn run(cli: &Cli) -> Result<()> {
             if info.is_some_and(|info| info.output_stays_on) {
                 eprintln!("Note: the output of {instrument} stays on if its connection is lost.");
             }
+            warn(before.as_slice());
             show_instrument(options, &client.post(&address(instrument, "/on"))?);
         }
         Command::Off { instrument } => {
@@ -678,6 +679,9 @@ fn run_test(
         let interrupt = tokio::signal::ctrl_c();
         tokio::pin!(interrupt);
         let _ = futures_util::poll!(&mut interrupt);
+        if real {
+            warn(&client.get::<Status>("/api/v1/status")?.instruments);
+        }
         let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
         let (id, mut shown) = (run.id, None);
         while run.progress == Progress::Running {
@@ -752,6 +756,17 @@ fn print_check(check: &Check) {
 }
 
 /// @relation(TST-015, scope=function)
+/// Shows the warnings before something is switched on.
+///
+/// @relation(INS-021, scope=function)
+fn warn(views: &[InstrumentView]) {
+    for view in views {
+        for warning in &view.warnings {
+            eprintln!("WARNING: {}: {}", view.name, plain(warning));
+        }
+    }
+}
+
 fn print_test(run: &TestRun) {
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {

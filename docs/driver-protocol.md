@@ -147,6 +147,21 @@ If the driver switches off all outputs, this applies to all functions. In Rust, 
 library has the trait `Combined` for this. The library for Python does not support
 several functions yet.
 
+## Coupled outputs
+
+Some instruments can connect their outputs in series or in parallel, or let one
+output follow another one (tracking). A set value then also changes the other
+output, whose limits nobody has checked. State in `coupling` of `Hello` whether
+the driver notices that:
+
+- `COUPLING_DETECTED`: every answer names the coupled outputs in `coupled_with`,
+  also while they are off. Directly before `Set` and `SwitchOn`, the driver reads
+  this from the instrument and answers with `Failed` if the output is coupled. It
+  still switches off coupled outputs.
+- `COUPLING_IMPOSSIBLE`: the instrument cannot couple its outputs.
+- Otherwise, DenLab shows a warning for every output, already before anything is
+  switched on.
+
 Two libraries do most of this. [Templates](../drivers/templates/README.md) show how
 to write a driver with them:
 

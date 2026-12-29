@@ -2,7 +2,20 @@
 
 from types import SimpleNamespace
 
-from denlab_drivers.driver import Config, Job, PowerSupply, Queue, Runner, switch_off
+import pytest
+from denlab_drivers import driver_pb2 as pb
+from denlab_drivers.driver import (
+    Config,
+    Job,
+    PowerSupplies,
+    PowerSupply,
+    Queue,
+    Refused,
+    Runner,
+    State,
+    carry_out,
+    switch_off,
+)
 
 SECOND = 1_000_000_000
 
@@ -49,3 +62,41 @@ def test_the_switch_off_function_survives_errors_in_the_driver():
 
     # A reason means that it is tried again.
     assert "the port is busy" in switch_off(Broken, Config("supply"))
+
+
+def test_coupled_outputs_are_neither_set_nor_switched_on():
+    """@relation(INS-021, scope=function)"""
+
+    class Coupled(PowerSupplies):
+        COUPLING = "detected"
+        coupled_with = ["ch2"]
+        done = []
+
+        def read(self):
+            off = {"output_on": False, "set_volt": 5.0, "set_ampere": 1.0, "volt": 0.0, "ampere": 0.0}
+            return {"ch1": State(**off, coupled_with=self.coupled_with), "ch2": State(**off), "ch3": State(**off)}
+
+        def set(self, output, volt, ampere):
+            self.done.append(("set", output))
+
+        def set_protection(self, output, volt, ampere, watt):
+            self.done.append(("set_protection", output))
+
+        def switch(self, output, on):
+            self.done.append(("switch", output, on))
+
+    driver = Coupled(Config("supply"))
+    # Also through an output that switches together with a coupled one.
+    together = pb.SwitchOn(output="ch3", set_volt=5, set_ampere=1)
+    together.together.add(output="ch2", set_volt=5, set_ampere=1)
+    refused = [("switch_on", together)]
+    for output in ("ch1", "ch2"):
+        refused.append(("set", pb.Set(output=output, volt=5)))
+        refused.append(("switch_on", pb.SwitchOn(output=output, set_volt=5, set_ampere=1)))
+    for name, request in refused:
+        with pytest.raises(Refused, match="ch1 and ch2 are coupled"):
+            carry_out(driver, name, request)
+    assert not driver.done
+    carry_out(driver, "switch_off", pb.SwitchOff(output="ch1"))
+    carry_out(driver, "set", pb.Set(output="ch3", volt=5))
+    assert driver.done == [("switch", "ch1", False), ("set", "ch3")]
