@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from denlab_drivers import driver
-from denlab_drivers.driver import Info, Lost, Refused, State
+from denlab_drivers.driver import Info, Lost, Ratings, Refused, State
 
 # CHANGE: vendor and product ID of the USB device, see
 # `python -m serial.tools.list_ports -v`.
@@ -24,6 +24,8 @@ BAUD_RATE = 115200
 
 # CHANGE: highest set values of the instrument in volts and amperes.
 HIGHEST_SET = (30.0, 5.0)
+# CHANGE: highest power in watts, or None if you do not know it.
+HIGHEST_POWER = 150.0
 # CHANGE: highest thresholds of the instrument for OVP and OCP.
 HIGHEST_OVP = 33.0
 HIGHEST_OCP = 5.5
@@ -43,6 +45,14 @@ class MySupply(driver.PowerSupply):
         super().__init__(config)
         self._port: Any = None
         self._locked = False
+
+    def ratings(self) -> Ratings:
+        """States what the output can do. DenLab rejects everything beyond it.
+
+        CHANGE: ``limits_power=True`` if the instrument lowers the voltage or the
+        current by itself at its highest power. Switching off does not count.
+        """
+        return Ratings(0.0, *HIGHEST_SET, HIGHEST_POWER)
 
     def check(self, volt: float | None, ampere: float | None) -> None:
         """Checks set values without the instrument, while a test is edited.

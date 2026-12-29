@@ -136,6 +136,19 @@ fn values_are_checked_without_the_instrument() {
 }
 
 #[test]
+fn ratings_are_known_without_the_instrument() {
+    let ratings = MySupply::ratings(&config("missing")).unwrap();
+    assert_eq!(
+        (ratings.min_volt, ratings.max_volt),
+        (Some(0.0), Some(30.0))
+    );
+    assert_eq!(
+        (ratings.max_ampere, ratings.max_watt),
+        (Some(5.0), Some(150.0))
+    );
+}
+
+#[test]
 fn connecting_and_reading_change_nothing() {
     let (instrument, mut driver, info) = connect(Instrument { on: true, ..new() });
     assert_eq!(info.model, "PS-3005");

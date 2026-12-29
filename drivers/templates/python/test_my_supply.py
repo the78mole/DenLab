@@ -1,7 +1,7 @@
 """Tests of the driver with the simulated instrument: ``pytest``."""
 
 import pytest
-from denlab_drivers.driver import Config, Lost, Refused
+from denlab_drivers.driver import Config, Lost, Ratings, Refused
 from my_supply import MySupply
 from simulated_supply import SimulatedSupply
 
@@ -27,6 +27,11 @@ def test_values_are_checked_without_the_instrument():
         driver.check(31.0, None)
     with pytest.raises(Refused, match="5.5 A is more than the 5 A"):
         driver.check(None, 5.5)
+
+
+def test_ratings_are_known_without_the_instrument():
+    driver = MySupply(Config("supply", {"port": "missing"}))
+    assert driver.ratings() == Ratings(min_volt=0, max_volt=30, max_ampere=5, max_watt=150)
 
 
 def test_connecting_and_reading_change_nothing(instrument):
