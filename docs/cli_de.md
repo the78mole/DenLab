@@ -192,6 +192,10 @@ instruments:
       power: 10 W     # ohne Angabe kein Limit
     simulation:       # nur für den Treiber "simulated"
       load: 10 Ohm
+      ratings:        # was das Gerät kann, ohne Angabe unbekannt
+        voltage: 30 V
+        current: 5 A
+        power: 100 W
 ```
 
 Alle anderen Teile sind optional. Sie beschreiben, was angeschlossen ist, und
@@ -229,8 +233,10 @@ welches Gerät er benutzen soll, mit genau einer dieser Angaben:
 ```
 
 Die Leistung wird als eingestellte Spannung mal eingestellter Strom geprüft,
-also als höchste Leistung, die die Werte zulassen. Eine geänderte Datei gilt
-nach `denlab stop`.
+also als höchste Leistung, die die Werte zulassen. Ein Treiber kann die
+Nenndaten seines Geräts angeben, `denlab status` zeigt sie an. Dann lehnt DenLab
+auch Sollwerte außerhalb davon ab, selbst wenn die Limits im Aufbau höher sind.
+Eine geänderte Datei gilt nach `denlab stop`.
 
 ## Test-Datei
 

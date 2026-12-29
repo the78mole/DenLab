@@ -55,6 +55,23 @@ message Hello {
   string instrument_class = 2;
   // The program can also be started with `check` to check set values (INS-013).
   bool checks_values = 3;
+  // Ratings of the model, known without the instrument (INS-019). Missing if
+  // they are unknown.
+  Ratings ratings = 4;
+}
+
+// What the output can do. Every value that is unknown is missing. The service
+// rejects set values outside the ratings.
+message Ratings {
+  // Lowest and highest voltage that can be set.
+  optional double min_volt = 1;
+  optional double max_volt = 2;
+  optional double max_ampere = 3;
+  optional double max_watt = 4;
+  // The instrument itself keeps the power below max_watt, for example by
+  // lowering the voltage. Set values may then allow more. Switching off
+  // because of too much power does not count.
+  bool limits_power = 5;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -80,6 +97,9 @@ message Connected {
   string serial_number = 3;
   // The output stays on if the driver loses the connection (SAF-015).
   bool output_stays_on = 4;
+  // Ratings of this instrument, if they differ from those in Hello. A value
+  // that is missing here is as in Hello.
+  Ratings ratings = 5;
 }
 
 // The request was not carried out.

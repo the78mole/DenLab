@@ -14,6 +14,8 @@ use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout};
 
+use crate::driver::Values;
+use crate::ratings::Ratings;
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
@@ -440,6 +442,16 @@ fn checks(
     checks
 }
 
+/// Says which set value of a test an instrument cannot reach.
+///
+/// @relation(INS-019, scope=function)
+fn outside_ratings(name: &str, places: &[(String, Values)], ratings: Ratings) -> Option<String> {
+    places.iter().find_map(|(place, values)| {
+        let reason = ratings.check(values.volt, values.ampere).err()?;
+        Some(format!("{place}: {name}: {reason}"))
+    })
+}
+
 /// Whether something is expected of a measurement.
 fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
     let time = state.time_ns as f64 - started_ns as f64;
@@ -449,7 +461,7 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 impl Service {
     /// Checks a test without setting anything on an instrument.
     ///
-    /// @relation(TST-034, TST-035, scope=function)
+    /// @relation(TST-034, TST-035, INS-019, scope=function)
     pub async fn check_test(&self, test: &Test) -> TestCheck {
         let setup = &self.setup.setup;
         if let Err(problem) = test.check(setup) {
@@ -463,10 +475,18 @@ impl Service {
             .into_iter()
             .map(|(name, places)| async move {
                 let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
-                (name, places, self.check_values(name, &values).await)
+                let ratings = self.ratings(name).await;
+                (
+                    name,
+                    places,
+                    ratings,
+                    self.check_values(name, &values).await,
+                )
             });
         let (mut problem, mut unchecked) = (None, Vec::new());
-        for (name, places, reasons) in join_all(checks).await {
+        for (name, places, ratings, reasons) in join_all(checks).await {
+            // Also if the driver cannot check values itself.
+            problem = problem.or_else(|| outside_ratings(name, &places, ratings?));
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
                 continue;
@@ -542,8 +562,15 @@ impl Service {
             (run, receiver)
         };
         // From here on, nobody else can set these instruments or switch them on.
+        let values = test.values(setup);
         for name in &instruments {
-            if let Err(error) = self.free(name).await {
+            // Now it is connected, so these are the ratings of the instrument.
+            let possible = self.free(name).await.and_then(|()| {
+                let ratings = self.view_of(name).ratings;
+                let problem = ratings.and_then(|r| outside_ratings(name, &values[&name[..]], r));
+                problem.map_or(Ok(()), |problem| Err(rejected(problem)))
+            });
+            if let Err(error) = possible {
                 // The test has switched nothing.
                 let errors = vec![error.message.clone()];
                 self.player

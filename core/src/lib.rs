@@ -10,6 +10,7 @@ pub mod cli;
 pub mod driver;
 pub mod mock;
 pub mod player;
+pub mod ratings;
 pub mod recording;
 pub mod report;
 pub mod service;

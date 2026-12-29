@@ -355,6 +355,90 @@ fn set_values_above_a_limit_are_rejected() {
     lab.fails(2, &["on", "other"]);
 }
 
+/// The limits in the setup are higher than what the instrument can do.
+///
+/// @relation(INS-019, INS-011, scope=function)
+#[test]
+fn set_values_outside_the_ratings_are_rejected() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    simulation: {ratings: {voltage: 30 V, current: 5 A, power: 100 W}}
+",
+    );
+    let ratings = lab.ok(&["status", "supply"])["ratings"].clone();
+    assert_eq!(ratings["max_volt"], 30.0);
+    lab.ok(&["set", "supply", "--voltage", "30 V", "--current", "3 A"]);
+    for (arguments, reason) in [
+        (
+            ["--voltage", "31 V"],
+            "31 V is more than the 30 V of the instrument",
+        ),
+        (
+            ["--current", "5.1 A"],
+            "5.1 A is more than the 5 A of the instrument",
+        ),
+        (["--current", "4 A"], "120 W, which is more than the 100 W"),
+    ] {
+        let error = lab.fails(4, &[&["set", "supply"], &arguments[..]].concat());
+        assert!(error.contains(reason), "{error}");
+    }
+    let instrument = lab.instrument("supply");
+    assert_eq!((instrument.set_volt, instrument.set_ampere), (30.0, 3.0));
+
+    // Set on the instrument itself.
+    let set_ampere = 4.0;
+    lab.prepare(
+        "supply",
+        &Instrument {
+            set_ampere,
+            ..instrument
+        },
+    );
+    let error = lab.fails(4, &["on", "supply"]);
+    assert!(error.contains("more than the 100 W"), "{error}");
+    assert!(!lab.instrument("supply").output_on);
+    // Lowering a value must stay possible.
+    lab.ok(&["set", "supply", "--current", "3.5 A"]);
+}
+
+/// The power of the ramp is highest between two of the values that the check of
+/// a test looks at: 10.526 W.
+///
+/// @relation(INS-019, TST-003, scope=function)
+#[test]
+fn test_outside_the_ratings_does_not_start() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    simulation: {ratings: {power: 10.52 W}}
+connections: {plus: [supply.+, dut.VIN], minus: [supply.-, dut.GND]}
+",
+    );
+    let file = lab.directory.path().join("test.yaml");
+    let test = "name: Ramp
+steps:
+- name: Ramp
+  duration: 1 s
+  signals:
+    in:
+      type: dc_supply
+      hi: dut.VIN
+      lo: dut.GND
+      events:
+      - {at: 0 s, voltage: 0 V, current_limit: 2 A, output: true}
+      - {at: 1 s, voltage: 20 V, current_limit: 0.1 A, transition: linear}
+";
+    std::fs::write(&file, test).unwrap();
+    let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
+    assert!(error.contains("which is more than the 10.52 W"), "{error}");
+    assert_eq!(lab.instrument("supply"), Instrument::default());
+}
+
 /// @relation(SAF-011, SAF-014, SAF-001, scope=function)
 #[test]
 fn connecting_changes_nothing_and_warns() {

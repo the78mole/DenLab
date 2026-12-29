@@ -24,6 +24,7 @@ use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, S
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
+use crate::ratings::{above, Ratings};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
@@ -113,6 +114,11 @@ pub struct InstrumentView {
     pub error: Option<String>,
     pub info: Option<Info>,
     pub limits: LimitsView,
+    /// Of the model while the instrument is not connected. `null` if unknown.
+    ///
+    /// @relation(INS-019, scope=line)
+    #[serde(default)]
+    pub ratings: Option<Ratings>,
     /// `null` if the state is unknown.
     pub state: Option<State>,
     pub warnings: Vec<String>,
@@ -193,12 +199,6 @@ impl State {
     }
 }
 
-/// Instruments often calculate with 32 bit, so 0.1 A can be 0.1000000015 A.
-/// A value that is not a number may be anything, so it counts as above.
-fn above(value: f64, limit: f64) -> bool {
-    value.is_nan() || value > limit + limit.max(1.0) * 1e-6
-}
-
 impl Limits {
     /// Checks set values. The power is the highest that they allow.
     ///
@@ -276,12 +276,20 @@ struct Instrument {
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
     recorder: Arc<Recorder>,
-    /// The driver can check set values.
-    checks_values: AtomicBool,
+    /// `None` until the driver has introduced itself.
+    greeting: Mutex<Option<Greeting>>,
     /// Held while it does, so that there is only one more process.
     checking: tokio::sync::Mutex<()>,
     /// For a test that evaluates the measurements.
     measured: broadcast::Sender<State>,
+}
+
+/// What a driver says about itself. It needs no instrument for this.
+#[derive(Clone, Copy)]
+struct Greeting {
+    checks_values: bool,
+    /// Ratings of the model.
+    ratings: Option<Ratings>,
 }
 
 #[derive(Default)]
@@ -315,6 +323,8 @@ impl Instrument {
             return;
         }
         view.warnings = self.config.limits.warnings(&state);
+        let contradiction = self.contradiction(view.ratings);
+        view.warnings.extend(contradiction);
         self.recorder.measurement(&self.name, state.time_ns, &state);
         // An error only means that nobody needs it.
         let _ = self.measured.send(state.clone());
@@ -331,7 +341,17 @@ impl Instrument {
         view.connection = connection;
         view.error = Some(error);
         view.state = None;
-        view.warnings.clear();
+        // The next instrument may be another one of the same model.
+        view.ratings = self.greeting().and_then(|greeting| greeting.ratings);
+        view.warnings = Vec::from_iter(self.contradiction(view.ratings));
+    }
+
+    fn greeting(&self) -> Option<Greeting> {
+        *self.greeting.lock().unwrap()
+    }
+
+    fn contradiction(&self, ratings: Option<Ratings>) -> Option<String> {
+        ratings?.contradiction(&self.config.limits)
     }
 }
 
@@ -390,6 +410,7 @@ impl Service {
                             ampere: limits.current.map(|l| l.0),
                             watt: limits.power.map(|l| l.0),
                         },
+                        ratings: None,
                         state: None,
                         warnings: Vec::new(),
                     }),
@@ -399,7 +420,7 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     switched_off: AtomicU64::new(0),
                     recorder: recorder.clone(),
-                    checks_values: AtomicBool::new(false),
+                    greeting: Mutex::default(),
                     checking: tokio::sync::Mutex::default(),
                     measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
                 };
@@ -504,6 +525,26 @@ impl Service {
         expected.wait(limit).await
     }
 
+    /// Waits until the driver has introduced itself. `None` if it has not.
+    async fn greeting(&self, instrument: &Instrument) -> Option<Greeting> {
+        let deadline = Instant::now() + CHECK_TIMEOUT;
+        loop {
+            let greeting = instrument.greeting();
+            let connecting = instrument.view().connection == Connection::Connecting;
+            if greeting.is_some() || !connecting || Instant::now() > deadline {
+                return greeting;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Ratings of an instrument, which need not be connected.
+    pub(crate) async fn ratings(&self, name: &str) -> Option<Ratings> {
+        let instrument = &self.instruments[name];
+        self.greeting(instrument).await;
+        instrument.view().ratings
+    }
+
     /// Lets the driver check set values without the instrument. Says for each
     /// why it is not valid. `None` if the driver cannot check them.
     ///
@@ -517,14 +558,8 @@ impl Service {
         values: &[driver::Values],
     ) -> Option<Vec<Option<String>>> {
         let instrument = &self.instruments[name];
-        // Right after the start, the driver has not yet said whether it can.
-        let deadline = Instant::now() + CHECK_TIMEOUT;
-        while !instrument.checks_values.load(Ordering::Relaxed) {
-            let connecting = instrument.view().connection == Connection::Connecting;
-            if !connecting || Instant::now() > deadline {
-                return None;
-            }
-            sleep(Duration::from_millis(10)).await;
+        if !self.greeting(instrument).await?.checks_values {
+            return None;
         }
         let run = async {
             let _one = instrument.checking.lock().await;
@@ -625,6 +660,7 @@ impl Service {
                 .to_string()
                 .into());
         };
+        let ratings = hello.ratings.map(Ratings::try_from).transpose();
         // @relation(ARCH-012, scope=line)
         let reason = if hello.protocol_version != pb::VERSION {
             Some(format!(
@@ -638,7 +674,7 @@ impl Service {
                 hello.instrument_class, instrument.config.class
             ))
         } else {
-            None
+            ratings.as_ref().err().cloned()
         };
         if let Some(reason) = reason {
             let reject = Request::Reject(pb::Reject {
@@ -649,9 +685,12 @@ impl Service {
             let _ = timeout(STOP_TIMEOUT, self.ended(instrument)).await;
             return Err(ConnectError::Rejected(reason));
         }
-        instrument
-            .checks_values
-            .store(hello.checks_values, Ordering::Relaxed);
+        let model = ratings.unwrap_or_default();
+        instrument.view.lock().unwrap().ratings = model;
+        *instrument.greeting.lock().unwrap() = Some(Greeting {
+            checks_values: hello.checks_values,
+            ratings: model,
+        });
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });
@@ -665,8 +704,12 @@ impl Service {
             Some(Answer::Failed(failed)) => return Err(failed.reason.into()),
             _ => return Err("the driver did not answer Connected".to_string().into()),
         };
+        // Trying again would not change the driver.
+        let actual = info.ratings.map(Ratings::try_from).transpose();
+        let actual = actual.map_err(ConnectError::Rejected)?;
         let mut view = instrument.view.lock().unwrap();
         view.connection = Connection::Connected;
+        view.ratings = actual.map(|actual| actual.or_model(model)).or(model);
         view.error = None;
         view.info = Some(Info {
             manufacturer: info.manufacturer,
@@ -1099,7 +1142,7 @@ impl Service {
 
     /// Sets voltage, current or both, if they are within the limits.
     ///
-    /// @relation(SAF-001, INS-016, scope=function)
+    /// @relation(SAF-001, INS-016, INS-019, scope=function)
     pub async fn set(
         &self,
         name: &str,
@@ -1165,6 +1208,12 @@ impl Service {
         let _command = instrument.commands.lock().await;
         self.may_change(instrument, user)?;
         let token = self.ready(instrument).await?;
+        // Now that it is connected, these are the ratings of the instrument.
+        let ratings = instrument.view().ratings;
+        if let Some(ratings) = &ratings {
+            ratings.check(volt, None).map_err(rejected)?;
+            ratings.check(None, ampere).map_err(rejected)?;
+        }
         let state = self.current(instrument, &token).await?;
         let (new_volt, new_ampere) = (
             volt.unwrap_or(state.set_volt),
@@ -1184,6 +1233,11 @@ impl Service {
             power
                 .check(Some(new_volt), Some(new_ampere))
                 .map_err(rejected)?;
+            if let Some(ratings) = &ratings {
+                ratings
+                    .check_power(new_volt, new_ampere)
+                    .map_err(rejected)?;
+            }
         }
         let set = Request::Set(pb::Set { volt, ampere });
         self.command_to(instrument, &token, set).await
@@ -1198,7 +1252,7 @@ impl Service {
 
     /// Switches on, if the set values on the instrument are within the limits.
     ///
-    /// @relation(SAF-001, SAF-003, INS-016, scope=function)
+    /// @relation(SAF-001, SAF-003, INS-016, INS-019, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
         let instrument = self.instrument(name)?;
         let switched_off = instrument.switched_off.load(Ordering::SeqCst);
@@ -1272,8 +1326,11 @@ impl Service {
         let token = self.ready(instrument).await?;
         let state = self.current(instrument, &token).await?;
         let limits = &instrument.config.limits;
+        let (volt, ampere) = (Some(state.set_volt), Some(state.set_ampere));
+        let ratings = instrument.view().ratings;
         limits
-            .check(Some(state.set_volt), Some(state.set_ampere))
+            .check(volt, ampere)
+            .and_then(|()| ratings.map_or(Ok(()), |ratings| ratings.check(volt, ampere)))
             .map_err(|reason| rejected(format!("the output stays off: {reason}")))?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let expected = self.expect(&token, id);

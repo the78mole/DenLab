@@ -221,12 +221,32 @@
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?Ohm\\s*$"
     },
+    "SimulatedRatings": {
+      "description": "Highest values of a simulated instrument. One that is not stated is unknown.",
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/Ampere"
+        },
+        "power": {
+          "$ref": "#/$defs/Watt"
+        },
+        "voltage": {
+          "$ref": "#/$defs/Volt"
+        }
+      },
+      "additionalProperties": false
+    },
     "Simulation": {
       "type": "object",
       "properties": {
         "load": {
           "description": "Resistance of the load at the output. No load if not stated.",
           "$ref": "#/$defs/Ohm"
+        },
+        "ratings": {
+          "description": "Ratings of the instrument. It accepts every value if not stated.",
+          "$ref": "#/$defs/SimulatedRatings"
         }
       },
       "additionalProperties": false
