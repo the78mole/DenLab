@@ -132,7 +132,7 @@ export function useSupply(instrument: Instrument) {
         ? "Fixed"
         : "Fixed or selected on the instrument"
       : volts.length > 0
-        ? `Only ${volts.map(brief).join(" or ")} V`
+        ? `Only ${volts.map((volt) => brief(volt)).join(" or ")} V`
         : "",
     ampereHint: ratings?.fixed_ampere ? "Fixed" : "",
     enterVolt: (volt: string | null) => change(() => ({ volt })),

@@ -2755,6 +2755,13 @@ fn function_generator_is_operated_with_single_commands() {
     let answer = lab.send("POST", address, &change);
     assert!(answer.contains("200 OK"), "{answer}");
 
+    // As many samples as possible, with as many digits as a browser sends.
+    let samples = vec![-0.012345678901234567; 100_000];
+    let long = json!({"shape": "samples", "hertz": 1, "peak_volt": 1, "samples": samples});
+    let answer = lab.send("POST", address, &long);
+    assert!(answer.contains("200 OK"), "{answer}");
+    lab.signal("free", ["2 V", "0 V"], &[]);
+
     // Only its own command fits to it.
     let error = lab.fails(4, &["set", "free", "--voltage", "1 V"]);
     assert!(error.contains("denlab generate free"), "{error}");

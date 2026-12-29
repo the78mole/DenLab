@@ -708,6 +708,10 @@ test("the signal of a function generator is set as a whole", async () => {
   const now = { ...SIGNAL, ...set, shape: "sine" } as const;
   send(generator(now));
   expect(field("Periods").value).toBe("3");
+  send(generator({ ...now, hertz: 13560125 }));
+  expect(field("Frequency in Hz").value).toBe("13560125");
+  expect(panel.textContent).toContain("13.560125 MHz");
+  send(generator(now));
   enter("Periods", "");
   await click("Set");
   expect(requests[1]![1]).toEqual({ ...set, periods: null, based_on: now });

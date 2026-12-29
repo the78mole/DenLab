@@ -13,7 +13,7 @@ use crate::setup::Limits;
 use crate::units::{Hertz, Ohm, Volt};
 
 /// Highest number of samples that the service passes on.
-const MAX_SAMPLES: usize = 100_000;
+pub const MAX_SAMPLES: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]

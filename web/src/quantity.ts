@@ -34,14 +34,17 @@ export function show(value: number | null | undefined, digits: number): string {
 }
 
 /** Set value or limit without needless digits. */
-export function brief(value: number | null): string {
+export function brief(value: number | null, digits = 6): string {
   if (value === null) return "–";
   // Instruments often calculate with 32 bit, which are 7 digits.
-  return String(Number(value.toPrecision(6)));
+  return String(Number(value.toPrecision(digits)));
 }
+
+/** Generators set a frequency much more exactly than a voltage. */
+export const FREQUENCY_DIGITS = 12;
 
 /** Frequency with a unit that keeps the number short, such as `2.5 MHz`. */
 export function frequency(hertz: number): string {
   const [factor, prefix] = hertz >= 1e6 ? [1e6, "M"] : hertz >= 1e3 ? [1e3, "k"] : [1, ""];
-  return `${brief(hertz / factor)} ${prefix}Hz`;
+  return `${brief(hertz / factor, FREQUENCY_DIGITS)} ${prefix}Hz`;
 }

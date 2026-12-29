@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,7 +29,7 @@ use crate::report;
 use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResults, Service, Views};
 use crate::session;
 use crate::setup::SetupFile;
-use crate::signal::Generate;
+use crate::signal::{Generate, MAX_SAMPLES};
 use crate::test_file::Test;
 use crate::test_store::{self, Changed, Stored};
 
@@ -567,7 +567,11 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
         .route("/api/v1/instruments/{name}/release", post(release))
-        .route("/api/v1/instruments/{name}/generate", post(generate))
+        // Every sample can have about 25 characters as JSON.
+        .route(
+            "/api/v1/instruments/{name}/generate",
+            post(generate).layer(DefaultBodyLimit::max(32 * MAX_SAMPLES)),
+        )
         .route("/api/v1/instruments/{name}/capture", post(capture));
     let router = match web {
         true => router.fallback(get(web_file)),

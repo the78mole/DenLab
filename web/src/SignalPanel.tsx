@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 
 import { Field, Head, Locked, Messages, OutputSwitch, StaysOn } from "./Panel";
-import { brief, frequency } from "./quantity";
+import { brief, frequency, FREQUENCY_DIGITS } from "./quantity";
 import type { Instrument, Shape, Signal } from "./service";
 import { describe, loadText, SHAPES, useGenerator } from "./signal";
 
@@ -162,6 +162,7 @@ export function SignalFields(props: {
     <>
       <Field
         label="Frequency"
+        digits={FREQUENCY_DIGITS}
         unit="Hz"
         entry={draft.hertz}
         current={known ? (signal?.hertz ?? null) : undefined}

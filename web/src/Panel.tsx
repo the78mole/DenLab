@@ -218,6 +218,8 @@ export function Locked({ instrument, output }: { instrument: Instrument; output:
 }
 
 export function Field(props: {
+  /** That the current value is shown with. */
+  digits?: number;
   label: string;
   unit: string;
   entry: string | null;
@@ -238,7 +240,7 @@ export function Field(props: {
           autoComplete="off"
           aria-label={unit ? `${label} in ${unit}` : label}
           aria-invalid={invalid}
-          value={entry ?? (current == null ? "" : brief(current))}
+          value={entry ?? (current == null ? "" : brief(current, props.digits))}
           placeholder={current === null ? "–" : undefined}
           disabled={fixed || current === undefined}
           onChange={(event) => props.onChange(event.target.value)}
@@ -252,7 +254,7 @@ export function Field(props: {
             ? `Not a value in ${unit}`
             : "Not a number above 0"
           : entry !== null && current !== undefined
-            ? `Now ${brief(current)} ${unit}`
+            ? `Now ${brief(current, props.digits)} ${unit}`
             : hint}
       </small>
     </label>
