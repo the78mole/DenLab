@@ -151,6 +151,15 @@ impl Instrument {
     /// Says what belongs to the outputs, but was stated for the instrument.
     fn check(&self) -> Result<(), String> {
         let simulation = &self.simulation;
+        if !self.class.has_output() {
+            // Somebody could take them for a protection of its inputs.
+            if self.limits.is_some() {
+                return Err("it has no output, so it cannot have limits".into());
+            }
+            if !self.outputs.is_empty() || !simulation.outputs.is_empty() {
+                return Err("it has no output, so it cannot have \"outputs\"".into());
+            }
+        }
         if !self.outputs.is_empty() && self.limits.is_some() {
             return Err("with \"outputs\", every output has \"limits\" of its own".into());
         }
@@ -209,6 +218,8 @@ pub enum Connection {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub enum Class {
     PowerSupply,
+    /// It only measures. The user operates it with `denlab capture`.
+    Oscilloscope,
 }
 
 impl Class {
@@ -216,6 +227,15 @@ impl Class {
     pub fn terminals(self) -> &'static [&'static str] {
         match self {
             Class::PowerSupply => &["+", "-"],
+            Class::Oscilloscope => &["CH1", "CH2", "CH3", "CH4", "GND"],
+        }
+    }
+
+    /// Whether DenLab has to switch it off.
+    pub fn has_output(self) -> bool {
+        match self {
+            Class::PowerSupply => true,
+            Class::Oscilloscope => false,
         }
     }
 }
@@ -250,7 +270,7 @@ pub enum BuiltIn {
 
 /// Limits of the output.
 // @relation(SAF-001, scope=line)
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct Limits {
     /// 60 V if not stated.
@@ -321,6 +341,21 @@ pub struct SimulatedRatings {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Watt")]
     pub power: Option<Watt>,
+    /// The only voltages that the output can have, instead of `voltage`. If it
+    /// has several fixed ones, the highest one is selected, but the instrument
+    /// does not say which.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub voltages: Vec<Volt>,
+    /// The voltage cannot be set by DenLab.
+    pub fixed_voltage: bool,
+    /// The current cannot be set by DenLab. It is limited to `current`.
+    pub fixed_current: bool,
+    /// The instrument does not measure this output.
+    pub not_measured: bool,
+    /// The instrument has no thresholds for OCP and OPP.
+    pub without_thresholds: bool,
+    /// The output is always on, because DenLab cannot switch it.
+    pub not_switchable: bool,
 }
 
 impl<'de> Deserialize<'de> for Driver {
@@ -628,10 +663,17 @@ impl serde::de::Visitor<'_> for Terminal<'_, '_> {
                     terminals.join(", ")
                 )));
             }
-            // The outputs of one instrument may be joined with each other.
-            let output = text.trim_end_matches(['+', '-']);
-            let own = instrument.class.terminals().iter();
-            let mut others = own.map(|t| format!("{output}{t}")).filter(|t| t != text);
+            // Several inputs may measure the same signal, and the outputs of one
+            // instrument may be joined with each other.
+            let (output, terminal) = match terminal.rsplit_once('.') {
+                Some((output, terminal)) => (format!("{owner}.{output}."), terminal),
+                None => (format!("{owner}."), terminal),
+            };
+            let class = instrument.class;
+            let shorts =
+                |t: &str| t != terminal && (class.has_output() || [t, terminal].contains(&"GND"));
+            let others = class.terminals().iter().filter(|t| shorts(t));
+            let mut others = others.map(|t| format!("{output}{t}"));
             if let Some(other) = others.find(|other| nets.used.get(other) == Some(&net)) {
                 return Err(E::custom(format!(
                     "the net \"{net}\" shorts {other} and {text}"
@@ -847,6 +889,11 @@ mod tests {
         }
         let error = read(&format!("{start}  x: [a.+, dut.X, a.-]\n")).unwrap_err();
         assert!(error.contains("shorts a.+ and a.-"), "{error}");
+        // Two inputs may measure the same signal, but not the ground.
+        let scope = "instruments: {s: {class: Oscilloscope, driver: simulated}}\nconnections:\n";
+        read(&format!("{scope}  x: [s.CH1, s.CH2, dut.X]\n")).unwrap();
+        let error = read(&format!("{scope}  x: [s.CH1, s.CH2, s.GND]\n")).unwrap_err();
+        assert!(error.contains("shorts s.CH1 and s.GND"), "{error}");
     }
 
     /// @relation(MOD-006, MOD-009, scope=function)
@@ -906,6 +953,9 @@ mod tests {
             "instruments: {supply: {class: PowerSupply, driver: other}}",
             "instruments: {supply: {class: PowerSupply, driver: []}}",
             "instruments: {supply: {class: PowerSupply}}",
+            "instruments: {scope: {class: Oscilloscope, driver: simulated, limits: {voltage: 60 V}}}",
+            "instruments: {scope: {class: Oscilloscope, driver: simulated}}\n\
+             connections: {signal: [scope.CH5, dut.OUT]}",
             "instruments: {a: {class: PowerSupply, driver: [x], connection: {port: p}}, \
              b: {class: PowerSupply, driver: [x], connection: {port: p}}}",
             "instruments: [",

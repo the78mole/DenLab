@@ -15,7 +15,7 @@ const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, SAF-014, SAF-015, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, SAF-018, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { name, info, limits, state } = instrument;
@@ -23,12 +23,18 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   const supply = useSupply(instrument);
   const { volt, ampere, busy, error, entered, valid } = supply;
 
-  const output = state ? (state.output_on ? "on" : "off") : "unknown";
+  const output = !supply.switchable
+    ? "may be on, DenLab cannot switch it"
+    : state
+      ? state.output_on
+        ? "on"
+        : "off"
+      : "unknown";
   const lit = [state?.regulation, state?.tripped].filter((lamp) => !!lamp);
   const lamps = [...LAMPS, ...lit.filter((lamp) => !LAMPS.includes(lamp!))];
 
   return (
-    <section className="panel" data-output={output} aria-labelledby={title}>
+    <section className="panel" data-output={supply.switchable ? output : "on"} aria-labelledby={title}>
       <header>
         <h2 id={title}>{name}</h2>
         <p>
@@ -94,6 +100,8 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           entry={volt}
           current={state?.set_volt}
           invalid={supply.voltInvalid}
+          fixed={supply.voltFixed}
+          hint={supply.voltHint}
           onChange={supply.enterVolt}
         />
         <Field
@@ -102,6 +110,8 @@ export function Panel({ instrument }: { instrument: Instrument }) {
           entry={ampere}
           current={state?.set_ampere}
           invalid={supply.ampereInvalid}
+          fixed={supply.ampereFixed}
+          hint={supply.ampereHint}
           onChange={supply.enterAmpere}
         />
         <button disabled={busy || !entered || !state || !valid}>Set</button>
@@ -119,26 +129,30 @@ export function Panel({ instrument }: { instrument: Instrument }) {
       )}
 
       <div className="output">
-        <p>
+        <p className={supply.switchable ? undefined : "wide"}>
           Output <strong>{output}</strong>
         </p>
-        <button
-          type="button"
-          className="on"
-          disabled={!supply.canSwitchOn}
-          title={entered ? "Set or discard the entered values first" : undefined}
-          onClick={supply.on}
-        >
-          On
-        </button>
-        {/* Always possible, also while another command is still running. */}
-        <button
-          type="button"
-          className="off"
-          onClick={supply.off}
-        >
-          Off
-        </button>
+        {supply.switchable && (
+          <>
+          <button
+            type="button"
+            className="on"
+            disabled={!supply.canSwitchOn}
+            title={entered ? "Set or discard the entered values first" : undefined}
+            onClick={supply.on}
+          >
+            On
+          </button>
+          {/* Always possible, also while another command is still running. */}
+          <button
+            type="button"
+            className="off"
+            onClick={supply.off}
+          >
+            Off
+          </button>
+          </>
+        )}
       </div>
 
       {state?.controls_locked && (
@@ -168,9 +182,12 @@ export function Field(props: {
   entry: string | null;
   current: number | null | undefined;
   invalid: boolean;
+  /** DenLab cannot set it. */
+  fixed: boolean;
+  hint: string;
   onChange: (entry: string | null) => void;
 }) {
-  const { label, unit, entry, current, invalid } = props;
+  const { label, unit, entry, current, invalid, fixed, hint } = props;
   return (
     <label className="field" data-entered={entry !== null}>
       {label}
@@ -182,7 +199,7 @@ export function Field(props: {
           aria-invalid={invalid}
           value={entry ?? (current == null ? "" : brief(current))}
           placeholder={current === null ? "–" : undefined}
-          disabled={current === undefined}
+          disabled={fixed || current === undefined}
           onChange={(event) => props.onChange(event.target.value)}
           onKeyDown={(event) => event.key === "Escape" && props.onChange(null)}
         />
@@ -193,7 +210,7 @@ export function Field(props: {
           ? `Not a value in ${unit}`
           : entry !== null && current !== undefined
             ? `Now ${brief(current)} ${unit}`
-            : ""}
+            : hint}
       </small>
     </label>
   );

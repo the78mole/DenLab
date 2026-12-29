@@ -90,9 +90,18 @@
     },
     "Class": {
       "description": "Kind of an instrument. It determines what DenLab can do with it.",
-      "type": "string",
-      "enum": [
-        "PowerSupply"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "PowerSupply"
+          ]
+        },
+        {
+          "description": "It only measures. The user operates it with `denlab capture`.",
+          "type": "string",
+          "const": "Oscilloscope"
+        }
       ]
     },
     "Connection": {
@@ -265,11 +274,43 @@
         "current": {
           "$ref": "#/$defs/Ampere"
         },
+        "fixed_current": {
+          "description": "The current cannot be set by DenLab. It is limited to `current`.",
+          "type": "boolean",
+          "default": false
+        },
+        "fixed_voltage": {
+          "description": "The voltage cannot be set by DenLab.",
+          "type": "boolean",
+          "default": false
+        },
+        "not_measured": {
+          "description": "The instrument does not measure this output.",
+          "type": "boolean",
+          "default": false
+        },
+        "not_switchable": {
+          "description": "The output is always on, because DenLab cannot switch it.",
+          "type": "boolean",
+          "default": false
+        },
         "power": {
           "$ref": "#/$defs/Watt"
         },
         "voltage": {
           "$ref": "#/$defs/Volt"
+        },
+        "voltages": {
+          "description": "The only voltages that the output can have, instead of `voltage`. If it\nhas several fixed ones, the highest one is selected, but the instrument\ndoes not say which.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Volt"
+          }
+        },
+        "without_thresholds": {
+          "description": "The instrument has no thresholds for OCP and OPP.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

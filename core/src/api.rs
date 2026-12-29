@@ -22,10 +22,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
+use crate::capture::{Capture, Waveforms};
 use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
-use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service, Views};
+use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResults, Service, Views};
 use crate::session;
 use crate::setup::SetupFile;
 use crate::test_file::Test;
@@ -85,11 +86,6 @@ pub struct SetValues {
     pub volt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ampere: Option<f64>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct OffResults {
-    pub outputs: Vec<OffResult>,
 }
 
 #[derive(Clone)]
@@ -192,19 +188,29 @@ async fn release(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
         .map(Json)
 }
 
+/// @relation(INS-025, scope=function)
+async fn capture(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    Json(settings): Json<Capture>,
+) -> Result<Json<Waveforms>, Error> {
+    complete(async move { app.service.capture(&name, &settings).await })
+        .await
+        .map(Json)
+}
+
 async fn all_off(State(app): State<App>) -> Json<OffResults> {
-    let outputs = complete(async move { app.service.all_outputs_off().await }).await;
-    Json(OffResults { outputs })
+    Json(complete(async move { app.service.all_outputs_off().await }).await)
 }
 
 async fn stop(State(app): State<App>) -> Json<OffResults> {
-    let outputs = complete(async move {
-        let outputs = app.service.stop().await;
+    let results = complete(async move {
+        let results = app.service.stop().await;
         app.stop.send_replace(true);
-        outputs
+        results
     })
     .await;
-    Json(OffResults { outputs })
+    Json(results)
 }
 
 async fn start_recording(State(app): State<App>) -> Result<Json<Running>, Error> {
@@ -548,7 +554,8 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/instruments/{name}/set", post(set))
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
-        .route("/api/v1/instruments/{name}/release", post(release));
+        .route("/api/v1/instruments/{name}/release", post(release))
+        .route("/api/v1/instruments/{name}/capture", post(capture));
     let router = match web {
         true => router.fallback(get(web_file)),
         false => router,
@@ -642,10 +649,10 @@ pub async fn serve(
             service.stop().await
         }
     };
-    for output in off.iter().filter(|output| !output.off) {
+    for output in off.outputs.iter().filter(|output| !output.off) {
         eprintln!("{}: {}", output.name, output.detail);
     }
     // Answers to requests that are still running.
     let _ = tokio::time::timeout(Duration::from_millis(100), &mut server).await;
-    Ok(off.iter().all(|output| output.off))
+    Ok(off.outputs.iter().all(|output| output.off))
 }

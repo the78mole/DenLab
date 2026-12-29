@@ -71,7 +71,7 @@ export function Bench(props: {
   const names = instruments.map(({ name }) => name).join(" ");
   // Values change ten times per second, the arrangement does not.
   const plan = useMemo(
-    () => layout(names.split(" ").map((name) => ({ name })), setup),
+    () => layout(names.split(" ").filter(Boolean).map((name) => ({ name })), setup),
     [names, setup],
   );
   const part = (name: string) => instruments.find((i) => i.name === name)!;
@@ -284,31 +284,35 @@ function Device({ data }: NodeProps<DeviceNode>) {
           </p>
           <strong data-tripped={!state || !!state.tripped}>{status}</strong>
         </div>
-        <div className="switch" role="group" aria-label="Output">
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === true}
-            disabled={!supply.canSwitchOn && !state?.output_on}
-            title={
-              supply.entered
-                ? "Set or discard the entered values first"
-                : undefined
-            }
-            // Pressing the lit button again must not do anything.
-            onClick={() => supply.canSwitchOn && supply.on()}
-          >
-            On
-          </button>
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === false}
-            onClick={supply.off}
-          >
-            Off
-          </button>
-        </div>
+        {supply.switchable ? (
+          <div className="switch" role="group" aria-label="Output">
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === true}
+              disabled={!supply.canSwitchOn && !state?.output_on}
+              title={
+                supply.entered
+                  ? "Set or discard the entered values first"
+                  : undefined
+              }
+              // Pressing the lit button again must not do anything.
+              onClick={() => supply.canSwitchOn && supply.on()}
+            >
+              On
+            </button>
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === false}
+              onClick={supply.off}
+            >
+              Off
+            </button>
+          </div>
+        ) : (
+          <p className="always">May be on, cannot be switched</p>
+        )}
         <form className="nodrag" onSubmit={supply.set}>
           <Field
             label="Voltage"
@@ -316,6 +320,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.volt}
             current={state?.set_volt}
             invalid={supply.voltInvalid}
+            fixed={supply.voltFixed}
+            hint={supply.voltHint}
             onChange={supply.enterVolt}
           />
           <Field
@@ -324,6 +330,8 @@ function Device({ data }: NodeProps<DeviceNode>) {
             entry={supply.ampere}
             current={state?.set_ampere}
             invalid={supply.ampereInvalid}
+            fixed={supply.ampereFixed}
+            hint={supply.ampereHint}
             onChange={supply.enterAmpere}
           />
           <button

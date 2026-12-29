@@ -30,6 +30,7 @@ message ToDriver {
     SwitchOff switch_off = 23;
     Release release = 24;
     Simulate simulate = 25;
+    Capture capture = 26;
   }
 }
 
@@ -45,14 +46,17 @@ message ToService {
     Connected connected = 11;
     Failed failed = 12;
     PowerSupplyState power_supply = 20;
+    OscilloscopeState oscilloscope = 21;
+    Waveforms waveforms = 22;
     PowerSupplyStates power_supplies = 23;
   }
 }
 
 // First message of a driver.
 message Hello {
-  // 2 if the outputs have names, otherwise 1. A service that only knows version
-  // 1 then rejects the driver, instead of ignoring the names.
+  // 3 if DenLab cannot switch one of the outputs, otherwise 2 if the outputs
+  // have names, otherwise 1. A service that does not know this version then
+  // rejects the driver, instead of ignoring what it does not know.
   uint32 protocol_version = 1;
   // Name of the instrument class, such as "PowerSupply".
   string instrument_class = 2;
@@ -86,6 +90,24 @@ message Ratings {
   // lowering the voltage. Set values may then allow more. Switching off
   // because of too much power does not count.
   bool limits_power = 5;
+  // The only voltages that the output can have, such as 3.3 V and 5 V
+  // (INS-018). They replace min_volt and max_volt.
+  repeated double volts = 6;
+  // DenLab cannot set the voltage or the current. The current is then limited
+  // to max_ampere. Set is not sent for such a value.
+  bool fixed_volt = 7;
+  bool fixed_ampere = 8;
+  // The instrument does not measure the voltage or the current.
+  bool unmeasured_volt = 9;
+  bool unmeasured_ampere = 10;
+  // The instrument switches the output off by itself above the threshold for
+  // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
+  bool has_ocp = 11;
+  bool has_opp = 12;
+  // DenLab cannot switch the output, so it may always be on (SAF-018). The
+  // driver leaves it out when it switches off. Only with protocol version 3, and
+  // it must already be stated in Hello.
+  bool unswitchable = 13;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -112,7 +134,9 @@ message Connected {
   // The output stays on if the driver loses the connection (SAF-015).
   bool output_stays_on = 4;
   // Ratings of this instrument, if they differ from those in Hello. A value
-  // that is missing here is as in Hello.
+  // that is missing here is as in Hello. So are the fields fixed_ and
+  // unmeasured_ if they are false. The other ones that are true or false always
+  // apply as stated here.
   Ratings ratings = 5;
   // The same for outputs with names. Only outputs of Hello can be here.
   repeated Output outputs = 6;
@@ -125,11 +149,11 @@ message Failed {
   bool connection_lost = 2;
 }
 
-// The requests below are those of the class PowerSupply. The driver answers
-// each of them with PowerSupplyState, read from the instrument after the
-// request was carried out, or with Failed. If the outputs have names, it answers
-// with PowerSupplyStates instead, and `output` in a request is one of the names.
-// Otherwise `output` is empty.
+// The requests below, up to Simulate, are those of the class PowerSupply. The
+// driver answers each of them with PowerSupplyState, read from the instrument
+// after the request was carried out, or with Failed. If the outputs have names,
+// it answers with PowerSupplyStates instead, and `output` in a request is one of
+// the names. Otherwise `output` is empty.
 
 message Read {}
 
@@ -142,7 +166,9 @@ message Set {
 
 message SwitchOn {
   // The set values that the service has checked against the limits. The driver
-  // must not switch on if the instrument has other ones (INS-016).
+  // must not switch on if the instrument has other ones (INS-016). "Not a
+  // number" for a value that DenLab cannot set and that the driver may not have
+  // reported: the driver does not compare it.
   double set_volt = 1;
   double set_ampere = 2;
   // Thresholds for OVP, OCP and OPP. The driver sets them before it switches
@@ -157,8 +183,8 @@ message SwitchOn {
 // Has priority: the driver answers all requests that are still waiting with
 // Failed and then switches off.
 message SwitchOff {
-  // Empty: all outputs of the instrument, also those that the setup does not
-  // use (SAF-016). With a name, only this output. Then only the requests Set
+  // Empty: all outputs of the instrument that can be switched, also those that
+  // the setup does not use (SAF-016). With a name, only this output. Then only the requests Set
   // and SwitchOn for the same output are answered with Failed.
   string output = 1;
 }
@@ -176,9 +202,12 @@ message Simulate {
 
 message PowerSupplyState {
   bool output_on = 1;
-  // Read from the instrument. If it cannot tell them, the values set last.
+  // Read from the instrument. If it cannot tell them, the values set last. "Not
+  // a number" if DenLab cannot set the value and the instrument does not tell it,
+  // for example which voltage a switch on it selects.
   double set_volt = 2;
   double set_ampere = 3;
+  // "Not a number" if the instrument does not measure it.
   double volt = 4;
   double ampere = 5;
   Regulation regulation = 6;
@@ -205,4 +234,53 @@ enum Protection {
   PROTECTION_OVER_POWER = 3;
   PROTECTION_OVER_TEMPERATURE = 4;
   PROTECTION_OTHER = 5;
+}
+
+// The class Oscilloscope only gets Read and Capture. It has no output, so there
+// is nothing to switch off. The driver answers Read with OscilloscopeState,
+// Capture with Waveforms, or both with Failed.
+
+// The instrument answers.
+message OscilloscopeState {}
+
+// Captures all given channels at the same time (INS-025). The driver refuses
+// settings that the instrument does not have, instead of choosing others. It
+// may take the timeout of the trigger and 6 seconds more to answer. The service
+// does not send Read meanwhile.
+message Capture {
+  repeated CaptureChannel channels = 1;
+  double second_per_div = 2;
+  // Without it, the capture starts at once.
+  optional Trigger trigger = 3;
+}
+
+message CaptureChannel {
+  // As on the instrument, the first one is 1.
+  uint32 number = 1;
+  double volt_per_div = 2;
+}
+
+// Starts the capture when the signal crosses a level. The driver answers Failed
+// if that does not happen in time.
+message Trigger {
+  uint32 channel = 1;
+  double volt = 2;
+  // On the falling edge instead of the rising one.
+  bool falling = 3;
+  double timeout_second = 4;
+}
+
+message Waveforms {
+  double sample_interval_second = 1;
+  // One for every channel of the request, all with the same number of samples.
+  repeated Waveform waveforms = 2;
+  // Index of the sample at which the trigger fired.
+  optional uint32 trigger_sample = 3;
+}
+
+message Waveform {
+  uint32 channel = 1;
+  repeated float volt = 2;
+  // The signal was outside the range of the instrument.
+  bool clipped = 3;
 }

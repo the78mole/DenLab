@@ -1,6 +1,6 @@
 //! What an instrument can do, as its driver states it.
 //!
-//! @relation(INS-019, scope=file)
+//! @relation(INS-018, INS-019, scope=file)
 
 use std::fmt;
 
@@ -11,7 +11,7 @@ use crate::setup::Limits;
 use crate::units::{Ampere, Volt, Watt};
 
 /// Ratings of an output. `None` means unknown, so nothing is rejected for it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ratings {
     pub min_volt: Option<f64>,
     pub max_volt: Option<f64>,
@@ -19,6 +19,31 @@ pub struct Ratings {
     pub max_watt: Option<f64>,
     /// The instrument itself keeps the power below `max_watt`.
     pub limits_power: bool,
+    /// The only voltages that the output can have, the lowest one first. Empty:
+    /// every one between `min_volt` and `max_volt`.
+    #[serde(default)]
+    pub volts: Vec<f64>,
+    /// DenLab cannot set the voltage.
+    #[serde(default)]
+    pub fixed_volt: bool,
+    /// DenLab cannot set the current, which is limited to `max_ampere`.
+    #[serde(default)]
+    pub fixed_ampere: bool,
+    /// The instrument does not measure the voltage.
+    #[serde(default)]
+    pub unmeasured_volt: bool,
+    #[serde(default)]
+    pub unmeasured_ampere: bool,
+    /// The instrument switches off above a current that DenLab can set.
+    #[serde(default)]
+    pub has_ocp: bool,
+    #[serde(default)]
+    pub has_opp: bool,
+    /// DenLab cannot switch the output, so it may always be on.
+    ///
+    /// @relation(SAF-018, scope=line)
+    #[serde(default)]
+    pub unswitchable: bool,
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -28,21 +53,34 @@ impl TryFrom<pb::Ratings> for Ratings {
     /// would let every set value pass.
     fn try_from(ratings: pb::Ratings) -> Result<Self, String> {
         let pb::Ratings {
-            min_volt,
-            max_volt,
+            mut min_volt,
+            mut max_volt,
             max_ampere,
             max_watt,
             limits_power,
+            mut volts,
+            fixed_volt,
+            fixed_ampere,
+            unmeasured_volt,
+            unmeasured_ampere,
+            has_ocp,
+            has_opp,
+            unswitchable,
         } = ratings;
-        for (name, value) in [
+        let single = volts.iter().map(|volt| ("volts", Some(*volt)));
+        for (name, value) in single.chain([
             ("min_volt", min_volt),
             ("max_volt", max_volt),
             ("max_ampere", max_ampere),
             ("max_watt", max_watt),
-        ] {
+        ]) {
             if let Some(value) = value.filter(|value| !value.is_finite() || *value < 0.0) {
                 return Err(format!("the driver states {value} as rating {name}"));
             }
+        }
+        volts.sort_by(f64::total_cmp);
+        if let [lowest, ..] = volts[..] {
+            (min_volt, max_volt) = (Some(lowest), volts.last().copied());
         }
         if let (Some(min), Some(max)) = (min_volt, max_volt) {
             if min > max {
@@ -57,6 +95,14 @@ impl TryFrom<pb::Ratings> for Ratings {
             max_ampere,
             max_watt,
             limits_power,
+            volts,
+            fixed_volt,
+            fixed_ampere,
+            unmeasured_volt,
+            unmeasured_ampere,
+            has_ocp,
+            has_opp,
+            unswitchable,
         })
     }
 }
@@ -64,7 +110,7 @@ impl TryFrom<pb::Ratings> for Ratings {
 impl Ratings {
     /// Ratings of an instrument that has stated these. What it did not state is
     /// as for its model.
-    pub fn or_model(self, model: Option<Self>) -> Self {
+    pub fn or_model(self, model: Option<&Self>) -> Self {
         let Some(model) = model else { return self };
         Self {
             min_volt: self.min_volt.or(model.min_volt),
@@ -72,11 +118,28 @@ impl Ratings {
             max_ampere: self.max_ampere.or(model.max_ampere),
             max_watt: self.max_watt.or(model.max_watt),
             limits_power: self.limits_power,
+            volts: match self.volts.is_empty() {
+                true => model.volts.clone(),
+                false => self.volts,
+            },
+            fixed_volt: self.fixed_volt || model.fixed_volt,
+            fixed_ampere: self.fixed_ampere || model.fixed_ampere,
+            unmeasured_volt: self.unmeasured_volt || model.unmeasured_volt,
+            unmeasured_ampere: self.unmeasured_ampere || model.unmeasured_ampere,
+            has_ocp: self.has_ocp,
+            has_opp: self.has_opp,
+            unswitchable: self.unswitchable || model.unswitchable,
         }
     }
 
     /// Checks set values, and the power if both are given.
     pub fn check(&self, volt: Option<f64>, ampere: Option<f64>) -> Result<(), String> {
+        if let Some(volt) = volt.filter(|_| !self.volts.is_empty()) {
+            if !self.volts.iter().any(|possible| same(*possible, volt)) {
+                let possible = self.voltages();
+                return Err(format!("{} is not possible, only {possible}", Volt(volt)));
+            }
+        }
         if let (Some(volt), Some(min)) = (volt, self.min_volt) {
             if above(min, volt) {
                 let (volt, min) = (Volt(volt), Volt(min));
@@ -87,6 +150,18 @@ impl Ratings {
             if above(volt, max) {
                 let (volt, max) = (Volt(volt), Volt(max));
                 return Err(format!("{volt} is more than the {max} of the instrument"));
+            }
+        }
+        if let Some(ampere) = ampere.filter(|_| self.fixed_ampere) {
+            match self.max_ampere {
+                Some(fixed) if same(fixed, ampere) => {}
+                Some(fixed) => {
+                    let (ampere, fixed) = (Ampere(ampere), Ampere(fixed));
+                    return Err(format!(
+                        "{ampere} is not possible, the current is fixed at {fixed}"
+                    ));
+                }
+                None => return Err("the current of this output cannot be set".into()),
             }
         }
         if let (Some(ampere), Some(max)) = (ampere, self.max_ampere) {
@@ -104,6 +179,8 @@ impl Ratings {
     /// Checks the highest power that the set values allow.
     pub fn check_power(&self, volt: f64, ampere: f64) -> Result<(), String> {
         match self.max_watt {
+            // Nobody can set such an output to more than it can do.
+            _ if self.fixed_volt && self.fixed_ampere => Ok(()),
             Some(max) if !self.limits_power && above(volt * ampere, max) => Err(format!(
                 "{} and {} allow {}, which is more than the {} of the instrument",
                 Volt(volt),
@@ -113,6 +190,12 @@ impl Ratings {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// Such as "3.3 V or 5 V".
+    fn voltages(&self) -> String {
+        let voltages = self.volts.iter().map(|volt| Volt(*volt).to_string());
+        Vec::from_iter(voltages).join(" or ")
     }
 
     /// Why no set value can be valid with these limits in the setup.
@@ -130,12 +213,22 @@ impl Ratings {
 impl fmt::Display for Ratings {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let voltage = match (self.min_volt, self.max_volt) {
+            _ if !self.volts.is_empty() => Some(self.voltages()),
             (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
             (Some(min), None) => Some(format!("from {}", Volt(min))),
             (None, Some(max)) => Some(format!("up to {}", Volt(max))),
             (None, None) => None,
         };
+        let or_unknown = |value: Option<String>, what, fixed| match fixed {
+            true => Some(format!(
+                "{} (fixed)",
+                value.unwrap_or(format!("{what} unknown"))
+            )),
+            false => value,
+        };
+        let voltage = or_unknown(voltage, "voltage", self.fixed_volt);
         let current = self.max_ampere.map(|max| Ampere(max).to_string());
+        let current = or_unknown(current, "current", self.fixed_ampere);
         let power = self.max_watt.map(|max| Watt(max).to_string());
         let known: Vec<_> = [voltage, current, power].into_iter().flatten().collect();
         match known.is_empty() {
@@ -151,6 +244,11 @@ pub(crate) fn above(value: f64, limit: f64) -> bool {
     value.is_nan() || value > limit * (1.0 + 1e-6)
 }
 
+/// Whether two values are the same, apart from the exactness of 32 bit.
+pub(crate) fn same(a: f64, b: f64) -> bool {
+    !above(a, b) && !above(b, a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +259,14 @@ mod tests {
         max_ampere: Some(5.0),
         max_watt: Some(100.0),
         limits_power: false,
+        volts: Vec::new(),
+        fixed_volt: false,
+        fixed_ampere: false,
+        unmeasured_volt: false,
+        unmeasured_ampere: false,
+        has_ocp: false,
+        has_opp: false,
+        unswitchable: false,
     };
 
     #[test]
@@ -214,8 +320,61 @@ mod tests {
             max_volt: Some(4.0),
             ..Default::default()
         };
-        let actual = Ratings::try_from(stated).unwrap().or_model(model);
+        let actual = Ratings::try_from(stated).unwrap().or_model(model.as_ref());
         assert_eq!(actual.to_string(), "2 V to 4 V, 5 A, 100 W");
+    }
+
+    /// @relation(INS-018, scope=function)
+    #[test]
+    fn only_the_stated_voltages_are_possible() {
+        let volts = vec![5.0, 3.3];
+        let ratings = Ratings::try_from(pb::Ratings { volts, ..KNOWN }).unwrap();
+        assert_eq!(ratings.to_string(), "3.3 V or 5 V, 5 A, 100 W");
+        assert_eq!(ratings.check(Some(f64::from(3.3_f32)), None), Ok(()));
+        for volt in [0.0, 3.2, 4.0, 5.1, f64::NAN] {
+            assert!(ratings.check(Some(volt), None).is_err(), "{volt}");
+        }
+        for wrong in [f64::NAN, -5.0] {
+            let volts = vec![3.3, wrong];
+            assert!(Ratings::try_from(pb::Ratings { volts, ..KNOWN }).is_err());
+        }
+    }
+
+    /// @relation(INS-018, scope=function)
+    #[test]
+    fn fixed_current_cannot_be_set() {
+        let fixed = |max_ampere| pb::Ratings {
+            max_ampere,
+            fixed_ampere: true,
+            ..KNOWN
+        };
+        let ratings = Ratings::try_from(fixed(Some(3.0))).unwrap();
+        assert_eq!(ratings.to_string(), "2 V to 30 V, 3 A (fixed), 100 W");
+        assert_eq!(ratings.check(Some(5.0), Some(3.0)), Ok(()));
+        assert!(ratings.check(None, Some(1.0)).is_err());
+        let unknown = Ratings::try_from(fixed(None)).unwrap();
+        assert!(unknown.check(None, Some(1.0)).is_err());
+        assert_eq!(unknown.check(Some(5.0), None), Ok(()));
+    }
+
+    /// Forgetting to repeat it must not make a value settable.
+    #[test]
+    fn what_the_model_cannot_do_stays() {
+        let model = Ratings {
+            volts: vec![5.0],
+            fixed_volt: true,
+            unmeasured_ampere: true,
+            has_ocp: true,
+            ..Default::default()
+        };
+        let actual = Ratings::default().or_model(Some(&model));
+        assert_eq!(
+            actual,
+            Ratings {
+                has_ocp: false,
+                ..model
+            }
+        );
     }
 
     #[test]

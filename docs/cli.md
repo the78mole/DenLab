@@ -31,6 +31,7 @@ denlab stop
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
 | `denlab all-off` | switches off all outputs of all instruments in the setup |
+| `denlab capture NAME --channel 1 --time "500 us"` | [captures signals](#oscilloscope) with an oscilloscope |
 | `denlab release NAME` | unlocks the controls on the instrument |
 | `denlab record start`, `denlab record stop` | starts and ends a [recording](#recordings) of all instruments |
 | `denlab record list` | shows all recordings |
@@ -117,6 +118,31 @@ While a test is running, also one from the command line, every view shows it wit
 **Stop test**. Its result stays until it is closed:
 
 ![Result of a test in a simulation above the test bench](images/test-result.png)
+
+## Oscilloscope
+
+An instrument of the class `Oscilloscope` captures signals:
+
+```sh
+denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger "1.5 V" -o capture.csv
+```
+
+- `--channel` can be stated several times. The scale is the voltage per
+  division, 1 V if not stated. `--time` is the time per division. The driver
+  rejects values that the instrument does not have.
+- With `--trigger`, the capture starts when the signal crosses this level on the
+  rising edge, or on the falling one with `--falling`. `--trigger-channel`
+  chooses another channel than the first one. Without a trigger within 2 s, or
+  within `--timeout` up to 10 s, the command fails.
+- `-o` writes all samples as CSV, or as JSON if the name ends with `.json`. In
+  CSV, the time counts from the trigger. An existing file is not overwritten.
+- If a signal is outside the range, there is a warning, and `clipped` in JSON.
+- The voltages are those at the input of the oscilloscope. With a 10:1 probe,
+  multiply them by 10.
+
+A capture changes no output and is also possible while a test is running. It is
+not part of a [recording](#recordings) yet, and the web UI only shows whether the
+oscilloscope is connected.
 
 ## Recordings
 
@@ -209,7 +235,8 @@ connections:        # nets by name, each joins two or more terminals
   ground: [supply.-, dut.GND]
 ```
 
-A power supply has the terminals `+` and `-`. The names of the terminals of the
+A power supply has the terminals `+` and `-`, an oscilloscope `CH1` to `CH4` and
+`GND`. The test bench does not draw an oscilloscope yet. The names of the terminals of the
 test adapter and of the device under test are free. The test adapter only passes
 signals on: its terminals in a net are joined. A terminal belongs to one net
 only.
@@ -246,6 +273,39 @@ The driver determines the names. If the setup does not fit, the state of the
 instrument shows the names that are possible. In commands, tests and recordings,
 and in the web UI, an output is called `supply.ch1`.
 
+Some outputs have a fixed voltage or only certain ones, and some are not
+measured. The driver states this. DenLab then rejects every other voltage, also
+in a test, and shows the measurements as unknown. A test must state the fixed
+values, so it cannot use an output that does not tell its selected voltage. DenLab does not switch on an output that can exceed its limit: if a
+switch on the instrument selects the voltage and the instrument does not tell
+which one, the highest one counts. A fixed current must be within the limit,
+unless the instrument has OCP. An unknown one counts as above the limit. The same
+applies to the power. The simulation can do this too:
+
+```yaml
+    simulation:
+      outputs:
+        logic:
+          ratings:
+            voltages: [3.3 V, 5 V]    # only these, instead of voltage
+            current: 3 A
+            fixed_voltage: true       # selected on the instrument
+            fixed_current: true       # always limited to 3 A
+            not_measured: true
+            without_thresholds: true  # neither OCP nor OPP
+```
+
+![Test bench with a power supply that has an adjustable output, a fixed one that is not measured, and one with two possible voltages](images/fixed-voltage.png)
+
+An output that DenLab cannot switch may always be on, and DenLab shows it like
+that. It cannot be used in a test. `denlab all-off` and `denlab stop` list it
+separately (`not_switchable` in JSON), and the exit code is only about the other
+outputs. If its fixed values can exceed its limits, there is a warning as long as
+the setup is loaded. Provide a switch in hardware for it. In the simulation, it
+is `not_switchable: true` in the ratings.
+
+![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the
@@ -253,6 +313,19 @@ instrument, also those that the setup does not name. The same happens in
 [every case of doubt](#what-the-service-does-by-itself), for example when a test
 is aborted or the driver does not confirm that a single output is off.
 `release` always unlocks the controls of the whole instrument.
+
+#### Oscilloscope in the setup
+
+An oscilloscope has no output, so it cannot have limits. The simulated one sees
+a square wave of 0 V to 2 V, with 1 kHz on channel 1, 2 kHz on channel 2 and so
+on:
+
+```yaml
+instruments:
+  scope:
+    class: Oscilloscope
+    driver: simulated   # or a command, see drivers/hantek-6254bc
+```
 
 #### Real instruments
 
@@ -407,6 +480,7 @@ and watts.
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
+| `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` also with `falling` and `timeout_second` |
 | `GET /api/v1/recordings` | all recordings and the one that is running |
 | `POST /api/v1/recordings/start`, `/stop` | like the commands |
 | `GET /api/v1/recordings/ID/csv`, `/json` | one recording as a file |

@@ -1,5 +1,6 @@
 //! What every driver in Rust has in common: the driver protocol, the sign of
-//! life and the switch-off function. A driver only implements [`PowerSupply`].
+//! life and the switch-off function. A driver only implements [`PowerSupply`] or
+//! [`Oscilloscope`].
 //! `docs/driver-protocol.md` describes the same for other languages.
 //!
 //! @relation(ARCH-008, ARCH-009, SAF-009, scope=file)
@@ -156,8 +157,8 @@ pub trait PowerSupplies: Sized + Send + 'static {
         watt: Option<f64>,
     ) -> Outcome<()>;
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
-    /// Switches off all outputs, also those that the setup does not use. If one
-    /// fails, it must still try the others.
+    /// Switches off all outputs that can be switched, also those that the setup
+    /// does not use. If one fails, it must still try the others.
     ///
     /// @relation(SAF-016, scope=function)
     fn switch_all_off(&mut self) -> Outcome<()>;
@@ -169,7 +170,10 @@ pub trait PowerSupplies: Sized + Send + 'static {
 }
 
 /// An instrument with one output, which has no name.
-struct Single<T>(T);
+struct Single<T> {
+    device: T,
+    unswitchable: bool,
+}
 
 impl<T: PowerSupply> PowerSupplies for Single<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
@@ -187,13 +191,18 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         T::RESOLUTION
     }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
-        T::connect(config).map(|(device, info)| (Self(device), info))
+        let unswitchable = T::ratings(config).is_some_and(|ratings| ratings.unswitchable);
+        let single = |device| Self {
+            device,
+            unswitchable,
+        };
+        T::connect(config).map(|(device, info)| (single(device), info))
     }
     fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>> {
-        Ok(vec![self.0.read()?])
+        Ok(vec![self.device.read()?])
     }
     fn set(&mut self, _output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()> {
-        self.0.set(volt, ampere)
+        self.device.set(volt, ampere)
     }
     fn set_protection(
         &mut self,
@@ -202,19 +211,128 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()> {
-        self.0.set_protection(volt, ampere, watt)
+        self.device.set_protection(volt, ampere, watt)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
-        self.0.switch(on)
+        self.device.switch(on)
     }
     fn switch_all_off(&mut self) -> Outcome<()> {
-        self.0.switch(false)
+        match self.unswitchable {
+            true => Ok(()),
+            false => self.device.switch(false),
+        }
     }
     fn release(&mut self) -> Outcome<()> {
-        self.0.release()
+        self.device.release()
     }
     fn simulate(&mut self, _output: &str, load_ohm: Option<f64>) -> Outcome<()> {
-        self.0.simulate(load_ohm)
+        self.device.simulate(load_ohm)
+    }
+}
+
+/// Driver for an oscilloscope. It has no output that could be switched off.
+///
+/// @relation(INS-025, scope=class)
+pub trait Oscilloscope: Sized + Send + 'static {
+    /// Opens the connection.
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
+    /// Only succeeds if the instrument still answers.
+    fn read(&mut self) -> Outcome<()>;
+    /// Refuses settings that the instrument does not have.
+    fn capture(&mut self, settings: &pb::Capture) -> Outcome<pb::Waveforms>;
+}
+
+/// What the program of a driver needs, for every class of instruments.
+trait Device: Sized + Send + 'static {
+    const CHECKS_VALUES: bool = false;
+    /// The driver has to switch off by itself when the service is gone.
+    const HAS_OUTPUT: bool;
+
+    fn check(_config: &Config, _values: Values) -> Result<(), String> {
+        Ok(())
+    }
+    /// All outputs of the model, see [`PowerSupplies::outputs`].
+    fn outputs(config: &Config) -> Vec<pb::Output>;
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer>;
+    /// The switch-off function, with a connection of its own.
+    fn switch_off(config: &Config) -> Outcome<()>;
+}
+
+struct Supplies<T>(T);
+
+impl<T: PowerSupplies> Device for Supplies<T> {
+    const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const HAS_OUTPUT: bool = true;
+
+    fn check(config: &Config, values: Values) -> Result<(), String> {
+        T::check(config, values)
+    }
+
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        T::outputs(config)
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        T::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+        carry_out(&mut self.0, request).map(states)
+    }
+
+    fn switch_off(config: &Config) -> Outcome<()> {
+        let (mut device, _) = T::connect(config)?;
+        device.switch_all_off()?;
+        let mut outputs = T::outputs(config);
+        outputs.retain(is_unswitchable);
+        let can_be_off = |state: &&pb::PowerSupplyState| {
+            let mut unswitchable = outputs.iter();
+            !unswitchable.any(|output| output.name == state.output)
+        };
+        let states = device.read()?;
+        let mut states = states.iter().filter(can_be_off);
+        match states.find(|state| state.output_on) {
+            Some(state) if state.output.is_empty() => {
+                Err(Failure::Refused("the output is still on".into()))
+            }
+            Some(state) => {
+                let reason = format!("the output {} is still on", state.output);
+                Err(Failure::Refused(reason))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+struct Scope<T>(T);
+
+impl<T: Oscilloscope> Device for Scope<T> {
+    const HAS_OUTPUT: bool = false;
+
+    /// It has none, which counts as one without a name and without ratings.
+    fn outputs(_config: &Config) -> Vec<pb::Output> {
+        vec![pb::Output::default()]
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        T::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+        match request {
+            Request::Read(_) => self.0.read()?,
+            Request::Capture(settings) => {
+                return self.0.capture(&settings).map(Answer::Waveforms);
+            }
+            Request::Stop(_) => {}
+            _ => return Err(Failure::Refused("an oscilloscope cannot do that".into())),
+        }
+        Ok(Answer::Oscilloscope(pb::OscilloscopeState {}))
+    }
+
+    fn switch_off(_config: &Config) -> Outcome<()> {
+        Ok(())
     }
 }
 
@@ -235,9 +353,12 @@ fn compare<T: PowerSupplies>(
         (volt, state.set_volt, resolution.0, "V"),
         (ampere, state.set_ampere, resolution.1, "A"),
     ] {
-        let Some(wanted) = wanted else { continue };
+        // Not a number: DenLab cannot set it.
+        let Some(wanted) = wanted.filter(|wanted| !wanted.is_nan()) else {
+            continue;
+        };
         // Instruments often calculate with 32 bit, so a little more than half.
-        if (wanted - actual).abs() > resolution * 0.51 {
+        if actual.is_nan() || (wanted - actual).abs() > resolution * 0.51 {
             return Err(Failure::Refused(format!(
                 "the instrument is set to {actual} {unit} instead of {wanted} {unit}"
             )));
@@ -287,15 +408,16 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 /// The first message, with the outputs of the instrument.
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
-fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
+fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
+    let mut outputs = T::outputs(config);
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.to_string(),
         checks_values: T::CHECKS_VALUES,
         ..Default::default()
     };
-    let mut outputs = T::outputs(config);
-    match &outputs[..] {
+    let all_switchable = !outputs.iter().any(is_unswitchable);
+    let mut hello = match &outputs[..] {
         [output] if output.name.is_empty() => pb::Hello {
             ratings: outputs.remove(0).ratings,
             ..hello
@@ -305,7 +427,17 @@ fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
             outputs,
             ..hello
         },
+    };
+    if !all_switchable {
+        hello.protocol_version = pb::VERSION_SWITCHING;
     }
+    hello
+}
+
+/// @relation(SAF-018, scope=function)
+fn is_unswitchable(output: &pb::Output) -> bool {
+    let ratings = output.ratings.as_ref();
+    ratings.is_some_and(|ratings| ratings.unswitchable)
 }
 
 /// What the thread of the instrument has to do.
@@ -420,6 +552,13 @@ fn failed(failure: Failure) -> Answer {
     })
 }
 
+/// What the service has told this driver about its instrument.
+pub fn config() -> Result<Config, String> {
+    std::env::var(CONFIG)
+        .map_err(|_| format!("{CONFIG} is not set. The service starts the drivers."))
+        .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()))
+}
+
 /// Runs a driver as a program: `run` connects to the service, `switch-off` is
 /// the switch-off function, which needs neither the service nor the driver, and
 /// `check` checks set values without the instrument.
@@ -431,10 +570,16 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
 
 /// Like [`main`], for an instrument whose outputs have names.
 pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
-    let config = std::env::var(CONFIG)
-        .map_err(|_| format!("{CONFIG} is not set. The service starts the drivers."))
-        .and_then(|json| serde_json::from_str::<Config>(&json).map_err(|e| e.to_string()));
-    let config = match config {
+    program::<Supplies<T>>(class, mode)
+}
+
+/// Like [`main`], for an oscilloscope.
+pub fn oscilloscope<T: Oscilloscope>(mode: &str) -> ExitCode {
+    program::<Scope<T>>(Class::Oscilloscope, mode)
+}
+
+fn program<T: Device>(class: Class, mode: &str) -> ExitCode {
+    let config = match config() {
         Ok(config) => config,
         Err(error) => {
             eprintln!("{error}");
@@ -447,7 +592,7 @@ pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
     if mode == "switch-off" {
         let started = Instant::now();
         loop {
-            match switch_off::<T>(&config) {
+            match T::switch_off(&config) {
                 Ok(()) => return ExitCode::SUCCESS,
                 Err(_) if started.elapsed() < RETRY => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -479,7 +624,7 @@ pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
 /// Reads a list of set values and writes for each why it is not valid, or null.
 ///
 /// @relation(INS-013, scope=function)
-fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
+fn check_all<T: Device>(config: &Config) -> ExitCode {
     let values: Vec<Values> = match serde_json::from_reader(std::io::stdin()) {
         Ok(values) if T::CHECKS_VALUES => values,
         Ok(_) => return ExitCode::FAILURE,
@@ -496,23 +641,7 @@ fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One attempt, with a connection of its own.
-fn switch_off<T: PowerSupplies>(config: &Config) -> Outcome<()> {
-    let (mut device, _) = T::connect(config)?;
-    device.switch_all_off()?;
-    match device.read()?.iter().find(|state| state.output_on) {
-        Some(state) if state.output.is_empty() => {
-            Err(Failure::Refused("the output is still on".into()))
-        }
-        Some(state) => {
-            let reason = format!("the output {} is still on", state.output);
-            Err(Failure::Refused(reason))
-        }
-        None => Ok(()),
-    }
-}
-
-async fn run<T: PowerSupplies>(
+async fn run<T: Device>(
     class: Class,
     config: Config,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
@@ -570,7 +699,7 @@ async fn run<T: PowerSupplies>(
             }
             Ok(Err(_)) | Err(_) => {
                 eprintln!("{}: the service does not respond", config.name);
-                if connected.load(Ordering::Acquire) {
+                if T::HAS_OUTPUT && connected.load(Ordering::Acquire) {
                     switch_off_alone(&queue).await?;
                 }
                 return Ok(ExitCode::FAILURE);
@@ -601,11 +730,11 @@ async fn run<T: PowerSupplies>(
                     loop {
                         match queue.next() {
                             Job::Request(id, request) => {
-                                let result = carry_out(&mut device, request);
-                                answer(id, result.map_or_else(failed, states));
+                                let result = device.carry_out(request);
+                                answer(id, result.unwrap_or_else(failed));
                             }
                             Job::Internal(request, done) => {
-                                let _ = done.send(carry_out(&mut device, request).is_ok());
+                                let _ = done.send(device.carry_out(request).is_ok());
                             }
                         }
                     }

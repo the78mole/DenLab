@@ -1,4 +1,5 @@
 //! Driver "simulated": a simulated power supply with an ohmic load at every output.
+//! [`crate::mock_scope`] is the one for an oscilloscope.
 //!
 //! Every simulated output is a file. It keeps its state when the driver
 //! ends, like a real power supply keeps its output on. A second file makes the
@@ -7,14 +8,27 @@
 //! @relation(INS-011, scope=file)
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver::{Config, Failure, PowerSupplies};
+use crate::driver::{self, Config, Failure, PowerSupplies};
+use crate::mock_scope;
 use crate::protocol as pb;
-use crate::setup::{SimulatedOutput, SimulatedRatings};
+use crate::setup::{Class, SimulatedOutput, SimulatedRatings};
 use crate::units::Ohm;
+
+/// Runs the driver for the class of the instrument.
+pub fn main(mode: &str) -> ExitCode {
+    match driver::config() {
+        Ok(config) if config.class == Class::Oscilloscope => {
+            driver::oscilloscope::<mock_scope::Simulated>(mode)
+        }
+        // It also says what is wrong with the configuration.
+        _ => driver::main_outputs::<Simulated>(Class::PowerSupply, mode),
+    }
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -44,9 +58,22 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 
 /// File that makes the instrument `name` fail while it exists. It contains
 /// `hang` (does not answer), `lost` (connection lost), `ignore-set` (accepts
-/// set values, but does not apply them) or `crash` (the driver crashes).
+/// set values, but does not apply them), `lost-capture` or `crash-capture` (an
+/// oscilloscope only fails when it captures) or `crash` (the driver crashes).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
+}
+
+/// Fails as the file says, see [`fault`].
+pub(crate) fn fail(fault: &Path) -> Result<(), Failure> {
+    match std::fs::read_to_string(fault).as_deref().map(str::trim) {
+        Ok("hang") => loop {
+            std::thread::sleep(Duration::from_secs(60));
+        },
+        Ok("crash") => std::process::abort(),
+        Ok("lost") => Err(Failure::Lost("the instrument does not answer".into())),
+        _ => Ok(()),
+    }
 }
 
 impl Output {
@@ -104,6 +131,7 @@ impl Output {
 /// An output with its file and its load.
 struct Channel {
     name: String,
+    ratings: SimulatedRatings,
     path: PathBuf,
     load: Option<f64>,
 }
@@ -116,17 +144,7 @@ pub struct Simulated {
 impl Simulated {
     /// Fails like a broken instrument, if a test wants that.
     fn access(&self) -> Result<(), Failure> {
-        match std::fs::read_to_string(&self.fault)
-            .as_deref()
-            .map(str::trim)
-        {
-            Ok("hang") => loop {
-                std::thread::sleep(Duration::from_secs(60));
-            },
-            Ok("crash") => std::process::abort(),
-            Ok("lost") => Err(Failure::Lost("the instrument does not answer".into())),
-            _ => Ok(()),
-        }
+        fail(&self.fault)
     }
 
     fn channel(&mut self, name: &str) -> Result<&mut Channel, Failure> {
@@ -143,15 +161,45 @@ impl Simulated {
 }
 
 impl Channel {
-    fn change(&self, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+    /// The state of the output, with what only the instrument determines.
+    ///
+    /// @relation(INS-018, scope=function)
+    fn load(&self) -> Result<Output, Failure> {
         let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        let ratings = &self.ratings;
+        if ratings.fixed_voltage {
+            let highest = ratings.voltages.iter().map(|volt| volt.0).reduce(f64::max);
+            let highest = highest.or(ratings.voltage.map(|volt| volt.0));
+            output.set_volt = highest.unwrap_or_default();
+        }
+        if ratings.fixed_current {
+            output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
+        }
+        output.output_on |= ratings.not_switchable;
+        Ok(output)
+    }
+
+    /// What the instrument says about its set values.
+    fn set_values(&self, output: &Output) -> (f64, f64) {
+        let ratings = &self.ratings;
+        let selected = ratings.fixed_voltage && ratings.voltages.len() > 1;
+        let unlimited = ratings.fixed_current && ratings.current.is_none();
+        let known = |value, unknown| if unknown { f64::NAN } else { value };
+        (
+            known(output.set_volt, selected),
+            known(output.set_ampere, unlimited),
+        )
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Output)) -> Result<(), Failure> {
+        let mut output = self.load()?;
         output.controls_locked = true;
         change(&mut output);
         output.store(&self.path).map_err(Failure::Lost)
     }
 
     fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
-        let mut output = Output::load(&self.path).map_err(Failure::Lost)?;
+        let mut output = self.load()?;
         let before = output.clone();
         let (volt, ampere, limited) = output.measure(self.load);
         if output != before {
@@ -168,12 +216,17 @@ impl Channel {
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
             Some(Trip::Opp) => pb::Protection::OverPower,
         };
+        let (set_volt, set_ampere) = self.set_values(&output);
+        let measured = |value| match self.ratings.not_measured {
+            true => f64::NAN,
+            false => value,
+        };
         Ok(pb::PowerSupplyState {
             output_on: output.output_on,
-            set_volt: output.set_volt,
-            set_ampere: output.set_ampere,
-            volt,
-            ampere,
+            set_volt,
+            set_ampere,
+            volt: measured(volt),
+            ampere: measured(ampere),
             regulation: regulation.into(),
             tripped: tripped.into(),
             controls_locked: output.controls_locked,
@@ -206,6 +259,14 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         max_ampere: ratings.current.map(|a| a.0),
         max_watt: ratings.power.map(|w| w.0),
         limits_power: false,
+        volts: ratings.voltages.iter().map(|v| v.0).collect(),
+        fixed_volt: ratings.fixed_voltage,
+        fixed_ampere: ratings.fixed_current,
+        unmeasured_volt: ratings.not_measured,
+        unmeasured_ampere: ratings.not_measured,
+        has_ocp: !ratings.without_thresholds,
+        has_opp: !ratings.without_thresholds,
+        unswitchable: ratings.not_switchable,
     }
 }
 
@@ -241,6 +302,7 @@ impl PowerSupplies for Simulated {
                     Channel {
                         path: file(&config.state_dir, &address),
                         load: output.load.map(|Ohm(load)| load),
+                        ratings: output.ratings.unwrap_or_default(),
                         name,
                     }
                 })
@@ -272,6 +334,10 @@ impl PowerSupplies for Simulated {
         if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
             return Ok(());
         }
+        let ratings = &self.channel(output)?.ratings;
+        if volt.is_some() && ratings.fixed_voltage || ampere.is_some() && ratings.fixed_current {
+            return Err(Failure::Refused("this value cannot be set".into()));
+        }
         self.change(output, |output| {
             output.set_volt = volt.unwrap_or(output.set_volt);
             output.set_ampere = ampere.unwrap_or(output.set_ampere);
@@ -285,6 +351,8 @@ impl PowerSupplies for Simulated {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Result<(), Failure> {
+        let without = self.channel(output)?.ratings.without_thresholds;
+        let (ampere, watt) = (ampere.filter(|_| !without), watt.filter(|_| !without));
         self.change(output, |output| {
             output.ovp_volt = volt.or(output.ovp_volt);
             output.ocp_ampere = ampere.or(output.ocp_ampere);
@@ -293,6 +361,9 @@ impl PowerSupplies for Simulated {
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {
+        if self.channel(output)?.ratings.not_switchable {
+            return Err(Failure::Refused("this output cannot be switched".into()));
+        }
         self.change(output, |output| {
             output.output_on = on;
             if on {
@@ -306,7 +377,9 @@ impl PowerSupplies for Simulated {
         self.access()?;
         let off = |channel: &Channel| channel.change(|output| output.output_on = false);
         // Every one, also if another one fails.
-        let results: Vec<_> = self.channels.iter().map(off).collect();
+        let switchable = |channel: &&Channel| !channel.ratings.not_switchable;
+        let channels = self.channels.iter().filter(switchable);
+        let results: Vec<_> = channels.map(off).collect();
         results.into_iter().collect()
     }
 

@@ -1353,9 +1353,172 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 2") && error.contains("version 99"),
+        error.contains("version 3") && error.contains("version 99"),
         "{error}"
     );
+}
+
+const SCOPE: &str = "instruments:
+  scope: {class: Oscilloscope, driver: simulated}
+  supply: {class: PowerSupply, driver: simulated}
+connections:
+  out: [supply.+, scope.CH1, dut.OUT]
+  ground: [supply.-, scope.GND, dut.GND]
+";
+
+/// @relation(INS-025, scope=function)
+#[test]
+fn oscilloscope_captures_all_samples_around_the_trigger() {
+    let lab = Lab::new(SCOPE);
+    let capture = lab.ok(&[
+        "capture",
+        "scope",
+        "--channel",
+        "1=500 mV",
+        "--channel",
+        "2",
+        "--time",
+        "100 us",
+        "--trigger",
+        "1 V",
+        "--falling",
+        "-o",
+        "capture.csv",
+    ]);
+    assert_eq!(capture["trigger_sample"], 1250);
+    assert_eq!(capture["channels"][0]["number"], 1);
+    assert_eq!(capture["channels"][1]["clipped"], false);
+    let volts = capture["channels"][0]["volt"].as_array().unwrap();
+    assert_eq!((&volts[1249], &volts[1250]), (&json!(2.0), &json!(0.0)));
+    let csv = std::fs::read_to_string(lab.directory.path().join("capture.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 1 + volts.len());
+    assert_eq!(csv.lines().nth(1251), Some("0.000000e0,0,2"));
+
+    // A file is never overwritten, and JSON has the same content.
+    let again = ["capture", "scope", "--channel", "1", "--time", "1 ms", "-o"];
+    let error = lab.fails(1, &[&again[..], &["capture.csv"]].concat());
+    assert!(error.contains("already exists"), "{error}");
+    let shown = lab.ok(&[&again[..], &["capture.json"]].concat());
+    let json = std::fs::read(lab.directory.path().join("capture.json")).unwrap();
+    assert_eq!(shown, serde_json::from_slice::<Value>(&json).unwrap());
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-025, scope=function)
+#[test]
+fn oscilloscope_only_captures() {
+    let lab = Lab::new(SCOPE);
+    let status = lab.ok(&["status", "scope"]);
+    assert_eq!(status["connection"], "connected");
+    assert_eq!(status["state"], Value::Null);
+    for command in [
+        &["on", "scope"][..],
+        &["off", "scope"],
+        &["release", "scope"],
+        &["measure", "scope"],
+        &["set", "scope", "--voltage", "1 V"],
+    ] {
+        let error = lab.fails(4, command);
+        assert!(error.contains("is an oscilloscope"), "{error}");
+    }
+    let capture = |name, channel| ["capture", name, "--channel", channel, "--time", "1 ms"];
+    let error = lab.fails(4, &capture("supply", "1"));
+    assert!(error.contains("not an oscilloscope"), "{error}");
+    let error = lab.fails(5, &capture("scope", "7"));
+    assert!(error.contains("no channel 7"), "{error}");
+    // It has nothing to switch off.
+    let off = lab.ok(&["all-off"]);
+    let outputs = off["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1, "{off}");
+    assert_eq!(outputs[0]["name"], "supply");
+    lab.ok(&["stop"]);
+}
+
+/// The service reads every instrument all the time and gives up after 1 s
+/// without an answer. That must not happen while a trigger is awaited.
+///
+/// @relation(INS-025, scope=function)
+#[test]
+fn waiting_for_a_trigger_does_not_lose_the_connection() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let error = lab.fails(
+        5,
+        &[
+            "capture",
+            "scope",
+            "--channel",
+            "1",
+            "--time",
+            "1 ms",
+            "--trigger",
+            "3 V",
+        ],
+    );
+    assert!(error.contains("no trigger within 2 s"), "{error}");
+    assert_eq!(lab.ok(&["status", "scope"])["connection"], "connected");
+    assert_eq!(lab.ok(&["status", "supply"])["state"]["output_on"], true);
+    lab.ok(&["stop"]);
+}
+
+/// The command must not wait for the time that the capture could have taken.
+///
+/// @relation(SAF-008, INS-025, scope=function)
+#[test]
+fn driver_that_ends_during_a_capture_ends_the_command() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V"]);
+    lab.fault("scope", "crash-capture");
+    let started = Instant::now();
+    let capture = ["capture", "scope", "--channel", "1", "--time", "1 ms"];
+    let error = lab.fails(5, &capture);
+    assert!(error.contains("the driver does not answer"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+    lab.ok(&["stop"]);
+}
+
+/// The instrument still answers when the service reads it.
+///
+/// @relation(SAF-008, INS-025, scope=function)
+#[test]
+fn connection_lost_during_a_capture_switches_off_the_outputs() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let capture = ["capture", "scope", "--channel", "1", "--time", "1 ms"];
+    let huge = [&capture[..], &["--trigger", "1 V", "--timeout", "1e20 s"]].concat();
+    lab.fails(4, &huge);
+    lab.fault("scope", "lost-capture");
+    let error = lab.fails(5, &capture);
+    assert!(error.contains("the capture was aborted"), "{error}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.ok(&["status", "supply"])["state"]["output_on"] == true {
+        assert!(Instant::now() < deadline, "the output is still on");
+    }
+    lab.ok(&["stop"]);
+}
+
+/// @relation(SAF-008, scope=function)
+#[test]
+fn lost_oscilloscope_switches_off_the_outputs() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V", "--current", "1 A"]);
+    lab.ok(&["on", "supply"]);
+    let fault = mock::fault(&lab.state(), "scope");
+    std::fs::write(&fault, "lost").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lab.ok(&["status", "supply"])["state"]["output_on"] == true {
+        assert!(Instant::now() < deadline, "the output is still on");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = lab.ok(&["status", "scope"]);
+    assert_eq!(status["connection"], "lost");
+    // It has no output that could still be on.
+    let error = status["error"].as_str().unwrap();
+    assert!(!error.contains("output"), "{error}");
+    std::fs::remove_file(&fault).unwrap();
+    lab.ok(&["stop"]);
 }
 
 /// The instrument has a third output, which the setup does not use.
@@ -1562,4 +1725,272 @@ fn outputs_of_one_instrument_are_signals_of_a_test() {
     lab.ok(&["off", "supply.ch2"]);
     assert_eq!(lab.aborted(test), "supply.ch2 was switched off");
     assert!(lab.outputs_on().is_empty());
+}
+
+/// @relation(INS-018, SAF-019, scope=function)
+#[test]
+fn output_with_a_fixed_voltage() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      select: {limits: {voltage: 5 V}}
+      logic: {limits: {voltage: 5 V, current: 3 A}}
+      high: {limits: {voltage: 4 V}}
+      open: {limits: {voltage: 5 V, current: 1 A}}
+      ocp: {limits: {voltage: 5 V, current: 1 A}}
+    simulation:
+      outputs:
+        select: {ratings: {voltages: [3.3 V, 5 V]}}
+        logic: {load: 5 Ohm, ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, \
+           fixed_current: true, not_measured: true, without_thresholds: true}}
+        high: {ratings: {voltages: [3.3 V, 5 V], fixed_voltage: true}}
+        ocp: {ratings: {voltages: [5 V], current: 3 A, fixed_voltage: true, fixed_current: true}}
+        open: {ratings: {voltages: [5 V], fixed_voltage: true, fixed_current: true, \
+           without_thresholds: true}}
+connections:
+  a: [supply.logic.+, dut.A]
+  b: [supply.select.+, dut.B]
+  c: [supply.high.+, dut.C]
+  ground: [supply.logic.-, supply.select.-, supply.high.-, dut.GND]
+",
+    );
+    // Only certain values can be set.
+    let set = |name: &'static str, volt: &'static str| ["set", name, "--voltage", volt];
+    lab.ok(&set("supply.select", "3.3 V"));
+    let error = lab.fails(4, &set("supply.select", "4 V"));
+    assert!(error.contains("only 3.3 V or 5 V"), "{error}");
+
+    // The right value is accepted, although nothing can be set.
+    lab.ok(&[
+        "set",
+        "supply.logic",
+        "--voltage",
+        "5 V",
+        "--current",
+        "3 A",
+    ]);
+    for (values, reason) in [
+        (["--voltage", "3.3 V"], "only 5 V"),
+        (["--current", "1 A"], "fixed at 3 A"),
+    ] {
+        let error = lab.fails(4, &[&["set", "supply.logic"][..], &values].concat());
+        assert!(error.contains(reason), "{error}");
+    }
+    let view = lab.ok(&["on", "supply.logic"]);
+    let state = &view["state"];
+    assert_eq!(
+        (&state["set_volt"], &state["set_ampere"]),
+        (&5.0.into(), &3.0.into())
+    );
+    for measured in ["volt", "ampere", "watt"] {
+        assert!(state[measured].is_null(), "{state}");
+    }
+    let text = lab.run(&["status", "supply.logic"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    for part in [
+        "Set:      5 V, 3 A",
+        "voltage unknown, current unknown, power unknown",
+        "5 V (fixed), 3 A (fixed)",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    lab.ok(&["off", "supply.logic"]);
+
+    // The instrument does not say that 5 V is selected, and nobody knows the
+    // current of the last one.
+    for (name, reason) in [
+        ("supply.high", "5 V is above the limit of 4 V"),
+        ("supply.open", "the current is unknown"),
+    ] {
+        let error = lab.fails(4, &["on", name]);
+        assert!(error.contains(reason), "{error}");
+        assert!(!lab.instrument(name).output_on);
+    }
+    // It was on before, so nobody knows whether OCP protects it.
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    lab.prepare("supply.high", &on);
+    let warnings = lab.ok(&["measure", "supply.high"])["warnings"].to_string();
+    assert!(
+        warnings.contains("5 V is above the limit of 4 V"),
+        "{warnings}"
+    );
+    lab.prepare("supply.ocp", &on);
+    let warnings = lab.ok(&["measure", "supply.ocp"])["warnings"].to_string();
+    assert!(
+        warnings.contains("3 A is above the limit of 1 A"),
+        "{warnings}"
+    );
+    lab.ok(&["off", "supply"]);
+    let view = lab.ok(&["on", "supply.ocp"]);
+    assert_eq!(view["warnings"], serde_json::json!([]));
+    lab.ok(&["off", "supply"]);
+
+    // The test sets 5 V and 3 A at first. A ramp is not possible.
+    let test = |events: &str, expected: &str| {
+        let text = format!(
+            "name: a\nsteps:\n- {{name: b, duration: 500 ms, {expected}signals: \
+             {{a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{events}]}}}}}}\n"
+        );
+        let file = lab.directory.path().join("fixed.yaml");
+        std::fs::write(&file, text).unwrap();
+        file.to_str().unwrap().to_string()
+    };
+    let on = "{at: 0 s, voltage: 5 V, current_limit: 3 A, output: true}";
+    lab.ok(&["test", "run", &test(on, "")]);
+    let voltage = "expected: [{signal: a, from: 0 s, to: 400 ms, voltage: {min: 4 V}}], ";
+    let error = lab.fails(4, &["test", "run", &test(on, voltage)]);
+    assert!(error.contains("does not measure the voltage"), "{error}");
+    let other = on.replace("5 V", "3 V");
+    let error = lab.fails(4, &["test", "run", &test(&other, "")]);
+    assert!(error.contains("only 5 V"), "{error}");
+    let unknown = test(&on.replace("3 A", "1 A").replace("5 V", "3.3 V"), "");
+    let text = std::fs::read_to_string(&unknown).unwrap();
+    std::fs::write(&unknown, text.replace("dut.A", "dut.C")).unwrap();
+    let error = lab.fails(4, &["test", "run", &unknown]);
+    assert!(error.contains("an unknown voltage"), "{error}");
+    assert!(!lab.instrument("supply.logic").output_on);
+}
+
+/// @relation(SAF-018, SAF-019, scope=function)
+#[test]
+fn output_that_cannot_be_switched() {
+    let always = "voltages: [12 V], current: 1 A, fixed_voltage: true, fixed_current: true, \
+        not_switchable: true";
+    let lab = Lab::new(&format!(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      ch1: {{limits: {{voltage: 5 V}}}}
+      always: {{limits: {{voltage: 12 V}}}}
+    simulation:
+      outputs:
+        ch1: {{}}
+        always: {{ratings: {{{always}}}}}
+        hidden: {{ratings: {{{always}}}}}
+  alone:
+    class: PowerSupply
+    driver: simulated
+    limits: {{voltage: 5 V}}
+    simulation: {{ratings: {{{always}}}}}
+connections:
+  a: [supply.always.+, dut.A]
+  ground: [supply.always.-, dut.GND]
+"
+    ));
+    lab.ok(&["set", "supply.ch1", "--voltage", "5 V", "--current", "1 A"]);
+    let view = lab.ok(&["on", "supply.ch1"]);
+    // The setup does not name this one, so nothing else would show it.
+    let warnings = view["warnings"].to_string();
+    assert!(warnings.contains("hidden may be on"), "{warnings}");
+    let status = lab.ok(&["status", "supply.always"]);
+    assert_eq!(status["state"]["output_on"], true);
+    let text = lab.run(&["status", "supply.always"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(
+        text.contains("may be on, DenLab cannot switch it"),
+        "{text}"
+    );
+    for command in [
+        ["on", "supply.always"],
+        ["off", "supply.always"],
+        ["off", "alone"],
+    ] {
+        let error = lab.fails(4, &command);
+        assert!(error.contains("cannot switch"), "{error}");
+    }
+
+    // Nobody can lower the 12 V of the last one, also if it is not connected.
+    let too_high = |lab: &Lab| {
+        let view = lab.ok(&["status", "alone"]);
+        let warnings = view["warnings"].to_string();
+        assert!(
+            warnings.contains("12 V is above the limit of 5 V"),
+            "{warnings}"
+        );
+        view["connection"].clone()
+    };
+    assert_eq!(too_high(&lab), "connected");
+    lab.fault("alone", "lost");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while too_high(&lab) != "lost" {
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    assert!(!lab.instrument("supply.ch1").output_on);
+    // The unnamed one is still shown while its instrument is not connected.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    lab.fault("supply", "lost");
+    loop {
+        let view = lab.ok(&["status", "supply.ch1"]);
+        let warnings = view["warnings"].to_string();
+        assert!(warnings.contains("hidden may be on"), "{view}");
+        if view["connection"] == "lost" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lab.ok(&["status", "supply.ch1"])["connection"] != "connected" {
+        assert!(
+            Instant::now() < deadline,
+            "the instrument does not come back"
+        );
+    }
+
+    let events = "{at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}";
+    let file = lab.directory.path().join("always.yaml");
+    let test = format!(
+        "name: a\nsteps:\n- {{name: b, duration: 500 ms, signals: \
+         {{a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{events}]}}}}}}\n"
+    );
+    std::fs::write(&file, test).unwrap();
+    let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
+    assert!(error.contains("a test cannot use it"), "{error}");
+
+    // The driver still confirms that the other output is off.
+    lab.ok(&["on", "supply.ch1"]);
+    let results = lab.ok(&["all-off"]);
+    let outputs = results["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1, "{results}");
+    assert_eq!(outputs[0]["detail"], "confirmed by the instrument");
+    let expected = ["alone", "supply.always", "supply.hidden"];
+    assert_eq!(results["not_switchable"], serde_json::json!(expected));
+    assert!(!lab.instrument("supply.ch1").output_on);
+    // So does the switch-off function.
+    lab.ok(&["on", "supply.ch1"]);
+    lab.fault("supply", "hang");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(results["outputs"][0]["off"], true, "{results}");
+    assert!(!lab.instrument("supply.ch1").output_on);
+}
+
+/// The driver is rejected because the setup is wrong. All the same, an output
+/// that cannot be switched must not be reported as off.
+///
+/// @relation(SAF-018, scope=function)
+#[test]
+fn rejected_driver_has_said_what_cannot_be_switched() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs: {wrong: {}}
+    simulation: {outputs: {ch1: {}, always: {ratings: {not_switchable: true}}}}
+",
+    );
+    assert_eq!(lab.ok(&["status", "supply"])["connection"], "rejected");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(
+        results["not_switchable"],
+        serde_json::json!(["supply.always"])
+    );
 }

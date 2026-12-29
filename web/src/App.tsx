@@ -4,12 +4,14 @@ import { Bench } from "./Bench";
 import { Tests, useEditor } from "./Editor";
 import { Panel } from "./Panel";
 import { Recorder, Recordings } from "./Recordings";
+import { ScopePanel } from "./ScopePanel";
 import {
+  isSupply,
   post,
   useLive,
   useServiceInfo,
   useSetup,
-  type OffResult,
+  type OffResults,
 } from "./service";
 import { DraftsContext, type Drafts } from "./supply";
 import { TestStatus } from "./TestRun";
@@ -30,6 +32,7 @@ type View = keyof typeof VIEWS;
 export function App() {
   const live = useLive();
   const instruments = live?.instruments ?? null;
+  const supplies = instruments?.filter(isSupply) ?? [];
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
@@ -68,7 +71,7 @@ export function App() {
           ))}
         </div>
         {live && <Recorder running={live.recording} />}
-        <AllOff someOn={!!instruments?.some((i) => i.state?.output_on)} />
+        <AllOff someOn={!!instruments?.some((i) => i.state?.output_on && !i.ratings?.unswitchable)} />
       </header>
       {error && !setup && (
         <p className="warning">The test bench is not available: {error}</p>
@@ -82,7 +85,7 @@ export function App() {
             <code>denlab status</code>, starts the service.
           </p>
         ) : view === "bench" && setup ? (
-          <Bench instruments={instruments} setup={setup} />
+          <Bench instruments={supplies} setup={setup} />
         ) : view === "recordings" ? (
           // A new list when a recording starts or ends.
           <Recordings
@@ -95,16 +98,20 @@ export function App() {
         ) : view === "tests" ? (
           <Tests
             editor={editor}
-            instruments={instruments}
+            instruments={supplies}
             setup={setup}
             running={live?.test?.progress === "running"}
             // There are the live values.
             started={() => setChosen("bench")}
           />
         ) : (
-          instruments.map((instrument) => (
-            <Panel key={instrument.name} instrument={instrument} />
-          ))
+          instruments.map((instrument) =>
+            isSupply(instrument) ? (
+              <Panel key={instrument.name} instrument={instrument} />
+            ) : (
+              <ScopePanel key={instrument.name} instrument={instrument} />
+            ),
+          )
         )}
       </main>
     </DraftsContext>
@@ -112,13 +119,14 @@ export function App() {
 }
 
 const DONE = "All outputs are off.";
+const OTHERS = "All other outputs are off.";
 
-/** @relation(SAF-004, SAF-006, scope=function) */
+/** @relation(SAF-004, SAF-006, SAF-018, scope=function) */
 function AllOff({ someOn }: { someOn: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
   // Someone has switched an output on again.
   useEffect(() => {
-    if (someOn) setMessage((now) => (now === DONE ? null : now));
+    if (someOn) setMessage((now) => (now?.startsWith(DONE) || now?.startsWith(OTHERS) ? null : now));
   }, [someOn]);
   useEffect(() => {
     if (message !== DONE) return;
@@ -128,15 +136,18 @@ function AllOff({ someOn }: { someOn: boolean }) {
   async function off() {
     setMessage(null);
     try {
-      const { outputs } = await post<{ outputs: OffResult[] }>("all-off");
+      const { outputs, not_switchable } = await post<OffResults>("all-off");
       const on = outputs.filter((output) => !output.off);
-      setMessage(
-        on.length === 0
-          ? DONE
-          : on
-              .map(({ name, detail }) => `${name} may still be on: ${detail}`)
-              .join("\n"),
-      );
+      const problems = [
+        ...on.map(({ name, detail }) => `${name} may still be on: ${detail}`),
+        ...not_switchable.map(
+          (name) => `DenLab cannot switch ${name}, which may still be on.`,
+        ),
+      ];
+      if (on.length === 0 && problems.length > 0) {
+        problems.unshift(OTHERS);
+      }
+      setMessage(problems.length === 0 ? DONE : problems.join("\n"));
     } catch (reason) {
       const { message } = reason as Error;
       setMessage(`Outputs may still be on. ${message}`);

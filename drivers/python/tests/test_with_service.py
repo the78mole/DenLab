@@ -215,7 +215,8 @@ def test_outputs_of_one_instrument(tmp_path):
     file.write_text(json.dumps(setup))
 
     def on():
-        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
+        outputs = two_outputs.load(state).items()
+        return [name for name, output in outputs if output["output_on"] and name != "always"]
 
     try:
         service = lab.start("serve")
@@ -231,9 +232,17 @@ def test_outputs_of_one_instrument(tmp_path):
         outputs = two_outputs.load(state)
         outputs["ch1"]["output_on"] = True
         two_outputs.store(state, outputs, suffix=".changed")
-        assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
+        warnings = lab.ok("measure", "supply.ch2")["warnings"]
+        assert "ch1 is on" in warnings[0]
+        # @relation(SAF-018, scope=line)
+        assert "always may be on: DenLab cannot switch it" in warnings[1]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
+        results = lab.ok("all-off")
+        assert results["not_switchable"] == ["supply.always"]
+        # Otherwise, the driver was ended.
+        assert results["outputs"][0]["detail"] == "confirmed by the instrument"
+        assert on() == []
         lab.ok("on", "supply.ch2")
         service.kill()
         service.wait()
@@ -241,6 +250,45 @@ def test_outputs_of_one_instrument(tmp_path):
         while on():
             assert time.monotonic() < deadline, "an output is still on"
             time.sleep(0.01)
+    finally:
+        lab.run("stop")
+
+
+def test_output_with_a_fixed_voltage(tmp_path):
+    """@relation(INS-018, SAF-019, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"aux": {"limits": {"voltage": "5 V", "current": "2 A"}}}
+    setup["connections"] = {}
+
+    def start(**limits):
+        supply["outputs"]["aux"]["limits"].update(limits)
+        file.write_text(json.dumps(setup))
+
+    try:
+        start()
+        view = lab.ok("on", "supply.aux")
+        values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
+        assert values == [None, 2, None, None, None]
+        assert view["state"]["output_on"]
+        assert ["always may be on" in warning for warning in view["warnings"]] == [True]
+        assert two_outputs.load(state)["aux"]["output_on"]
+        # Nobody knows whether 5 V is selected.
+        result = lab.run("set", "supply.aux", "--voltage", "5 V")
+        assert result.returncode == 4
+        assert "DenLab cannot set the voltage" in result.stdout + result.stderr
+        lab.ok("off", "supply.aux")
+        lab.run("stop")
+        # The switch may be at 5 V.
+        start(voltage="4 V")
+        result = lab.run("on", "supply.aux")
+        assert result.returncode == 4
+        assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
+        assert not two_outputs.load(state)["aux"]["output_on"]
     finally:
         lab.run("stop")
 

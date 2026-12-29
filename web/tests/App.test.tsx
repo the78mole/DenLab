@@ -112,6 +112,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** @relation(INS-018, scope=function) */
+test("a fixed value cannot be entered, and possible ones are shown", () => {
+  const ratings = {
+    min_volt: 3.3,
+    max_volt: 5,
+    max_ampere: 3,
+    max_watt: null,
+    limits_power: false,
+    volts: [3.3, 5],
+    fixed_volt: false,
+    fixed_ampere: true,
+    unswitchable: false,
+  };
+  render(<App />);
+  send(supply({ volt: null }, { ratings }));
+  expect(field("Voltage in V").disabled).toBe(false);
+  expect(field("Current in A").disabled).toBe(true);
+  screen.getByText("Only 3.3 or 5 V");
+  screen.getByText("Fixed");
+  expect(screen.getByTestId("volt").textContent).toBe("–––");
+  send(supply({ set_volt: null }, { ratings: { ...ratings, fixed_volt: true } }));
+  expect(field("Voltage in V").disabled).toBe(true);
+  screen.getByText("Fixed or selected on the instrument");
+});
+
 /** @relation(OPS-004, scope=function) */
 test("every instrument in the setup has a panel", async () => {
   render(<App />);
@@ -281,6 +306,7 @@ test("all outputs off reports what may still be on", async () => {
         { name: "supply", off: true, detail: "driver" },
         { name: "second", off: false, detail: "no answer" },
       ],
+      not_switchable: [],
     });
   await click("All Outputs Off");
   expect(requests).toEqual([["POST /api/v1/all-off", null]]);
@@ -293,7 +319,7 @@ test("all outputs off reports what may still be on", async () => {
   );
 
   vi.useFakeTimers();
-  answer = () => Response.json({ outputs: [{ name: "supply", off: true }] });
+  answer = () => Response.json({ outputs: [{ name: "supply", off: true }], not_switchable: [] });
   await click("All Outputs Off");
   expect(status.textContent).toBe("All outputs are off.");
   // It is wrong as soon as someone switches an output on.
@@ -555,4 +581,56 @@ test("a running test can be stopped and its result is shown", async () => {
   expect(screen.queryByRole("region", { name: "Test result" })).toBe(null);
   live({ id: 3 });
   result();
+});
+
+/** @relation(SAF-018, scope=function) */
+test("an output that cannot be switched is never shown as off", async () => {
+  const ratings = {
+    min_volt: 12,
+    max_volt: 12,
+    max_ampere: 1,
+    max_watt: null,
+    limits_power: false,
+    volts: [12],
+    fixed_volt: true,
+    fixed_ampere: true,
+    unswitchable: true,
+  };
+  render(<App />);
+  send(supply({ output_on: true }, { ratings }));
+  screen.getByText("may be on, DenLab cannot switch it");
+  expect(screen.queryByRole("button", { name: "On" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Off" })).toBeNull();
+  answer = () => Response.json({ outputs: [], not_switchable: ["supply"] });
+  await click("All Outputs Off");
+  screen.getByText(/All other outputs are off.*cannot switch supply/s);
+  // That is wrong as soon as another one is switched on.
+  send(supply({ output_on: true }, { ratings }), supply({ output_on: true }, { name: "b" }));
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+// @relation(INS-025, scope=line)
+test("an oscilloscope has no controls of a power supply", async () => {
+  withLayout();
+  const scope = supply(null, { name: "scope", class: "Oscilloscope" });
+  setup = {
+    ...parts,
+    dut: { name: "" },
+    connections: { out: ["supply.+", "scope.CH1", "dut.OUT"] },
+  };
+  window.innerWidth = 1200;
+  render(<App />);
+  send(scope, supply());
+  await click("Panels");
+  const panel = screen.getByRole("region", { name: "scope" });
+  expect(panel.textContent).toContain("denlab capture scope");
+  expect(panel.textContent).not.toContain("still be on");
+  expect(within(panel).queryAllByRole("button")).toEqual([]);
+  // The bench only shows what feeds the device under test.
+  await click("Test bench");
+  screen.getByRole("article", { name: "supply" });
+  expect(screen.queryByRole("article", { name: "scope" })).toBe(null);
+  // Also without any power supply.
+  send(scope);
+  screen.getByRole("article", { name: "Device under test" });
 });

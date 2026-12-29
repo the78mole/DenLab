@@ -467,7 +467,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 86cdf2b8b89a480c96b7e8aaceb19183
 UID: SAF-018
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Outputs that cannot be switched remotely
 STATEMENT: >>>
@@ -495,7 +495,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d142609895524c4c83957b546c98da96
 UID: SAF-019
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Fixed values above the limit
 STATEMENT: >>>

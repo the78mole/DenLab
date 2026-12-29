@@ -58,6 +58,12 @@ Der Dienst hängt ein weiteres Argument an:
 3. Der Dienst liest das Gerät etwa 10-mal pro Sekunde. Der Treiber beantwortet
    jede Anfrage innerhalb von 1 Sekunde. Sonst gilt er als ausgefallen.
 
+Die Klasse `Oscilloscope` bekommt nur `Read`, das fragt, ob das Gerät noch
+antwortet, und `Capture`. Eine Aufnahme darf 6 Sekunden länger dauern als die
+Wartezeit auf den Trigger. Hängt ein Treiber während einer Aufnahme, fällt das erst
+danach auf. Ein Oszilloskop hat keinen Ausgang: Die Regeln zum
+Abschalten gelten nicht, und der Dienst startet `switch-off` nicht.
+
 ## Regeln für jeden Treiber
 
 - **Lebenszeichen:** Kommt für die Zeit aus `Welcome` keine Nachricht an,
@@ -73,6 +79,14 @@ Der Dienst hängt ein weiteres Argument an:
   in `Connected` die Werte, in denen das tatsächliche Gerät abweicht. Der Dienst
   lehnt dann   Sollwerte außerhalb davon ab, auch während jemand einen Test ohne das Gerät
   bearbeitet.
+- **Gib an, was DenLab nicht kann**, in denselben Nenndaten: `volts`, wenn nur
+  bestimmte Spannungen möglich sind, `fixed_volt` und `fixed_ampere` für das, was
+  sich nicht einstellen lässt, `unmeasured_volt` und `unmeasured_ampere` für das,
+  was nicht gemessen wird. Unbekannte Werte im Zustand sind "keine Zahl" (NaN).
+  Für einen festen Wert schickt der Dienst kein `Set`. In `SwitchOn` kann er
+  "keine Zahl" sein: Dann vergleiche ihn nicht. Ist der Strom fest, gib auch an, ob das Gerät OCP (`has_ocp`) und OPP
+  (`has_opp`) hat: Sonst müssen sein höchster Strom und seine höchste Leistung
+  innerhalb der Grenzen liegen.
 - **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.
@@ -93,11 +107,16 @@ Die Ausgänge eines Geräts können Namen haben. Der Treiber
 - ersetzt bei `SwitchOff` für einen Ausgang nur wartende `Set` und `SwitchOn` für
   denselben Ausgang.
 
-Ausgänge, die sich nicht aus der Ferne schalten lassen, werden noch nicht
-unterstützt. Lass sie deshalb weg.
-
 Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
 Version 1. So läuft er auch mit einem älteren Dienst.
+
+## Nicht schaltbare Ausgänge
+
+Lässt sich ein Ausgang nicht aus der Ferne schalten, gib das als `unswitchable` in
+seinen Nenndaten an, schon in `Hello`, und sende die Version 3 des Protokolls,
+auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dann
+beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
+noch eingeschaltet.
 
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
@@ -105,11 +124,12 @@ zeigen, wie Du damit einen Treiber schreibst:
 - Python: [`drivers/python`](../drivers/python/README_de.md), mit dem Treiber
   für das FNIRSI DPS-150 als Beispiel
 - Rust: [`core/src/driver.rs`](../core/src/driver.rs), mit
-  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel
+  [`core/src/mock.rs`](../core/src/mock.rs) als Beispiel. Für ein Oszilloskop
+  siehe [`drivers/hantek-6254bc`](../drivers/hantek-6254bc/README_de.md)
 
 ## Fehler simulieren
 
 Der Treiber `simulated` speichert sein Gerät in `simulated/NAME.json` im
 Ordner für den Zustand, oder jeden Ausgang in `simulated/NAME.AUSGANG.json`. Solange daneben `simulated/NAME.fault` existiert, fällt
-das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash` oder
-`ignore-set`.
+das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash`,
+`ignore-set` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.
