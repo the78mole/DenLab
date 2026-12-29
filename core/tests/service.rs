@@ -516,9 +516,10 @@ fn all_outputs_off_in_time() {
             times.push(lab.time_until_off(&names, Duration::from_secs(10)));
             let output = all_off.unwrap().wait_with_output().unwrap();
             assert!(output.status.success(), "{output:?}");
-            if hanging {
+            // Otherwise, it has switched off before it hangs.
+            if hanging && times.last().unwrap().as_millis() > 200 {
                 let answer = String::from_utf8_lossy(&output.stdout);
-                let detail = "the driver did not respond, its switch-off function was used";
+                let detail = "the driver does not answer, its switch-off function was used";
                 assert!(answer.contains(detail), "{answer}");
             }
             if times.last().unwrap().as_millis() <= limit {

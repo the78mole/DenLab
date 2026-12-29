@@ -115,7 +115,7 @@ def state():
     """File of the made-up instrument. In the memory where possible: the disk of a
     build computer sometimes hangs for longer than switching off may take."""
     memory = Path("/dev/shm")
-    with tempfile.TemporaryDirectory(dir=memory if memory.is_dir() else None) as folder:
+    with tempfile.TemporaryDirectory(dir=memory if os.access(memory, os.W_OK) else None) as folder:
         yield Path(folder) / "state.json"
 
 

@@ -1633,7 +1633,7 @@ impl Service {
     async fn switch_off_now(&self, instrument: &Instrument, only: Option<&Output>) -> OffResult {
         let token = instrument.token();
         let name = only.map_or(&instrument.name, |output| &output.name);
-        let mut reason = "the driver did not respond".to_string();
+        let mut reason = "the driver was not connected".to_string();
         if let Some(token) = &token {
             // One after the other: a driver answers a request to switch off
             // with Failed if the next one replaces it.
@@ -1656,8 +1656,12 @@ impl Service {
                     .unwrap_or_else(|_| Err("the driver does not answer".into())),
             };
             let states = confirmed.map(|answer| instrument.states(answer));
-            if let Ok(Err(failed)) = &states {
-                reason = format!("the driver could not switch off ({})", failed.reason);
+            match &states {
+                Ok(Ok(_)) => {}
+                Ok(Err(failed)) => {
+                    reason = format!("the driver could not switch off ({})", failed.reason);
+                }
+                Err(error) => reason.clone_from(error),
             }
             if let Ok(Ok(states)) = states {
                 // @relation(SAF-017, scope=line)
@@ -1693,7 +1697,7 @@ impl Service {
         }
         let result = self.force_off(instrument, token.as_deref()).await;
         if token.is_some() && instrument.token() == token {
-            instrument.disconnected(Connection::Lost, format!("{reason} and was ended"));
+            instrument.disconnected(Connection::Lost, format!("{reason}, so it was ended"));
         }
         let function = format!("{reason}, its switch-off function was used");
         OffResult {
