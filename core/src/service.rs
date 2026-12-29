@@ -384,7 +384,16 @@ fn stated_outputs(hello: &pb::Hello) -> std::result::Result<OutputRatings, Strin
         pb::VERSION_OUTPUTS if hello.outputs.is_empty() => {
             Err("the driver does not state any output".into())
         }
-        pb::VERSION_OUTPUTS => output_ratings(hello.outputs.clone()),
+        pb::VERSION_OUTPUTS => {
+            let mut names = hello.outputs.iter().map(|output| &output.name);
+            // The setup could not name such an output.
+            if let Some(name) = names.find(|name| !setup::is_name(name)) {
+                return Err(format!(
+                    "the driver states an output \"{name}\", which is not valid"
+                ));
+            }
+            output_ratings(hello.outputs.clone())
+        }
         version => Err(format!(
             "the service has version {} of the driver protocol, the driver has version {version}",
             pb::VERSION_OUTPUTS
@@ -447,8 +456,11 @@ impl Instrument {
                 output: state.output,
             })
             .collect();
-        let complete = |own: &Output| states.iter().any(|state| state.output == own.output);
-        match self.outputs.iter().all(complete) {
+        let mut names: Vec<_> = states.iter().map(|state| &state.output).collect();
+        names.sort();
+        let unique = names.windows(2).all(|pair| pair[0] != pair[1]);
+        let complete = |own: &Output| names.contains(&&own.output);
+        match unique && self.outputs.iter().all(complete) {
             true => Ok(states),
             false => Err(Failed {
                 reason: "the driver gave a wrong answer".into(),
@@ -913,6 +925,9 @@ impl Service {
                 name: String::new(),
                 ratings: info.ratings,
             }]),
+            _ if info.ratings.is_some() => {
+                Err("the driver must state the ratings for each output".into())
+            }
             _ => output_ratings(info.outputs),
         };
         let actual = actual.map_err(ConnectError::Rejected)?;
@@ -1138,16 +1153,24 @@ impl Service {
         let name = only.map_or(&instrument.name, |output| &output.name);
         if let Some(token) = &token {
             // One after the other: a driver answers a request to switch off
-            // with Failed if the next one replaces it. Who waits here longer
-            // than usual waits for one that ends the driver, which switches off
-            // all outputs.
-            let _switching = instrument.switching.lock().await;
-            let off = Request::SwitchOff(pb::SwitchOff {
-                output: only.map_or(String::new(), |only| only.output.clone()),
-            });
-            let confirmed = match instrument.token().as_ref() == Some(token) {
-                true => self.request(token, off, OFF_TIMEOUT).await,
-                false => Err("the driver was ended".into()),
+            // with Failed if the next one replaces it.
+            let confirmed = async {
+                let _switching = instrument.switching.lock().await;
+                let off = Request::SwitchOff(pb::SwitchOff {
+                    output: only.map_or(String::new(), |only| only.output.clone()),
+                });
+                match instrument.token().as_ref() == Some(token) {
+                    true => self.request(token, off, OFF_TIMEOUT).await,
+                    false => Err("the driver was ended".into()),
+                }
+            };
+            // The whole instrument must be off in time, also if single outputs
+            // are waiting before it. These may wait for each other.
+            let confirmed = match only.is_some_and(|only| !only.output.is_empty()) {
+                true => confirmed.await,
+                false => timeout(OFF_TIMEOUT, confirmed)
+                    .await
+                    .unwrap_or_else(|_| Err("the driver does not answer".into())),
             };
             if let Ok(Ok(states)) = confirmed.map(|answer| instrument.states(answer)) {
                 let concerned = |state: &&Measured| only.is_none_or(|o| o.output == state.output);
@@ -1160,6 +1183,10 @@ impl Service {
                     };
                 }
             }
+        }
+        // This switches off all outputs.
+        for output in &instrument.outputs {
+            output.switched_off.fetch_add(1, Ordering::SeqCst);
         }
         let result = self.force_off(instrument, token.as_deref()).await;
         if token.is_some() && instrument.token() == token {

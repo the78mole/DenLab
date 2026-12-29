@@ -89,6 +89,9 @@ The outputs of an instrument can have names. The driver then
 - lets `SwitchOff` for one output only replace waiting `Set` and `SwitchOn` for
   the same output.
 
+Outputs that cannot be switched remotely are not supported yet, so leave them
+out.
+
 A driver for an instrument with one output leaves all this out and sends version
 1, so it also works with an older service.
 

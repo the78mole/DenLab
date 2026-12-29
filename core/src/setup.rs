@@ -457,6 +457,12 @@ fn unique_outputs<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer.deserialize_map(Visitor(std::marker::PhantomData))
 }
 
+/// Whether an instrument or an output can have this name.
+pub fn is_name(name: &str) -> bool {
+    let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.starts_with(valid) && name.chars().all(|c| valid(c) || "-_".contains(c))
+}
+
 /// Reads the name of an instrument or output that is not in the map yet. Names are used
 /// in commands, addresses and file names.
 struct NewName<'a, T>(&'a BTreeMap<String, T>);
@@ -475,8 +481,7 @@ impl<T> serde::de::Visitor<'_> for NewName<'_, T> {
         f.write_str("a name")
     }
     fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<String, E> {
-        let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-        if !name.starts_with(valid) || !name.chars().all(|c| valid(c) || "-_".contains(c)) {
+        if !is_name(name) {
             return Err(E::custom(format!(
                 "the name \"{name}\" is not valid, it may contain a-z, 0-9, - and _"
             )));

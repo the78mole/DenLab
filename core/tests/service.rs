@@ -1479,6 +1479,30 @@ fn all_outputs_of_an_instrument_go_off_when_in_doubt() {
     lab.time_until_off(&ALL_OUTPUTS, Duration::from_secs(5));
 }
 
+/// @relation(SAF-007, SAF-008, SAF-013, SAF-016, scope=function)
+#[test]
+fn outputs_without_a_name_in_the_setup_go_off_too() {
+    let other = "  other: {class: PowerSupply, driver: simulated}\nconnections:";
+    let lab = Lab::new(&OUTPUTS.replace("connections:", other));
+    // The driver of this instrument crashes, or the one of another instrument.
+    for name in ["supply", "other"] {
+        lab.within_15_s(|| lab.run(&["on", "supply.ch1"]).status.success());
+        lab.switch_on_third();
+        lab.fault(name, "crash");
+        lab.time_until_off(&ALL_OUTPUTS, Duration::from_secs(5));
+        std::fs::remove_file(mock::fault(&lab.state(), name)).unwrap();
+        lab.within_15_s(|| {
+            lab.ok(&["status", name])
+                .to_string()
+                .contains("\"connected\"")
+        });
+    }
+    lab.ok(&["on", "supply.ch1"]);
+    lab.switch_on_third();
+    lab.ok(&["stop"]);
+    assert!(lab.outputs_on().is_empty());
+}
+
 /// @relation(MOD-014, scope=function)
 #[test]
 fn setup_must_name_outputs_that_the_instrument_has() {
@@ -1509,9 +1533,20 @@ fn setup_must_name_outputs_that_the_instrument_has() {
 fn outputs_of_one_instrument_are_signals_of_a_test() {
     let lab = Lab::new(OUTPUTS);
     let file = lab.test_file("1200 ms");
+    // Different voltages, which must not be mixed up.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let expected = "expected: [\
+        {signal: a, from: 300 ms, to: 700 ms, voltage: {max: 4 V}, current: {min: 100 mA}}, \
+        {signal: b, from: 300 ms, to: 700 ms, voltage: {min: 4.9 V}, current: {max: 0 A}}], \
+        model: {load: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}, signals: {a: ";
+    let text = text.replacen("signals: {a: ", expected, 1);
+    let (a, b) = text.split_once("b: {").unwrap();
+    let b = b.replacen("voltage: 2 V", "voltage: 5 V", 1);
+    let b = b.replacen("voltage: 4 V", "voltage: 5 V", 1);
+    std::fs::write(&file, format!("{a}b: {{{b}")).unwrap();
     lab.ok(&["record", "start"]);
     let run = lab.ok(&["test", "run", &file]);
-    assert_eq!(run["progress"], "completed", "{run}");
+    assert_eq!(run["verdict"], "passed", "{run}");
     lab.ok(&["record", "stop"]);
     let recorded = lab.run(&["test", "from-recording"]);
     let recorded = String::from_utf8(recorded.stdout).unwrap();

@@ -93,6 +93,9 @@ Die Ausgänge eines Geräts können Namen haben. Der Treiber
 - ersetzt bei `SwitchOff` für einen Ausgang nur wartende `Set` und `SwitchOn` für
   denselben Ausgang.
 
+Ausgänge, die sich nicht aus der Ferne schalten lassen, werden noch nicht
+unterstützt. Lass sie deshalb weg.
+
 Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
 Version 1. So läuft er auch mit einem älteren Dienst.
 
