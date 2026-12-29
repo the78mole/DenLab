@@ -14,6 +14,7 @@ register, the length of the data, the data and a checksum.
 from __future__ import annotations
 
 import contextlib
+import math
 import struct
 import sys
 import time
@@ -118,7 +119,15 @@ class Dps150(driver.PowerSupply):
         # USB identification.
         if model != MODEL_NAME:
             raise Lost(f"the instrument is a {model!r} and not a {MODEL_NAME}")
-        return Info("FNIRSI", model, serial_number, output_stays_on=True)
+        info = Info("FNIRSI", model, serial_number, output_stays_on=True)
+        if not self.config.switch_off:
+            self._read()
+            # Rounded down, because the voltage of the supply moves a little.
+            # @relation(INS-019, scope=line)
+            volt = self._highest[0]
+            if 0 < volt < HIGHEST_SET[0]:
+                info.ratings = Ratings(max_volt=math.floor(volt * 10 + 1e-4) / 10)
+        return info
 
     def read(self) -> State:
         if self._session:

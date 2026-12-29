@@ -43,8 +43,13 @@ Good to know:
   switch on. How the buttons on the instrument behave was not checked.
 - The instrument takes over any set value, even 40 V. So the driver refuses
   more than the instrument says it can reach. With a USB-C supply of 20 V, that
-  is about 19.8 V. While a test is edited, the driver only checks 30 V and 5.1 A,
-  because it does not ask the instrument then.
+  is about 19.8 V. While it is connected, DenLab shows this voltage in the
+  ratings, rounded down to 0.1 V. The driver itself only checks 30 V and 5.1 A
+  while a test is edited, because it does not ask the instrument then.
+- The instrument does not say how much power the USB-C supply can deliver, and it
+  still states 150 W with a small one. Enter a limit in the setup for that, for
+  example `power: 55 W` for a supply with 65 W. This is an estimate that leaves
+  room for losses, not a measured value.
 - DenLab rejects set values that together allow more than 150 W, such as 30 V and
   5.1 A. The instrument would switch off at this power.
 - The protocol comes from
