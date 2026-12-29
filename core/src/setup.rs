@@ -35,8 +35,8 @@ pub struct Setup {
     #[serde(default)]
     pub dut: Dut,
     /// Nets by name. A net joins two or more terminals, each written as
-    /// "supply.+" for an instrument, "adapter.X1" for the test adapter or
-    /// "dut.VIN" for the device under test.
+    /// "supply.+" for an instrument, "supply.ch1.+" for one of its outputs,
+    /// "adapter.X1" for the test adapter or "dut.VIN" for the device under test.
     // @relation(MOD-007, scope=line)
     #[serde(default)]
     #[schemars(extend("additionalProperties" = {
@@ -44,6 +44,23 @@ pub struct Setup {
         "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*\\.\\S"}
     }))]
     pub connections: BTreeMap<String, Vec<String>>,
+    /// All outputs by address.
+    #[serde(skip)]
+    pub outputs: BTreeMap<String, Supply>,
+}
+
+/// An output that the setup uses. Its address is the name of the instrument,
+/// such as "supply", or "supply.ch1" if the instrument has several outputs.
+///
+/// @relation(MOD-014, scope=class)
+#[derive(Clone, Debug)]
+pub struct Supply {
+    pub instrument: String,
+    /// Empty if the setup does not name it.
+    pub output: String,
+    pub limits: Limits,
+    /// Load of a simulated output.
+    pub load: Option<Ohm>,
 }
 
 /// The test station.
@@ -81,9 +98,22 @@ const ADAPTER: &str = "adapter";
 pub struct Instrument {
     pub class: Class,
     pub driver: Driver,
-    /// The service rejects every set value above a limit.
-    #[serde(default)]
-    pub limits: Limits,
+    /// The service rejects every set value above a limit. For an instrument
+    /// with several outputs, every output has its own limits instead.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Limits")]
+    pub limits: Option<Limits>,
+    /// The outputs that are used, by the name that the driver gives them. Only
+    /// for an instrument with several outputs. DenLab does not set or switch on
+    /// an output that is missing here.
+    // @relation(MOD-014, scope=line)
+    #[serde(default, deserialize_with = "unique_outputs")]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub outputs: BTreeMap<String, Output>,
     /// How the driver finds the instrument.
     #[serde(
         default,
@@ -95,6 +125,68 @@ pub struct Instrument {
     /// What the driver "simulated" simulates. Other drivers ignore it.
     #[serde(default)]
     pub simulation: Simulation,
+}
+
+/// One of several outputs of an instrument.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Output {
+    /// The service rejects every set value above a limit.
+    pub limits: Limits,
+}
+
+impl Instrument {
+    /// Terminals that a net can name, such as "+" or "ch1.+".
+    fn terminals(&self) -> Vec<String> {
+        let own = self.class.terminals().iter();
+        if self.outputs.is_empty() {
+            return own.map(ToString::to_string).collect();
+        }
+        let outputs = self.outputs.keys();
+        outputs
+            .flat_map(|output| own.clone().map(move |t| format!("{output}.{t}")))
+            .collect()
+    }
+
+    /// Says what belongs to the outputs, but was stated for the instrument.
+    fn check(&self) -> Result<(), String> {
+        let simulation = &self.simulation;
+        if !self.outputs.is_empty() && self.limits.is_some() {
+            return Err("with \"outputs\", every output has \"limits\" of its own".into());
+        }
+        let several = !self.outputs.is_empty() || !simulation.outputs.is_empty();
+        if several && (simulation.load.is_some() || simulation.ratings.is_some()) {
+            return Err("with several outputs, \"load\" and \"ratings\" belong to \
+                 \"outputs\" in \"simulation\""
+                .into());
+        }
+        Ok(())
+    }
+
+    fn supplies(&self, name: &str) -> Vec<(String, Supply)> {
+        if self.outputs.is_empty() {
+            let supply = Supply {
+                instrument: name.into(),
+                output: String::new(),
+                limits: self.limits.clone().unwrap_or_default(),
+                load: self.simulation.load,
+            };
+            return vec![(name.into(), supply)];
+        }
+        let outputs = self.outputs.iter();
+        outputs
+            .map(|(output, Output { limits })| {
+                let simulated = self.simulation.outputs.get(output);
+                let supply = Supply {
+                    instrument: name.into(),
+                    output: output.clone(),
+                    limits: limits.clone(),
+                    load: simulated.and_then(|simulated| simulated.load),
+                };
+                (format!("{name}.{output}"), supply)
+            })
+            .collect()
+    }
 }
 
 /// How a driver finds its instrument: exactly one of these.
@@ -189,6 +281,28 @@ pub struct Simulation {
     #[schemars(with = "Ohm")]
     pub load: Option<Ohm>,
     /// Ratings of the instrument. It accepts every value if not stated.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SimulatedRatings")]
+    pub ratings: Option<SimulatedRatings>,
+    /// All outputs of an instrument with several ones. If not stated, it has
+    /// those that the setup uses.
+    #[serde(
+        deserialize_with = "unique_outputs",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
+    pub outputs: BTreeMap<String, SimulatedOutput>,
+}
+
+/// One of several outputs of a simulated instrument.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct SimulatedOutput {
+    /// Resistance of the load at the output. No load if not stated.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ohm")]
+    pub load: Option<Ohm>,
+    /// Ratings of the output. It accepts every value if not stated.
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SimulatedRatings")]
     pub ratings: Option<SimulatedRatings>,
@@ -287,7 +401,15 @@ fn unique_instruments<'de, D: Deserializer<'de>>(
         ) -> Result<Self::Value, A::Error> {
             let mut map = BTreeMap::<String, Instrument>::new();
             while let Some(name) = m.next_key_seed(NewName(&map))? {
+                if name == DUT || name == ADAPTER {
+                    return Err(serde::de::Error::custom(match &name[..] {
+                        DUT => "\"dut\" is the device under test",
+                        _ => "\"adapter\" is the test adapter",
+                    }));
+                }
                 let new: Instrument = m.next_value()?;
+                new.check()
+                    .map_err(|e| serde::de::Error::custom(format!("\"{name}\": {e}")))?;
                 let same = |old: &Instrument| {
                     new.connection.is_some()
                         && (&old.driver, &old.connection) == (&new.driver, &new.connection)
@@ -308,7 +430,34 @@ fn unique_instruments<'de, D: Deserializer<'de>>(
     deserializer.deserialize_map(Visitor)
 }
 
-/// Reads the name of an instrument that is not in the map yet. Names are used
+/// Without this, the last of two outputs with the same name would win.
+fn unique_outputs<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Visitor<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<T> {
+        type Value = BTreeMap<String, T>;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("outputs by name")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut m: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut map = BTreeMap::new();
+            while let Some(name) = m.next_key_seed(NewName(&map))? {
+                map.insert(name, m.next_value()?);
+            }
+            match map.is_empty() {
+                true => Err(serde::de::Error::custom("there is no output")),
+                false => Ok(map),
+            }
+        }
+    }
+    deserializer.deserialize_map(Visitor(std::marker::PhantomData))
+}
+
+/// Reads the name of an instrument or output that is not in the map yet. Names are used
 /// in commands, addresses and file names.
 struct NewName<'a, T>(&'a BTreeMap<String, T>);
 
@@ -323,7 +472,7 @@ impl<'de, T> serde::de::DeserializeSeed<'de> for NewName<'_, T> {
 impl<T> serde::de::Visitor<'_> for NewName<'_, T> {
     type Value = String;
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("the name of an instrument")
+        f.write_str("a name")
     }
     fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<String, E> {
         let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
@@ -331,12 +480,6 @@ impl<T> serde::de::Visitor<'_> for NewName<'_, T> {
             return Err(E::custom(format!(
                 "the name \"{name}\" is not valid, it may contain a-z, 0-9, - and _"
             )));
-        }
-        if name == DUT {
-            return Err(E::custom("\"dut\" is the device under test"));
-        }
-        if name == ADAPTER {
-            return Err(E::custom("\"adapter\" is the test adapter"));
         }
         if self.0.contains_key(name) {
             return Err(E::custom(format!("the name \"{name}\" is used twice")));
@@ -473,17 +616,20 @@ impl serde::de::Visitor<'_> for Terminal<'_, '_> {
             let Some(instrument) = nets.instruments.get(owner) else {
                 return Err(E::custom(format!("there is no instrument \"{owner}\"")));
             };
-            let terminals = instrument.class.terminals();
-            if !terminals.contains(&terminal) {
+            let terminals = instrument.terminals();
+            if !terminals.iter().any(|own| own == terminal) {
                 return Err(E::custom(format!(
                     "\"{owner}\" has no terminal \"{terminal}\", only {}",
-                    terminals.join(" and ")
+                    terminals.join(", ")
                 )));
             }
-            let other = |t: &&&str| nets.used.get(&format!("{owner}.{t}")) == Some(&net);
-            if let Some(other) = terminals.iter().find(other).filter(|t| **t != terminal) {
+            // The outputs of one instrument may be joined with each other.
+            let output = text.trim_end_matches(['+', '-']);
+            let own = instrument.class.terminals().iter();
+            let mut others = own.map(|t| format!("{output}{t}")).filter(|t| t != text);
+            if let Some(other) = others.find(|other| nets.used.get(other) == Some(&net)) {
                 return Err(E::custom(format!(
-                    "the net \"{net}\" shorts {owner}.{other} and {text}"
+                    "the net \"{net}\" shorts {other} and {text}"
                 )));
             }
         }
@@ -537,7 +683,11 @@ impl Setup {
     /// Reads and checks the text of a setup. The error begins with the line.
     pub fn parse(text: &str) -> Result<Self, String> {
         // JSON is read by the same parser, because YAML contains it.
-        let setup: Setup = serde_yaml_ng::from_str(text).map_err(place)?;
+        let mut setup: Setup = serde_yaml_ng::from_str(text).map_err(place)?;
+        let instruments = setup.instruments.iter();
+        setup.outputs = instruments
+            .flat_map(|(name, instrument)| instrument.supplies(name))
+            .collect();
         let nets = Nets {
             instruments: &setup.instruments,
             used: BTreeMap::new(),
@@ -577,9 +727,56 @@ mod tests {
         let setup =
             read("instruments:\n  supply:\n    class: PowerSupply\n    driver: simulated\n")
                 .unwrap();
-        let limits = &setup.instruments["supply"].limits;
+        let limits = &setup.outputs["supply"].limits;
         assert_eq!(limits.voltage, Volt(60.0));
         assert_eq!(limits.current, None);
+    }
+
+    /// @relation(MOD-014, scope=function)
+    #[test]
+    fn outputs_have_limits_and_terminals_of_their_own() {
+        let setup = |supply: &str, nets: &str| {
+            read(&format!(
+                "instruments:\n  supply: {{class: PowerSupply, driver: simulated, {supply}}}\n\
+                 connections: {{{nets}}}\n"
+            ))
+        };
+        let two = "outputs: {ch1: {limits: {voltage: 5 V}}, ch2: {}}";
+        let nets = "a: [supply.ch1.+, dut.A], b: [supply.ch2.+, dut.B], \
+                    ground: [supply.ch1.-, supply.ch2.-, dut.GND]";
+        let outputs = setup(two, nets).unwrap().outputs;
+        assert_eq!(Vec::from_iter(outputs.keys()), ["supply.ch1", "supply.ch2"]);
+        assert_eq!(outputs["supply.ch1"].limits.voltage, Volt(5.0));
+        assert_eq!(outputs["supply.ch2"].limits.voltage, Volt(60.0));
+        for (supply, nets, reason) in [
+            (
+                two,
+                "a: [supply.+, dut.A]",
+                "has no terminal \"+\", only ch1.+",
+            ),
+            (two, "a: [supply.ch3.+, dut.A]", "has no terminal \"ch3.+\""),
+            (
+                two,
+                "a: [supply.ch1.+, supply.ch1.-]",
+                "shorts supply.ch1.+",
+            ),
+            ("outputs: {ch1: {}, ch1: {}}", "", "used twice"),
+            ("outputs: {}", "", "there is no output"),
+            ("outputs: {CH1: {}}", "", "is not valid"),
+            (
+                "outputs: {ch1: {}}, limits: {}",
+                "",
+                "\"limits\" of its own",
+            ),
+            (
+                "outputs: {ch1: {}}, simulation: {load: 1 Ohm}",
+                "",
+                "belong to",
+            ),
+        ] {
+            let error = setup(supply, nets).unwrap_err();
+            assert!(error.contains(reason), "{supply}, {nets}: {error}");
+        }
     }
 
     /// @relation(MOD-001, scope=function)
@@ -595,7 +792,8 @@ mod tests {
             supply.driver,
             Driver::Command(vec!["python3".into(), "driver.py".into()])
         );
-        assert_eq!(supply.limits.current, Some(Ampere(0.5)));
+        let limits = &setup.outputs["supply"].limits;
+        assert_eq!(limits.current, Some(Ampere(0.5)));
     }
 
     /// @relation(MOD-003, MOD-004, scope=function)
@@ -627,11 +825,7 @@ mod tests {
         assert_eq!(setup.connections["gnd"], ["a.-", "b.-", "dut.J1.2"]);
         for (net, line, reason) in [
             ("  x: [b.+, c.+]\n", 8, "no instrument \"c\""),
-            (
-                "  x: [b.+, b.OUT]\n",
-                8,
-                "no terminal \"OUT\", only + and -",
-            ),
+            ("  x: [b.+, b.OUT]\n", 8, "no terminal \"OUT\", only +, -"),
             ("  x: [b.+, dut]\n", 8, "\"dut\" is not a terminal"),
             (
                 "  x:\n    - b.+\n    - a.+\n",

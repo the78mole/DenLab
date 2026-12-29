@@ -119,6 +119,7 @@ impl PowerSupply for MySupply {
             regulation: Regulation::Unspecified.into(),
             tripped: tripped.into(),
             controls_locked: self.locked,
+            ..PowerSupplyState::default()
         })
     }
 

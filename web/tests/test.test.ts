@@ -175,3 +175,18 @@ test("names of files and labels of the timeline", () => {
   expect(ticks(0.3)).toHaveLength(7);
   expect(ticks(13.637).at(-1)).toBe(12);
 });
+
+/** @relation(INS-017, TST-001, scope=function) */
+test("an output of an instrument provides a signal", () => {
+  const names = ["supply.ch1", "supply.ch2"];
+  const setup = {
+    ...SETUP,
+    connections: { vin: ["supply.ch1.+", "dut.VIN"], ground: ["supply.ch1.-", "dut.GND"] },
+  };
+  for (const [name, hi] of [["supply.ch1", "dut.VIN"], ["supply.ch2", "supply.ch2.+"]] as const) {
+    const signal = newSignal(name, names, setup);
+    expect(signal.hi).toBe(hi);
+    const step = { ...newStep(), signals: { a: signal } };
+    expect(signalOf(step, name, names, setup)?.[0]).toBe("a");
+  }
+});

@@ -47,14 +47,20 @@ pub struct Config {
     /// Folder for files of the driver.
     pub state_dir: PathBuf,
     pub simulation: Simulation,
+    /// Names of the outputs that the setup uses. Empty if it names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
     /// Where the instrument is connected. Empty if the setup does not say it.
     #[serde(default)]
     pub connection: Option<Connection>,
 }
 
 /// Set values that are checked together.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Values {
+    /// Empty if the outputs have no names.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volt: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,17 +120,120 @@ pub trait PowerSupply: Sized + Send + 'static {
     }
 }
 
+/// Driver for a power supply with several outputs. Every output has a name.
+///
+/// @relation(INS-017, scope=class)
+pub trait PowerSupplies: Sized + Send + 'static {
+    /// Whether `check` is implemented. That is recommended (INS-013).
+    const CHECKS_VALUES: bool = false;
+
+    /// Says why the instrument would not accept set values for `values.output`.
+    /// This works without the instrument, so it has no access to one.
+    fn check(_config: &Config, _values: Values) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// All outputs of the model, also those that the setup does not use, with
+    /// their ratings as far as they are known without the instrument.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn outputs(config: &Config) -> Vec<pb::Output>;
+
+    /// Resolution of the set values of an output in volts and amperes. Values
+    /// read back may differ by half of it.
+    fn resolution(&self, output: &str) -> (f64, f64);
+
+    /// Opens the connection. This must not change anything on the instrument.
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
+    /// Reads all outputs, also those that the setup does not use.
+    fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>>;
+    fn set(&mut self, output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()>;
+    fn set_protection(
+        &mut self,
+        output: &str,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        watt: Option<f64>,
+    ) -> Outcome<()>;
+    fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
+    /// Switches off all outputs, also those that the setup does not use. If one
+    /// fails, it must still try the others.
+    ///
+    /// @relation(SAF-016, scope=function)
+    fn switch_all_off(&mut self) -> Outcome<()>;
+    fn release(&mut self) -> Outcome<()>;
+    /// Resistance at an output from now on, only for simulated instruments.
+    fn simulate(&mut self, _output: &str, _load_ohm: Option<f64>) -> Outcome<()> {
+        Err(Failure::Refused("the instrument is not simulated".into()))
+    }
+}
+
+/// An instrument with one output, which has no name.
+struct Single<T>(T);
+
+impl<T: PowerSupply> PowerSupplies for Single<T> {
+    const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+
+    fn check(config: &Config, values: Values) -> Result<(), String> {
+        T::check(config, values)
+    }
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        vec![pb::Output {
+            name: String::new(),
+            ratings: T::ratings(config),
+        }]
+    }
+    fn resolution(&self, _output: &str) -> (f64, f64) {
+        T::RESOLUTION
+    }
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        T::connect(config).map(|(device, info)| (Self(device), info))
+    }
+    fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>> {
+        Ok(vec![self.0.read()?])
+    }
+    fn set(&mut self, _output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()> {
+        self.0.set(volt, ampere)
+    }
+    fn set_protection(
+        &mut self,
+        _output: &str,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        watt: Option<f64>,
+    ) -> Outcome<()> {
+        self.0.set_protection(volt, ampere, watt)
+    }
+    fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
+        self.0.switch(on)
+    }
+    fn switch_all_off(&mut self) -> Outcome<()> {
+        self.0.switch(false)
+    }
+    fn release(&mut self) -> Outcome<()> {
+        self.0.release()
+    }
+    fn simulate(&mut self, _output: &str, load_ohm: Option<f64>) -> Outcome<()> {
+        self.0.simulate(load_ohm)
+    }
+}
+
 /// Compares set values with the ones read back from the instrument.
 ///
 /// @relation(INS-016, scope=function)
-fn compare<T: PowerSupply>(
-    state: &pb::PowerSupplyState,
+fn compare<T: PowerSupplies>(
+    device: &T,
+    states: &[pb::PowerSupplyState],
+    output: &str,
     volt: Option<f64>,
     ampere: Option<f64>,
 ) -> Outcome<()> {
+    let state = states.iter().find(|state| state.output == output);
+    let state = state.ok_or_else(|| Failure::Refused(format!("there is no output {output}")))?;
+    let resolution = device.resolution(output);
     for (wanted, actual, resolution, unit) in [
-        (volt, state.set_volt, T::RESOLUTION.0, "V"),
-        (ampere, state.set_ampere, T::RESOLUTION.1, "A"),
+        (volt, state.set_volt, resolution.0, "V"),
+        (ampere, state.set_ampere, resolution.1, "A"),
     ] {
         let Some(wanted) = wanted else { continue };
         // Instruments often calculate with 32 bit, so a little more than half.
@@ -137,27 +246,66 @@ fn compare<T: PowerSupply>(
     Ok(())
 }
 
-fn carry_out<T: PowerSupply>(device: &mut T, request: Request) -> Outcome<pb::PowerSupplyState> {
+fn carry_out<T: PowerSupplies>(
+    device: &mut T,
+    request: Request,
+) -> Outcome<Vec<pb::PowerSupplyState>> {
     match request {
         Request::Read(_) => {}
         Request::Set(set) => {
-            device.set(set.volt, set.ampere)?;
-            let state = device.read()?;
-            compare::<T>(&state, set.volt, set.ampere)?;
-            return Ok(state);
+            device.set(&set.output, set.volt, set.ampere)?;
+            let states = device.read()?;
+            compare(device, &states, &set.output, set.volt, set.ampere)?;
+            return Ok(states);
         }
         // @relation(SAF-003, INS-016, scope=line)
         Request::SwitchOn(on) => {
-            device.set_protection(on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
-            compare::<T>(&device.read()?, Some(on.set_volt), Some(on.set_ampere))?;
-            device.switch(true)?;
+            let output = &on.output;
+            device.set_protection(output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
+            let (states, volt, ampere) = (device.read()?, on.set_volt, on.set_ampere);
+            compare(device, &states, output, Some(volt), Some(ampere))?;
+            device.switch(output, true)?;
         }
-        Request::SwitchOff(_) => device.switch(false)?,
+        // @relation(SAF-016, scope=line)
+        Request::SwitchOff(off) if off.output.is_empty() => device.switch_all_off()?,
+        Request::SwitchOff(off) => device.switch(&off.output, false)?,
         Request::Release(_) | Request::Stop(_) => device.release()?,
-        Request::Simulate(simulate) => device.simulate(simulate.load_ohm)?,
+        Request::Simulate(simulate) => device.simulate(&simulate.output, simulate.load_ohm)?,
         _ => return Err(Failure::Refused("unknown request".into())),
     }
     device.read()
+}
+
+/// The answer with the state of the outputs.
+fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
+    match &states[..] {
+        [state] if state.output.is_empty() => Answer::PowerSupply(states.remove(0)),
+        _ => Answer::PowerSupplies(pb::PowerSupplyStates { outputs: states }),
+    }
+}
+
+/// The first message, with the outputs of the instrument.
+///
+/// @relation(ARCH-012, INS-019, scope=function)
+fn hello<T: PowerSupplies>(class: Class, config: &Config) -> pb::Hello {
+    let hello = pb::Hello {
+        protocol_version: pb::VERSION,
+        instrument_class: class.to_string(),
+        checks_values: T::CHECKS_VALUES,
+        ..Default::default()
+    };
+    let mut outputs = T::outputs(config);
+    match &outputs[..] {
+        [output] if output.name.is_empty() => pb::Hello {
+            ratings: outputs.remove(0).ratings,
+            ..hello
+        },
+        _ => pb::Hello {
+            protocol_version: pb::VERSION_OUTPUTS,
+            outputs,
+            ..hello
+        },
+    }
 }
 
 /// What the thread of the instrument has to do.
@@ -165,6 +313,28 @@ enum Job {
     Request(u64, Request),
     /// The driver itself waits for this one.
     Internal(Request, oneshot::Sender<bool>),
+}
+
+impl Job {
+    fn request(&self) -> &Request {
+        match self {
+            Self::Request(_, request) | Self::Internal(request, _) => request,
+        }
+    }
+
+    /// Whether switching off `output` replaces this job. An empty name stands
+    /// for all outputs.
+    fn is_replaced(&self, output: &str) -> bool {
+        match self.request() {
+            // What a simulation is connected to has nothing to do with the output.
+            Request::Simulate(_) => false,
+            _ if output.is_empty() => true,
+            Request::Set(pb::Set { output: own, .. })
+            | Request::SwitchOn(pb::SwitchOn { output: own, .. })
+            | Request::SwitchOff(pb::SwitchOff { output: own }) => own == output,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -189,19 +359,18 @@ impl Queue {
     fn add(&self, job: Job) -> Vec<u64> {
         let mut jobs = self.jobs.lock().unwrap();
         let mut replaced = Vec::new();
-        if let Job::Request(_, Request::SwitchOff(_)) | Job::Internal(Request::SwitchOff(_), _) =
-            job
-        {
-            // What a simulation is connected to has nothing to do with the output.
-            let stays = |job: &Job| matches!(job, Job::Request(_, Request::Simulate(_)));
-            let (stay, go): (Vec<Job>, Vec<Job>) = jobs.drain(..).partition(stays);
-            jobs.extend(stay);
+        if let Request::SwitchOff(off) = job.request() {
+            let (go, stay): (Vec<Job>, Vec<Job>) =
+                jobs.drain(..).partition(|job| job.is_replaced(&off.output));
             replaced.extend(go.into_iter().filter_map(|job| match job {
                 Job::Request(id, _) => Some(id),
                 Job::Internal(..) => None,
             }));
+            jobs.push_back(job);
+            jobs.extend(stay);
+        } else {
+            jobs.push_back(job);
         }
-        jobs.push_back(job);
         self.added.notify_one();
         replaced
     }
@@ -257,6 +426,11 @@ fn failed(failure: Failure) -> Answer {
 ///
 /// @relation(SAF-010, scope=function)
 pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
+    main_outputs::<Single<T>>(class, mode)
+}
+
+/// Like [`main`], for an instrument whose outputs have names.
+pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
     let config = std::env::var(CONFIG)
         .map_err(|_| format!("{CONFIG} is not set. The service starts the drivers."))
         .and_then(|json| serde_json::from_str::<Config>(&json).map_err(|e| e.to_string()));
@@ -305,7 +479,7 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
 /// Reads a list of set values and writes for each why it is not valid, or null.
 ///
 /// @relation(INS-013, scope=function)
-fn check_all<T: PowerSupply>(config: &Config) -> ExitCode {
+fn check_all<T: PowerSupplies>(config: &Config) -> ExitCode {
     let values: Vec<Values> = match serde_json::from_reader(std::io::stdin()) {
         Ok(values) if T::CHECKS_VALUES => values,
         Ok(_) => return ExitCode::FAILURE,
@@ -323,16 +497,22 @@ fn check_all<T: PowerSupply>(config: &Config) -> ExitCode {
 }
 
 /// One attempt, with a connection of its own.
-fn switch_off<T: PowerSupply>(config: &Config) -> Outcome<()> {
+fn switch_off<T: PowerSupplies>(config: &Config) -> Outcome<()> {
     let (mut device, _) = T::connect(config)?;
-    device.switch(false)?;
-    match device.read()?.output_on {
-        true => Err(Failure::Refused("the output is still on".into())),
-        false => Ok(()),
+    device.switch_all_off()?;
+    match device.read()?.iter().find(|state| state.output_on) {
+        Some(state) if state.output.is_empty() => {
+            Err(Failure::Refused("the output is still on".into()))
+        }
+        Some(state) => {
+            let reason = format!("the output {} is still on", state.output);
+            Err(Failure::Refused(reason))
+        }
+        None => Ok(()),
     }
 }
 
-async fn run<T: PowerSupply>(
+async fn run<T: PowerSupplies>(
     class: Class,
     config: Config,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
@@ -343,12 +523,7 @@ async fn run<T: PowerSupply>(
     let hello = pb::ToService {
         reply_to: 0,
         service_time_ns: 0,
-        body: Some(Answer::Hello(pb::Hello {
-            protocol_version: pb::VERSION,
-            instrument_class: class.to_string(),
-            checks_values: T::CHECKS_VALUES,
-            ratings: T::ratings(&config),
-        })),
+        body: Some(Answer::Hello(hello::<T>(class, &config))),
     };
     socket.send(hello.encode_to_vec().into()).await?;
     let (mut sender, mut receiver) = socket.split();
@@ -427,7 +602,7 @@ async fn run<T: PowerSupply>(
                         match queue.next() {
                             Job::Request(id, request) => {
                                 let result = carry_out(&mut device, request);
-                                answer(id, result.map_or_else(failed, Answer::PowerSupply));
+                                answer(id, result.map_or_else(failed, states));
                             }
                             Job::Internal(request, done) => {
                                 let _ = done.send(carry_out(&mut device, request).is_ok());
@@ -463,7 +638,7 @@ async fn internal(queue: &Queue, request: Request) -> bool {
 
 /// The service is gone (SAF-009).
 async fn switch_off_alone(queue: &Queue) -> std::io::Result<()> {
-    if internal(queue, Request::SwitchOff(pb::SwitchOff {})).await {
+    if internal(queue, Request::SwitchOff(pb::SwitchOff::default())).await {
         internal(queue, Request::Stop(pb::Stop {})).await;
         return Ok(());
     }
@@ -481,6 +656,35 @@ async fn switch_off_alone(queue: &Queue) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// @relation(INS-017, SAF-016, scope=function)
+    #[test]
+    fn switching_off_one_output_does_not_replace_requests_for_others() {
+        let set = |output: &str| {
+            Request::Set(pb::Set {
+                output: output.into(),
+                ..Default::default()
+            })
+        };
+        let off = |output: &str| {
+            Request::SwitchOff(pb::SwitchOff {
+                output: output.into(),
+            })
+        };
+        let queue = Queue::default();
+        for (id, output) in [(1, "ch1"), (2, "ch2")] {
+            queue.add(Job::Request(id, set(output)));
+        }
+        queue.add(Job::Request(3, Request::Read(pb::Read {})));
+        assert_eq!(queue.add(Job::Request(4, off("ch1"))), [1]);
+        let first = queue.next();
+        assert!(
+            matches!(first, Job::Request(4, _)),
+            "switching off is first"
+        );
+        assert_eq!(queue.add(Job::Request(5, off(""))), [2, 3]);
+        assert!(matches!(queue.next(), Job::Request(5, _)));
+    }
 
     /// @relation(ARCH-011, scope=function)
     #[test]

@@ -102,7 +102,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
 
     let mut signals = BTreeMap::new();
     for (name, session) in &sessions {
-        if !setup.instruments.contains_key(name) {
+        if !setup.outputs.contains_key(name) {
             return Err(format!("the setup in the recording has no {name}"));
         }
         if switched_off_unseen(session) {

@@ -60,7 +60,8 @@ from sending commands to the instrument.
 [`denlab_drivers/driver.py`](denlab_drivers/driver.py) takes care of the
 [driver protocol](../../docs/driver-protocol.md), the sign of life and the
 switch-off function. Your driver implements the class `PowerSupply` and calls
-`main`.
+`main`. For an instrument with several outputs, it implements `PowerSupplies`
+instead, as in [`tests/two_outputs.py`](tests/two_outputs.py).
 Start with the [template](../templates/README.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) is an
 example for an instrument with a binary protocol.

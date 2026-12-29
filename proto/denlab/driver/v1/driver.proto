@@ -45,11 +45,14 @@ message ToService {
     Connected connected = 11;
     Failed failed = 12;
     PowerSupplyState power_supply = 20;
+    PowerSupplyStates power_supplies = 23;
   }
 }
 
 // First message of a driver.
 message Hello {
+  // 2 if the outputs have names, otherwise 1. A service that only knows version
+  // 1 then rejects the driver, instead of ignoring the names.
   uint32 protocol_version = 1;
   // Name of the instrument class, such as "PowerSupply".
   string instrument_class = 2;
@@ -58,6 +61,17 @@ message Hello {
   // Ratings of the model, known without the instrument (INS-019). Missing if
   // they are unknown.
   Ratings ratings = 4;
+  // All outputs, if they have names (INS-017). `ratings` is then missing. An
+  // instrument with one output may leave out its name.
+  repeated Output outputs = 5;
+}
+
+// One of several outputs of a power supply.
+message Output {
+  // As on the instrument, such as "ch1": lower-case letters, digits, "-" and
+  // "_". The setup uses the same name.
+  string name = 1;
+  Ratings ratings = 2;
 }
 
 // What the output can do. Every value that is unknown is missing. The service
@@ -100,6 +114,8 @@ message Connected {
   // Ratings of this instrument, if they differ from those in Hello. A value
   // that is missing here is as in Hello.
   Ratings ratings = 5;
+  // The same for outputs with names. Only outputs of Hello can be here.
+  repeated Output outputs = 6;
 }
 
 // The request was not carried out.
@@ -111,7 +127,9 @@ message Failed {
 
 // The requests below are those of the class PowerSupply. The driver answers
 // each of them with PowerSupplyState, read from the instrument after the
-// request was carried out, or with Failed.
+// request was carried out, or with Failed. If the outputs have names, it answers
+// with PowerSupplyStates instead, and `output` in a request is one of the names.
+// Otherwise `output` is empty.
 
 message Read {}
 
@@ -119,6 +137,7 @@ message Read {}
 message Set {
   optional double volt = 1;
   optional double ampere = 2;
+  string output = 3;
 }
 
 message SwitchOn {
@@ -132,11 +151,17 @@ message SwitchOn {
   optional double ovp_volt = 3;
   optional double ocp_ampere = 4;
   optional double opp_watt = 5;
+  string output = 6;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
 // Failed and then switches off.
-message SwitchOff {}
+message SwitchOff {
+  // Empty: all outputs of the instrument, also those that the setup does not
+  // use (SAF-016). With a name, only this output. Then only the requests Set
+  // and SwitchOn for the same output are answered with Failed.
+  string output = 1;
+}
 
 // Unlocks the controls on the instrument (INS-012).
 message Release {}
@@ -146,6 +171,7 @@ message Release {}
 message Simulate {
   // Resistance between the terminals. Nothing is connected if it is not stated.
   optional double load_ohm = 1;
+  string output = 2;
 }
 
 message PowerSupplyState {
@@ -159,7 +185,12 @@ message PowerSupplyState {
   Protection tripped = 7;
   // DenLab has locked the controls on the instrument.
   bool controls_locked = 8;
+  // Only within PowerSupplyStates.
+  string output = 9;
 }
+
+// All outputs of the instrument, also those that the setup does not use.
+message PowerSupplyStates { repeated PowerSupplyState outputs = 1; }
 
 enum Regulation {
   REGULATION_UNSPECIFIED = 0;
