@@ -1076,9 +1076,15 @@ fn print_instrument(view: &InstrumentView) {
             );
         }
     }
-    if !view.class.has_output() {
-        return;
+    if view.class.has_output() {
+        print_limits(view);
     }
+    for warning in &view.warnings {
+        println!("  WARNING:  {warning}");
+    }
+}
+
+fn print_limits(view: &InstrumentView) {
     let limits = &view.limits;
     print!("  Limits:   {}", Volt(limits.volt));
     if let Some(ampere) = limits.ampere {
@@ -1099,9 +1105,6 @@ fn print_instrument(view: &InstrumentView) {
     }
     if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
         println!("  Note:     the output stays on if the connection is lost");
-    }
-    for warning in &view.warnings {
-        println!("  WARNING:  {warning}");
     }
 }
 

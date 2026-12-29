@@ -54,12 +54,14 @@ message ToService {
 
 // First message of a driver.
 message Hello {
-  // 4 if some outputs only switch together, otherwise 3 if DenLab cannot switch
+  // 5 if the instrument has several functions, otherwise 4 if some outputs only
+  // switch together, otherwise 3 if DenLab cannot switch
   // one of the outputs, otherwise 2 if the outputs
   // have names, otherwise 1. A service that does not know this version then
   // rejects the driver, instead of ignoring what it does not know.
   uint32 protocol_version = 1;
-  // Name of the instrument class, such as "PowerSupply".
+  // Name of the instrument class, such as "PowerSupply". Empty if the instrument
+  // has several functions.
   string instrument_class = 2;
   // The program can also be started with `check` to check set values (INS-013).
   bool checks_values = 3;
@@ -69,11 +71,24 @@ message Hello {
   // All outputs, if they have names (INS-017). `ratings` is then missing. An
   // instrument with one output may leave out its name.
   repeated Output outputs = 5;
+  // All functions of an instrument that has several ones (INS-028). `outputs`
+  // then has the outputs of all of them, and `ratings` is missing.
+  repeated Function functions = 6;
   // Whether the driver notices that outputs are coupled (INS-021). Only matters
   // for an instrument with several outputs.
   Coupling coupling = 7;
   // What applies to the whole instrument with several outputs (INS-019).
   InstrumentRatings instrument = 8;
+}
+
+// One of several functions of an instrument, such as a power supply and an
+// oscilloscope in one case.
+message Function {
+  // Lower-case letters, digits, "-" and "_", such as "scope". The setup uses the
+  // same name.
+  string name = 1;
+  // Name of its instrument class.
+  string instrument_class = 2;
 }
 
 message InstrumentRatings {
@@ -82,7 +97,9 @@ message InstrumentRatings {
   // The instrument itself keeps the power of all outputs together below
   // max_watt. Set values may then allow more. Switching off does not count.
   bool limits_power = 2;
-  // Terminals of different outputs that are connected inside the instrument.
+  // Terminals of different outputs that are connected inside the instrument. Also
+  // those of an oscilloscope that is one of several functions, such as
+  // "scope.GND".
   repeated ConnectedTerminals connected = 3;
 }
 
@@ -105,7 +122,10 @@ enum Coupling {
 // One of several outputs of a power supply.
 message Output {
   // As on the instrument, such as "ch1": lower-case letters, digits, "-" and
-  // "_". The setup uses the same name.
+  // "_". The setup uses the same name. If the instrument has several functions,
+  // the name of the function and a dot come first, such as "supply.ch1". If the
+  // function has only one output, the name of the function is enough, such as
+  // "supply". All other messages name the output in the same way.
   string name = 1;
   Ratings ratings = 2;
 }
@@ -192,7 +212,9 @@ message Failed {
 // driver answers each of them with PowerSupplyState, read from the instrument
 // after the request was carried out, or with Failed. If the outputs have names,
 // it answers with PowerSupplyStates instead, and `output` in a request is one of
-// the names. Otherwise `output` is empty.
+// the names. Otherwise `output` is empty. An instrument with several functions
+// always answers with PowerSupplyStates, which has the outputs of all functions
+// and may be empty.
 
 message Read {}
 
@@ -295,11 +317,19 @@ message OscilloscopeState {}
 // settings that the instrument does not have, instead of choosing others. It
 // may take the timeout of the trigger and 6 seconds more to answer. The service
 // does not send Read meanwhile.
+//
+// An instrument with several functions is different (INS-030): while it waits for
+// the trigger, the service sends Read and all other requests, and the driver
+// answers them as fast as always. Only another Capture does not come. If the
+// driver cannot switch off otherwise, it aborts the capture and answers it with
+// Failed.
 message Capture {
   repeated CaptureChannel channels = 1;
   double second_per_div = 2;
   // Without it, the capture starts at once.
   optional Trigger trigger = 3;
+  // Name of the function that captures, if the instrument has several ones.
+  string function = 4;
 }
 
 message CaptureChannel {

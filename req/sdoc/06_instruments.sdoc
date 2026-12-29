@@ -573,7 +573,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 956019d55beb4355aa74c854672aa23a
 UID: INS-028
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Instruments with several functions
 STATEMENT: >>>
@@ -633,7 +633,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 586a382fd9354eaba10b34358cdee570
 UID: INS-030
-STATUS: Agreed
+STATUS: Implemented
 STAGE: Later
 TITLE: Functions that affect each other
 STATEMENT: >>>

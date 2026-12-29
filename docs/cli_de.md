@@ -50,7 +50,8 @@ denlab stop
 
 Bei einem Gerät mit [mehreren Ausgängen](#mehrere-ausgänge) ist `NAME` einer
 davon, etwa `supply.ch1`. `status`, `measure`, `off` und `release` nehmen auch
-das Gerät an.
+das Gerät an. Bei einem mit [mehreren Funktionen](#mehrere-funktionen) ist es ein
+Name wie `combo.scope` oder `combo.supply.ch1`.
 
 | Option | Variable | Bedeutung |
 | --- | --- | --- |
@@ -63,7 +64,8 @@ das Gerät an.
 
 Solange der Dienst läuft, bietet er auf diesem Rechner unter
 <http://localhost:7370> die Weboberfläche an. **Test bench** zeigt den Prüfling,
-die Geräte und ihre Verbindungen mit Live-Werten. Die Geräte lassen sich dort
+die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte links, Oszilloskope
+rechts. Die Geräte lassen sich dort
 bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
 Gerät ein Bedienfeld:
 
@@ -359,6 +361,56 @@ des Geräts ab, auch die, die der Aufbau nicht nennt. Dasselbe geschieht
 Test abgebrochen wird oder der Treiber das Abschalten eines einzelnen Ausgangs
 nicht bestätigt. `release` gibt immer die Bedienung des ganzen Geräts frei.
 
+#### Mehrere Funktionen
+
+Manche Geräte sind mehrere in einem Gehäuse, zum Beispiel ein Netzteil und ein
+Oszilloskop. Der Aufbau nennt die Funktionen, die er verwendet, jede mit ihrer
+Klasse und mit eigenen Grenzen, Ausgängen und Klemmen:
+
+```yaml
+instruments:
+  combo:                      # ein Gerät, ein Treiber, eine Verbindung
+    driver: simulated
+    functions:                # statt class, limits und outputs
+      supply:
+        class: PowerSupply
+        outputs:
+          ch1: {limits: {voltage: 12 V, current: 1 A}}
+          ch2: {limits: {voltage: 5 V, current: 1 A}}
+      scope:
+        class: Oscilloscope
+    simulation:               # nur für den Treiber "simulated"
+      functions:              # alle Funktionen des Geräts, sonst die oben
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {}}}
+        scope: {class: Oscilloscope}
+connections:
+  vin: [combo.supply.ch1.+, dut.VIN]
+  logic: [combo.supply.ch2.+, combo.scope.CH2, dut.VDD]
+  output: [combo.scope.CH1, dut.OUT]
+  ground: [combo.supply.ch1.-, combo.supply.ch2.-, combo.scope.GND, dut.GND]
+```
+
+![Prüfplatz mit einem Kombigerät: links sein Netzteil, rechts sein Oszilloskop](images/several-functions.png)
+
+Jede Funktion arbeitet wie ein Gerät ihrer Klasse und heißt zum Beispiel
+`combo.scope`. Alle teilen sich den Treiber und die Verbindung: Geht sie verloren,
+gilt das für alle. `denlab off combo.supply` schaltet eine Funktion ab,
+`denlab off combo` und
+[jeder Zweifelsfall](#was-der-dienst-von-selbst-tut) alle Ausgänge des Geräts, auch
+die einer Funktion, die der Aufbau nicht nennt.
+
+Während das Oszilloskop auf einen Trigger wartet, lassen sich die anderen
+Funktionen bedienen und abschalten. Der Treiber bestimmt die Namen und Klassen.
+Passt der Aufbau nicht, zeigt der Zustand des Geräts, welche möglich sind. Eine
+Funktion, die der Aufbau nicht nennt, bedient DenLab nicht.
+
+Die höchste Leistung aller Ausgänge zusammen gilt für alle Funktionen. Die Namen in
+`connected_terminals` und `coupled_with` beginnen dann mit der Funktion, zum
+Beispiel `connected_terminals: [[supply.ch1.-, scope.GND]]`.
+
+[`examples/combined.yaml`](../examples/combined.yaml) ist ein Aufbau zum
+Ausprobieren.
+
 #### Oszilloskop im Aufbau
 
 Ein Oszilloskop hat keinen Ausgang und kann deshalb keine Limits haben. Das
@@ -527,7 +579,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
 | `GET /api/v1/setup` | Prüfplatz, Prüfadapter, Prüfling und Verbindungen |
-| `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
+| `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät oder einer Funktion mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |

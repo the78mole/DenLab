@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../schema/setup.schema.json
+#
+# One simulated instrument with a power supply and an oscilloscope. Nothing has to
+# be connected.
+instruments:
+  combo:
+    driver: simulated
+    functions:
+      supply:
+        class: PowerSupply
+        outputs:
+          ch1: {limits: {voltage: 12 V, current: 1 A}}
+          ch2: {limits: {voltage: 5 V, current: 1 A}}
+      scope:
+        class: Oscilloscope
+    simulation:
+      functions:
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {load: 20 Ohm}}}
+        scope: {class: Oscilloscope}
+dut:
+  name: DC/DC converter
+connections:
+  vin: [combo.supply.ch1.+, dut.VIN]
+  logic: [combo.supply.ch2.+, combo.scope.CH2, dut.VDD]
+  output: [combo.scope.CH1, dut.OUT]
+  ground: [combo.supply.ch1.-, combo.supply.ch2.-, combo.scope.GND, dut.GND]

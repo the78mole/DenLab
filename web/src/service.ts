@@ -24,8 +24,11 @@ export interface SupplyState {
 
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
-  /** Address of the output, such as `supply` or `supply.ch1`. */
+  /** Address of the output or the function, such as `supply`, `supply.ch1` or
+   * `combo.scope`. */
   name: string;
+  /** The instrument that it belongs to. */
+  instrument: string;
   class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
   simulated: boolean;

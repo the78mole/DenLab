@@ -47,7 +47,7 @@ Der Dienst hängt ein weiteres Argument an:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ-Adresse des Dienstes (nur bei `run`) |
 | `DENLAB_DRIVER_TOKEN` | Geheimnis, an dem der Dienst den Treiber erkennt; es muss die Identität des DEALER-Sockets sein (nur bei `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau, `outputs` mit den Namen der Ausgänge, die der Aufbau verwendet, falls er welche nennt |
+| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts (oder `functions`, eine Liste mit `name` und `class` derer, die der Aufbau verwendet), `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau, `outputs` mit den Namen der Ausgänge, die der Aufbau verwendet, falls er welche nennt |
 
 ## Ablauf
 
@@ -136,6 +136,34 @@ sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
 `together`: Der Treiber setzt die Schwellen aller, vergleicht die Sollwerte aller
 und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
 auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
+
+## Mehrere Funktionen
+
+Ein Gerät kann mehrere Funktionen haben, zum Beispiel ein Netzteil und ein
+Oszilloskop in einem Gehäuse. Der Treiber
+
+- sendet dann die Version 5 des Protokolls und in `functions` von `Hello` alle
+  Funktionen mit Namen und Klasse, auch die, die der Aufbau nicht verwendet.
+  `instrument_class` bleibt leer. Der Dienst weist den Treiber ab, wenn der Aufbau
+  keine, eine andere oder eine andere Klasse nennt.
+- benennt jeden Ausgang nach seiner Funktion: `supply`, wenn die Funktion nur einen
+  hat, sonst `supply.ch1` und so weiter. Dieser Name steht in `outputs` von `Hello`
+  und überall, wo eine Nachricht oder `check` einen Ausgang nennt, auch in `outputs`
+  von `DENLAB_DRIVER_CONFIG`.
+- beantwortet `Read` und alle Anfragen für einen Ausgang mit `PowerSupplyStates`
+  für die Ausgänge aller Funktionen. Gibt es keine, ist die Liste leer.
+- findet den Namen des Oszilloskops in `function` von `Capture`.
+- **beantwortet alle anderen Anfragen, während er auf einen Trigger wartet**, so
+  schnell wie immer. Kann das Gerät dabei nicht abschalten, bricht der Treiber die
+  Aufnahme ab und beantwortet sie mit `Failed`.
+- nennt in `connected` auch die Klemmen des Oszilloskops, zum Beispiel `scope.GND`,
+  wenn es mit `supply.-` verbunden ist.
+- beantwortet eine Anfrage, die wegen einer anderen Funktion nicht möglich ist, mit
+  `Failed` und dem Grund.
+
+Schaltet der Treiber alle Ausgänge ab, gilt das für alle Funktionen. In Rust hat
+die Bibliothek dafür den Trait `Combined`. Die Bibliothek für Python unterstützt
+mehrere Funktionen noch nicht.
 
 ## Gekoppelte Ausgänge
 

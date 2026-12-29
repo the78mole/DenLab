@@ -233,11 +233,11 @@ pub struct InstrumentRatings {
 }
 
 impl InstrumentRatings {
-    /// Refuses values that cannot be true. `is_output` tells whether the
-    /// instrument has an output with this name.
+    /// Refuses values that cannot be true. `has_terminals` tells whether the
+    /// instrument has an output or an oscilloscope with this name.
     pub fn new(
         ratings: pb::InstrumentRatings,
-        is_output: impl Fn(&str) -> bool,
+        has_terminals: impl Fn(&str) -> bool,
     ) -> Result<Self, String> {
         if let Some(watt) = ratings.max_watt.filter(|w| !w.is_finite() || *w < 0.0) {
             return Err(format!(
@@ -248,11 +248,11 @@ impl InstrumentRatings {
         for pb::ConnectedTerminals { terminals } in ratings.connected {
             let is_terminal = |terminal: &&String| {
                 let parts = terminal.rsplit_once('.');
-                parts.is_some_and(|(output, name)| is_output(output) && !name.is_empty())
+                parts.is_some_and(|(output, name)| has_terminals(output) && !name.is_empty())
             };
             if let Some(wrong) = terminals.iter().find(|terminal| !is_terminal(terminal)) {
                 return Err(format!(
-                    "the driver states the connected terminal \"{wrong}\", but it has no such output"
+                    "the driver states the connected terminal \"{wrong}\", but it does not have it"
                 ));
             }
             connected.push(terminals);

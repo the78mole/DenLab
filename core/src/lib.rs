@@ -52,6 +52,12 @@ pub mod protocol {
     ///
     /// @relation(ARCH-012, SAF-017, scope=line)
     pub const VERSION_TOGETHER: u32 = 4;
+
+    /// Version of a driver for an instrument with several functions. An older
+    /// service would not know their classes.
+    ///
+    /// @relation(ARCH-012, INS-028, scope=line)
+    pub const VERSION_FUNCTIONS: u32 = 5;
 }
 
 /// Version of the core, set at build time (see `build.rs`).

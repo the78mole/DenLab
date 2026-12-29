@@ -44,7 +44,7 @@ The service adds one more argument:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
 | `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument (or `functions`, a list with `name` and `class` of those that the setup uses), `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
 
 ## Course
 
@@ -130,6 +130,34 @@ version 4 of the protocol. `SwitchOn` then contains the others in `together`: th
 driver sets the thresholds of all, compares the set values of all and then
 switches once. `SwitchOff` for one of them switches off all, and it also replaces
 a waiting `SwitchOn` that has this output in `together`.
+
+## Several functions
+
+An instrument can have several functions, such as a power supply and an
+oscilloscope in one case. The driver then
+
+- sends version 5 of the protocol and in `functions` of `Hello` all functions with
+  their name and class, also those that the setup does not use. `instrument_class`
+  stays empty. The service rejects the driver if the setup names none, another one
+  or another class.
+- names every output after its function: `supply` if the function has only one,
+  otherwise `supply.ch1` and so on. This name is in `outputs` of `Hello` and
+  wherever a message or `check` names an output, also in `outputs` of
+  `DENLAB_DRIVER_CONFIG`.
+- answers `Read` and all requests for an output with `PowerSupplyStates` for the
+  outputs of all functions. The list is empty if there are none.
+- finds the name of the oscilloscope in `function` of `Capture`.
+- **answers all other requests while it waits for a trigger**, as fast as always.
+  If the instrument cannot switch off meanwhile, the driver aborts the capture and
+  answers it with `Failed`.
+- names in `connected` also the terminals of the oscilloscope, such as `scope.GND`
+  if this is connected to `supply.-`.
+- answers a request that is not possible because of another function with `Failed`
+  and the reason.
+
+If the driver switches off all outputs, this applies to all functions. In Rust, the
+library has the trait `Combined` for this. The library for Python does not support
+several functions yet.
 
 ## Coupled outputs
 
