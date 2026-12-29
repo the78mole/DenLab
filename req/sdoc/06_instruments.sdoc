@@ -657,7 +657,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: b06006835e404a8f89e5b5e14882ab4f
 UID: INS-025
-STATUS: Proposed
+STATUS: Implemented
 STAGE: Later
 TITLE: Oscilloscopes
 STATEMENT: >>>
@@ -667,7 +667,7 @@ RATIONALE: >>>
 An oscilloscope has no output, so nothing has to be switched off and there are no limits. A setting that was changed silently would make a measurement misleading.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 29.12.2026 for the driver of the Hantek 6254BC that the78mole has ordered. Details not agreed yet.
+[Claude] Proposal by Claude, confirmed by the78mole on 29.12.2026. INS-027 covers coupling and impedance of the inputs.
 <<<
 COMMENT: >>>
 [DE] Oszilloskope
@@ -676,7 +676,7 @@ Aussage: DenLab muss eine Geräteklasse ``Oscilloscope`` haben. Der Nutzer muss 
 
 Begründung: Ein Oszilloskop hat keinen Ausgang, deshalb muss nichts abgeschaltet werden und es gibt keine Limits. Eine stillschweigend geänderte Einstellung würde eine Messung irreführend machen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 29.12.2026 für den von the78mole beauftragten Treiber des Hantek 6254BC. Einzelheiten noch nicht abgestimmt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 29.12.2026 bestätigt. Kopplung und Impedanz der Eingänge behandelt INS-027.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -709,3 +709,31 @@ Kommentar: [Claude] Vorschlag von Claude vom 29.12.2026 für den von the78mole b
 RELATIONS:
 - TYPE: Parent
   VALUE: UR-004
+
+[REQUIREMENT]
+MID: 922dfc0de6be485b86e5b573b816de6f
+UID: INS-027
+STATUS: Proposed
+STAGE: Later
+TITLE: Inputs of an oscilloscope
+STATEMENT: >>>
+The user must be able to choose the coupling (DC, AC or GND) and the input impedance (1 MOhm or 50 Ohm) of every channel of an oscilloscope, as far as the instrument has them. If not stated, DC and 1 MOhm apply. DenLab must only set 50 Ohm if the user states it explicitly. DenLab must reject a setting that the instrument does not have. The result of a capture must state the coupling and the impedance of every channel.
+<<<
+RATIONALE: >>>
+Coupling and impedance change what an oscilloscope shows, and not every instrument has all of them. With 50 Ohm, an input withstands much less voltage, often only about 5 V, and loads the device under test.
+<<<
+COMMENT: >>>
+[Claude] Asked for by the78mole on 29.12.2026 in the review of INS-025, details proposed by Claude. the78mole has agreed to add it as a proposal.
+<<<
+COMMENT: >>>
+[DE] Eingänge eines Oszilloskops
+
+Aussage: Der Nutzer muss für jeden Kanal eines Oszilloskops die Kopplung (DC, AC oder GND) und die Eingangsimpedanz (1 MOhm oder 50 Ohm) wählen können, soweit das Gerät sie hat. Ohne Angabe gelten DC und 1 MOhm. DenLab darf 50 Ohm nur einstellen, wenn der Nutzer es ausdrücklich angibt. Eine Einstellung, die das Gerät nicht hat, muss DenLab ablehnen. Das Ergebnis einer Aufnahme muss Kopplung und Impedanz jedes Kanals nennen.
+
+Begründung: Kopplung und Impedanz ändern, was ein Oszilloskop zeigt, und nicht jedes Gerät hat alle davon. Mit 50 Ohm verträgt ein Eingang viel weniger Spannung, oft nur etwa 5 V, und belastet den Prüfling.
+
+Kommentar: [Claude] Von the78mole am 29.12.2026 beim Review von INS-025 angeregt, Einzelheiten von Claude vorgeschlagen. the78mole hat zugestimmt, sie als Vorschlag aufzunehmen.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
