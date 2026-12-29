@@ -203,7 +203,7 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
 
 
 import pytest
-@pytest.mark.parametrize('n', range(12))
+@pytest.mark.parametrize('n', range(120))
 def test_outputs_of_one_instrument(tmp_path, n):
     """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
