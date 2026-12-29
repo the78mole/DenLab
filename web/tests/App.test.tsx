@@ -604,4 +604,7 @@ test("an output that cannot be switched is never shown as off", async () => {
   answer = () => Response.json({ outputs: [], not_switchable: ["supply"] });
   await click("All Outputs Off");
   screen.getByText(/All other outputs are off.*cannot switch supply/s);
+  // That is wrong as soon as another one is switched on.
+  send(supply({ output_on: true }, { ratings }), supply({ output_on: true }, { name: "b" }));
+  expect(screen.getByRole("status").textContent).toBe("");
 });

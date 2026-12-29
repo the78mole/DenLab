@@ -1353,7 +1353,7 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 2") && error.contains("version 99"),
+        error.contains("version 3") && error.contains("version 99"),
         "{error}"
     );
 }
@@ -1761,6 +1761,26 @@ connections:
         assert!(Instant::now() < deadline, "the connection is not lost");
     }
     assert!(!lab.instrument("supply.ch1").output_on);
+    // The unnamed one is still shown while its instrument is not connected.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    lab.fault("supply", "lost");
+    loop {
+        let view = lab.ok(&["status", "supply.ch1"]);
+        let warnings = view["warnings"].to_string();
+        assert!(warnings.contains("hidden may be on"), "{view}");
+        if view["connection"] == "lost" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lab.ok(&["status", "supply.ch1"])["connection"] != "connected" {
+        assert!(
+            Instant::now() < deadline,
+            "the instrument does not come back"
+        );
+    }
 
     let events = "{at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}";
     let file = lab.directory.path().join("always.yaml");
@@ -1787,4 +1807,27 @@ connections:
     let results = lab.ok(&["all-off"]);
     assert_eq!(results["outputs"][0]["off"], true, "{results}");
     assert!(!lab.instrument("supply.ch1").output_on);
+}
+
+/// The driver is rejected because the setup is wrong. All the same, an output
+/// that cannot be switched must not be reported as off.
+///
+/// @relation(SAF-018, scope=function)
+#[test]
+fn rejected_driver_has_said_what_cannot_be_switched() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs: {wrong: {}}
+    simulation: {outputs: {ch1: {}, always: {ratings: {not_switchable: true}}}}
+",
+    );
+    assert_eq!(lab.ok(&["status", "supply"])["connection"], "rejected");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(
+        results["not_switchable"],
+        serde_json::json!(["supply.always"])
+    );
 }

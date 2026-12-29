@@ -169,7 +169,10 @@ pub trait PowerSupplies: Sized + Send + 'static {
 }
 
 /// An instrument with one output, which has no name.
-struct Single<T>(T);
+struct Single<T> {
+    device: T,
+    unswitchable: bool,
+}
 
 impl<T: PowerSupply> PowerSupplies for Single<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
@@ -187,13 +190,18 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         T::RESOLUTION
     }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
-        T::connect(config).map(|(device, info)| (Self(device), info))
+        let unswitchable = T::ratings(config).is_some_and(|ratings| ratings.unswitchable);
+        let single = |device| Self {
+            device,
+            unswitchable,
+        };
+        T::connect(config).map(|(device, info)| (single(device), info))
     }
     fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>> {
-        Ok(vec![self.0.read()?])
+        Ok(vec![self.device.read()?])
     }
     fn set(&mut self, _output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()> {
-        self.0.set(volt, ampere)
+        self.device.set(volt, ampere)
     }
     fn set_protection(
         &mut self,
@@ -202,19 +210,22 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()> {
-        self.0.set_protection(volt, ampere, watt)
+        self.device.set_protection(volt, ampere, watt)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
-        self.0.switch(on)
+        self.device.switch(on)
     }
     fn switch_all_off(&mut self) -> Outcome<()> {
-        self.0.switch(false)
+        match self.unswitchable {
+            true => Ok(()),
+            false => self.device.switch(false),
+        }
     }
     fn release(&mut self) -> Outcome<()> {
-        self.0.release()
+        self.device.release()
     }
     fn simulate(&mut self, _output: &str, load_ohm: Option<f64>) -> Outcome<()> {
-        self.0.simulate(load_ohm)
+        self.device.simulate(load_ohm)
     }
 }
 

@@ -287,6 +287,8 @@ seine Grenzen überschreiten, steht dort eine Warnung, solange der Aufbau gelade
 ist. Sieh für ihn einen Schalter in Hardware vor. In der Simulation heißt das
 `not_switchable: true` in den Nenndaten.
 
+![Prüfplatz nach dem Abschalten aller Ausgänge; einen davon kann DenLab nicht schalten](images/not-switchable.png)
+
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
 einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge

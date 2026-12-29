@@ -68,7 +68,7 @@ export function App() {
           ))}
         </div>
         {live && <Recorder running={live.recording} />}
-        <AllOff someOn={!!instruments?.some((i) => i.state?.output_on)} />
+        <AllOff someOn={!!instruments?.some((i) => i.state?.output_on && !i.ratings?.unswitchable)} />
       </header>
       {error && !setup && (
         <p className="warning">The test bench is not available: {error}</p>
@@ -112,13 +112,14 @@ export function App() {
 }
 
 const DONE = "All outputs are off.";
+const OTHERS = "All other outputs are off.";
 
 /** @relation(SAF-004, SAF-006, SAF-018, scope=function) */
 function AllOff({ someOn }: { someOn: boolean }) {
   const [message, setMessage] = useState<string | null>(null);
   // Someone has switched an output on again.
   useEffect(() => {
-    if (someOn) setMessage((now) => (now === DONE ? null : now));
+    if (someOn) setMessage((now) => (now?.startsWith(DONE) || now?.startsWith(OTHERS) ? null : now));
   }, [someOn]);
   useEffect(() => {
     if (message !== DONE) return;
@@ -137,7 +138,7 @@ function AllOff({ someOn }: { someOn: boolean }) {
         ),
       ];
       if (on.length === 0 && problems.length > 0) {
-        problems.unshift("All other outputs are off.");
+        problems.unshift(OTHERS);
       }
       setMessage(problems.length === 0 ? DONE : problems.join("\n"));
     } catch (reason) {

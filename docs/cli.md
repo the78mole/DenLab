@@ -277,6 +277,8 @@ outputs. If its fixed values can exceed its limits, there is a warning as long a
 the setup is loaded. Provide a switch in hardware for it. In the simulation, it
 is `not_switchable: true` in the ratings.
 
+![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the

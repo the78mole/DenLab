@@ -129,7 +129,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
       )}
 
       <div className="output">
-        <p>
+        <p className={supply.switchable ? undefined : "wide"}>
           Output <strong>{output}</strong>
         </p>
         {supply.switchable && (

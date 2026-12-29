@@ -524,7 +524,9 @@ impl Output {
     }
 
     fn contradiction(&self, ratings: Option<&Ratings>) -> Option<String> {
-        ratings?.contradiction(&self.limits)
+        // Otherwise, there is a clearer warning.
+        let ratings = ratings.filter(|ratings| !(ratings.unswitchable && ratings.fixed_volt))?;
+        ratings.contradiction(&self.limits)
     }
 
     /// Warnings that do not need the state of the output.
@@ -722,23 +724,15 @@ impl Instrument {
 
     fn store(&self, states: &[Measured]) {
         let unswitchable = self.unswitchable();
-        let others: Vec<String> = states
+        let on = states
             .iter()
+            .filter(|other| other.state.output_on && !unswitchable.contains(&other.output))
             .filter(|other| self.outputs.iter().all(|own| own.output != other.output))
-            .filter_map(|other| {
+            .map(|other| {
                 let output = &other.output;
-                match unswitchable.contains(output) {
-                    true => Some(format!(
-                        "The output {output} may be on: DenLab cannot switch it, and the setup \
-                         does not name it"
-                    )),
-                    false if other.state.output_on => Some(format!(
-                        "The output {output} is on, but the setup does not name it"
-                    )),
-                    false => None,
-                }
-            })
-            .collect();
+                format!("The output {output} is on, but the setup does not name it")
+            });
+        let others: Vec<String> = on.chain(self.unnamed_warnings()).collect();
         for output in &self.outputs {
             if let Some(measured) = states.iter().find(|state| state.output == output.output) {
                 self.store_one(output, measured.state.clone(), &others);
@@ -777,6 +771,7 @@ impl Instrument {
     fn disconnected(&self, connection: Connection, error: String) {
         *self.token.lock().unwrap() = None;
         let greeting = self.greeting();
+        let unnamed = self.unnamed_warnings();
         for (i, output) in self.outputs.iter().enumerate() {
             let mut view = output.view.lock().unwrap();
             if view.error.as_ref() != Some(&error) {
@@ -793,6 +788,7 @@ impl Instrument {
             let model = greeting.as_ref().map(|greeting| &greeting.outputs);
             view.ratings = model.and_then(|model| model.get(&output.output)?.clone());
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
+            view.warnings.extend(unnamed.clone());
         }
     }
 
@@ -806,6 +802,22 @@ impl Instrument {
         let greeting = self.greeting();
         let names = greeting.iter().flat_map(|g| unswitchable(&g.outputs));
         names.map(Into::into).collect()
+    }
+
+    /// Warnings for outputs that DenLab cannot switch and that nothing else
+    /// shows, because the setup does not name them.
+    ///
+    /// @relation(SAF-018, scope=function)
+    fn unnamed_warnings(&self) -> Vec<String> {
+        let mut names = self.unswitchable();
+        names.retain(|name| self.outputs.iter().all(|own| own.output != *name));
+        let warning = |name| {
+            format!(
+                "The output {name} may be on: DenLab cannot switch it, and the setup does not \
+                 name it"
+            )
+        };
+        names.into_iter().map(warning).collect()
     }
 
     /// Whether DenLab can switch at least one output.
@@ -1173,6 +1185,12 @@ impl Service {
                     hello.instrument_class, instrument.config.class
                 ));
             }
+            // Also if the setup does not fit: switching off needs to know which
+            // outputs cannot be switched.
+            *instrument.greeting.lock().unwrap() = Some(Greeting {
+                checks_values: hello.checks_values,
+                outputs: outputs.clone(),
+            });
             instrument.fits(&outputs).map(|()| outputs)
         });
         let model = match model {
@@ -1187,15 +1205,13 @@ impl Service {
                 return Err(ConnectError::Rejected(reason));
             }
         };
+        let unnamed = instrument.unnamed_warnings();
         for output in &instrument.outputs {
             let mut view = output.view.lock().unwrap();
             view.ratings = model[&output.output].clone();
             view.warnings = output.lasting_warnings(view.ratings.as_ref());
+            view.warnings.extend(unnamed.clone());
         }
-        *instrument.greeting.lock().unwrap() = Some(Greeting {
-            checks_values: hello.checks_values,
-            outputs: model.clone(),
-        });
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });
@@ -1210,7 +1226,7 @@ impl Service {
             _ => return Err("the driver did not answer Connected".to_string().into()),
         };
         // Trying again would not change the driver.
-        let actual = match hello.outputs.is_empty() {
+        let actual = match hello.protocol_version == pb::VERSION || hello.outputs.is_empty() {
             true => output_ratings(vec![pb::Output {
                 name: String::new(),
                 ratings: info.ratings,
@@ -1515,6 +1531,9 @@ impl Service {
             name: name.clone(),
             off: result.is_ok(),
             detail: match result {
+                Ok(()) if instrument.greeting().is_none() => format!(
+                    "{function}. The driver has not said whether an output cannot be switched"
+                ),
                 Ok(()) if only.is_some_and(|only| !only.output.is_empty()) => {
                     format!("{function}, for all outputs of {}", instrument.name)
                 }

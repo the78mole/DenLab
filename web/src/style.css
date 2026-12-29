@@ -545,6 +545,10 @@ main.bench > .react-flow {
   gap: 0.375rem;
 }
 
+.output .wide {
+  grid-column: 1 / -1;
+}
+
 .always {
   max-width: 6rem;
   margin: 0;
