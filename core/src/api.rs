@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
-use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service};
+use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service, Views};
 use crate::session;
 use crate::setup::SetupFile;
 use crate::test_file::Test;
@@ -117,6 +117,8 @@ async fn complete<T: Send + 'static>(work: impl Future<Output = T> + Send + 'sta
 }
 
 type View = Result<Json<InstrumentView>, Error>;
+/// Of an output, or of all outputs of an instrument.
+type ViewsOf = Result<Json<Views>, Error>;
 
 fn info(service: &Service) -> ServiceInfo {
     let setup = &service.setup;
@@ -154,11 +156,11 @@ async fn status(State(app): State<App>) -> Json<Status> {
     })
 }
 
-async fn status_of(State(app): State<App>, Path(name): Path<String>) -> View {
+async fn status_of(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
     app.service.status_of(&name).await.map(Json)
 }
 
-async fn read(State(app): State<App>, Path(name): Path<String>) -> View {
+async fn read(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
     app.service.read_now(&name).await.map(Json)
 }
 
@@ -178,13 +180,13 @@ async fn on(State(app): State<App>, Path(name): Path<String>) -> View {
         .map(Json)
 }
 
-async fn off(State(app): State<App>, Path(name): Path<String>) -> View {
+async fn off(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
     complete(async move { app.service.switch_off_one(&name).await })
         .await
         .map(Json)
 }
 
-async fn release(State(app): State<App>, Path(name): Path<String>) -> View {
+async fn release(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
     complete(async move { app.service.release(&name).await })
         .await
         .map(Json)

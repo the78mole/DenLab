@@ -11,7 +11,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use denlab_core::mock::{self, Instrument};
+use denlab_core::mock;
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 
@@ -132,10 +132,10 @@ impl Lab {
         String::from_utf8(output.stderr).unwrap()
     }
 
-    fn instrument(&self, name: &str) -> Instrument {
+    fn instrument(&self, name: &str) -> mock::Output {
         // On Windows, reading fails while the driver replaces the file.
         for _ in 0..100 {
-            if let Ok(instrument) = Instrument::load(&mock::file(&self.state(), name)) {
+            if let Ok(instrument) = mock::Output::load(&mock::file(&self.state(), name)) {
                 return instrument;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -143,7 +143,7 @@ impl Lab {
         panic!("cannot read {name}");
     }
 
-    fn prepare(&self, name: &str, instrument: &Instrument) {
+    fn prepare(&self, name: &str, instrument: &mock::Output) {
         instrument.store(&mock::file(&self.state(), name)).unwrap();
     }
 
@@ -392,7 +392,7 @@ fn set_values_outside_the_ratings_are_rejected() {
     let set_ampere = 4.0;
     lab.prepare(
         "supply",
-        &Instrument {
+        &mock::Output {
             set_ampere,
             ..instrument
         },
@@ -436,14 +436,14 @@ steps:
     std::fs::write(&file, test).unwrap();
     let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
     assert!(error.contains("which is more than the 10.52 W"), "{error}");
-    assert_eq!(lab.instrument("supply"), Instrument::default());
+    assert_eq!(lab.instrument("supply"), mock::Output::default());
 }
 
 /// @relation(SAF-011, SAF-014, SAF-001, scope=function)
 #[test]
 fn connecting_changes_nothing_and_warns() {
     let lab = Lab::new(ONE);
-    let before = Instrument {
+    let before = mock::Output {
         output_on: true,
         set_volt: 30.0,
         set_ampere: 2.0,
@@ -668,16 +668,20 @@ impl Lab {
 
     /// Starts a test and waits until both outputs are on.
     fn start_test(&self, file: &str) -> Child {
+        self.start_test_with(file, ["first", "second"])
+    }
+
+    fn start_test_with(&self, file: &str, outputs: [&str; 2]) -> Child {
         let mut command = self.command(&["--json", "test", "run", file]);
         let test = command.stdout(Stdio::piped()).spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !(self.instrument("first").output_on && self.instrument("second").output_on) {
+        while !outputs.iter().all(|name| self.instrument(name).output_on) {
             assert!(Instant::now() < deadline, "the test does not start");
             std::thread::sleep(Duration::from_millis(10));
         }
         // The service knows it a little later.
         let on = |name| self.ok(&["status", name])["state"]["output_on"] == true;
-        while !(on("first") && on("second")) {
+        while !outputs.into_iter().all(on) {
             assert!(Instant::now() < deadline, "the test has ended");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1349,7 +1353,213 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 1") && error.contains("version 99"),
+        error.contains("version 2") && error.contains("version 99"),
         "{error}"
     );
+}
+
+/// The instrument has a third output, which the setup does not use.
+const OUTPUTS: &str = "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      ch1: {limits: {voltage: 12 V}}
+      ch2: {limits: {voltage: 5 V}}
+    simulation:
+      outputs:
+        ch1: {load: 10 Ohm}
+        ch2: {ratings: {current: 2 A}}
+        ch3: {}
+connections:
+  a: [supply.ch1.+, dut.A]
+  b: [supply.ch2.+, dut.B]
+  ground: [supply.ch1.-, supply.ch2.-, dut.GND]
+";
+const ALL_OUTPUTS: [&str; 3] = ["supply.ch1", "supply.ch2", "supply.ch3"];
+
+impl Lab {
+    /// Somebody switches on the third output on the instrument itself.
+    fn switch_on_third(&self) {
+        let on = mock::Output {
+            output_on: true,
+            set_volt: 3.3,
+            ..Default::default()
+        };
+        self.prepare("supply.ch3", &on);
+    }
+
+    fn outputs_on(&self) -> Vec<&str> {
+        let on = |name: &&str| self.instrument(name).output_on;
+        ALL_OUTPUTS.into_iter().filter(on).collect()
+    }
+}
+
+/// @relation(INS-017, MOD-014, SAF-016, scope=function)
+#[test]
+fn outputs_are_operated_separately() {
+    let lab = Lab::new(OUTPUTS);
+    let status = lab.ok(&["status"]);
+    let views = status["instruments"].as_array().unwrap();
+    let names: Vec<_> = views.iter().map(|view| &view["name"]).collect();
+    assert_eq!(names, ["supply.ch1", "supply.ch2"]);
+
+    lab.ok(&["set", "supply.ch1", "--voltage", "11 V", "--current", "2 A"]);
+    lab.ok(&["set", "supply.ch2", "--voltage", "5 V", "--current", "1 A"]);
+    let current = &["--current", "3 A"][..];
+    for (code, name, values, reason) in [
+        (4, "supply.ch2", &["--voltage", "6 V"][..], "limit of 5 V"),
+        (4, "supply.ch2", current, "more than the 2 A"),
+        (
+            4,
+            "supply",
+            current,
+            "name one of them: supply.ch1, supply.ch2",
+        ),
+        (2, "supply.ch3", current, "there is no instrument"),
+    ] {
+        let error = lab.fails(code, &[&["set", name], values].concat());
+        assert!(error.contains(reason), "{error}");
+    }
+    let error = lab.fails(4, &["on", "supply"]);
+    assert!(error.contains("name one of them"), "{error}");
+    let error = lab.fails(2, &["on", "supply.ch3"]);
+    assert!(error.contains("there is no instrument"), "{error}");
+    assert_eq!(lab.instrument("supply.ch3"), mock::Output::default());
+
+    let view = lab.ok(&["on", "supply.ch1"]);
+    assert_eq!(view["name"], "supply.ch1");
+    assert_eq!(view["state"]["ampere"], 1.1);
+    assert_eq!(lab.instrument("supply.ch1").ovp_volt, Some(12.0));
+    assert_eq!(lab.outputs_on(), ["supply.ch1"]);
+    lab.ok(&["on", "supply.ch2"]);
+    lab.switch_on_third();
+    let measured = lab.ok(&["measure", "supply"]);
+    for view in measured.as_array().unwrap() {
+        let warning = view["warnings"][0].as_str().unwrap();
+        assert!(warning.contains("ch3 is on"), "{warning}");
+    }
+
+    let view = lab.ok(&["off", "supply.ch1"]);
+    assert_eq!(view["state"]["output_on"], false);
+    assert_eq!(lab.outputs_on(), ["supply.ch2", "supply.ch3"]);
+    // The whole instrument, also the output that the setup does not name.
+    assert_eq!(lab.ok(&["off", "supply"]).as_array().unwrap().len(), 2);
+    assert!(lab.outputs_on().is_empty());
+
+    lab.ok(&["on", "supply.ch2"]);
+    lab.switch_on_third();
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(
+        results["outputs"].as_array().map(Vec::len),
+        Some(1),
+        "{results}"
+    );
+    assert!(lab.outputs_on().is_empty());
+}
+
+/// @relation(SAF-009, SAF-010, SAF-016, scope=function)
+#[test]
+fn all_outputs_of_an_instrument_go_off_when_in_doubt() {
+    // The driver does not confirm that one output is off.
+    let lab = Lab::new(OUTPUTS);
+    lab.switch_on(&["supply.ch1", "supply.ch2"]);
+    lab.switch_on_third();
+    lab.fault("supply", "hang");
+    lab.ok(&["off", "supply.ch1"]);
+    assert!(lab.outputs_on().is_empty());
+
+    // The service is gone.
+    let lab = Lab::new(OUTPUTS);
+    let mut service = lab.serve();
+    lab.switch_on(&["supply.ch1"]);
+    lab.switch_on_third();
+    service.kill().unwrap();
+    service.wait().unwrap();
+    lab.time_until_off(&ALL_OUTPUTS, Duration::from_secs(5));
+}
+
+/// @relation(SAF-007, SAF-008, SAF-013, SAF-016, scope=function)
+#[test]
+fn outputs_without_a_name_in_the_setup_go_off_too() {
+    let other = "  other: {class: PowerSupply, driver: simulated}\nconnections:";
+    let lab = Lab::new(&OUTPUTS.replace("connections:", other));
+    // The driver of this instrument crashes, or the one of another instrument.
+    for name in ["supply", "other"] {
+        lab.within_15_s(|| lab.run(&["on", "supply.ch1"]).status.success());
+        lab.switch_on_third();
+        lab.fault(name, "crash");
+        lab.time_until_off(&ALL_OUTPUTS, Duration::from_secs(5));
+        std::fs::remove_file(mock::fault(&lab.state(), name)).unwrap();
+        lab.within_15_s(|| {
+            lab.ok(&["status", name])
+                .to_string()
+                .contains("\"connected\"")
+        });
+    }
+    lab.ok(&["on", "supply.ch1"]);
+    lab.switch_on_third();
+    lab.ok(&["stop"]);
+    assert!(lab.outputs_on().is_empty());
+}
+
+/// @relation(MOD-014, scope=function)
+#[test]
+fn setup_must_name_outputs_that_the_instrument_has() {
+    let named =
+        "    outputs:\n      ch1: {limits: {voltage: 12 V}}\n      ch2: {limits: {voltage: 5 V}}\n";
+    let without = OUTPUTS.split("connections:").next().unwrap();
+    assert!(without.contains(named));
+    for (outputs, reason) in [
+        (
+            "",
+            "The setup must name those it uses in \"outputs\": ch1, ch2, ch3",
+        ),
+        (
+            "    outputs: {ch4: {}}\n",
+            "no output \"ch4\", only: ch1, ch2, ch3",
+        ),
+    ] {
+        let lab = Lab::new(&without.replace(named, outputs));
+        let view = &lab.ok(&["status"])["instruments"][0];
+        assert_eq!(view["connection"], "rejected", "{view}");
+        let error = view["error"].as_str().unwrap();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+/// @relation(INS-017, SAF-016, TST-008, scope=function)
+#[test]
+fn outputs_of_one_instrument_are_signals_of_a_test() {
+    let lab = Lab::new(OUTPUTS);
+    let file = lab.test_file("1200 ms");
+    // Different voltages, which must not be mixed up.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let expected = "expected: [\
+        {signal: a, from: 300 ms, to: 700 ms, voltage: {max: 4 V}, current: {min: 100 mA}}, \
+        {signal: b, from: 300 ms, to: 700 ms, voltage: {min: 4.9 V}, current: {max: 0 A}}], \
+        model: {load: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}, signals: {a: ";
+    let text = text.replacen("signals: {a: ", expected, 1);
+    let (a, b) = text.split_once("b: {").unwrap();
+    let b = b.replacen("voltage: 2 V", "voltage: 5 V", 1);
+    let b = b.replacen("voltage: 4 V", "voltage: 5 V", 1);
+    std::fs::write(&file, format!("{a}b: {{{b}")).unwrap();
+    lab.ok(&["record", "start"]);
+    let run = lab.ok(&["test", "run", &file]);
+    assert_eq!(run["verdict"], "passed", "{run}");
+    lab.ok(&["record", "stop"]);
+    let recorded = lab.run(&["test", "from-recording"]);
+    let recorded = String::from_utf8(recorded.stdout).unwrap();
+    for signal in ["supply.ch1:", "supply.ch2:", "hi: dut.A", "hi: dut.B"] {
+        assert!(recorded.contains(signal), "{recorded}");
+    }
+
+    // A test that ends well leaves the other outputs alone.
+    lab.switch_on_third();
+    lab.ok(&["test", "run", &file]);
+    assert_eq!(lab.outputs_on(), ["supply.ch3"]);
+    let test = lab.start_test_with(&lab.test_file("60 s"), ["supply.ch1", "supply.ch2"]);
+    lab.ok(&["off", "supply.ch2"]);
+    assert_eq!(lab.aborted(test), "supply.ch2 was switched off");
+    assert!(lab.outputs_on().is_empty());
 }

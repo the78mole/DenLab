@@ -24,6 +24,7 @@ export interface SupplyState {
 
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
+  /** Address of the output, such as `supply` or `supply.ch1`. */
   name: string;
   class: string;
   /** Tests need a consent for all others. */

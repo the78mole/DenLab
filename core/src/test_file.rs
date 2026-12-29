@@ -180,8 +180,8 @@ pub struct Signal {
     pub hi: String,
     /// Negative terminal, such as "dut.GND".
     pub lo: String,
-    /// Name of the instrument in the setup. Only needed if more than one can
-    /// provide the signal.
+    /// Name of the instrument in the setup, or of its output such as
+    /// "supply.ch1". Only needed if more than one can provide the signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instrument: Option<String>,
     /// What changes, in the order of time.
@@ -312,7 +312,14 @@ impl Test {
                         if before.replace((volt, ampere)) != Some((volt, ampere)) {
                             let place =
                                 format!("step \"{}\": signal \"{name}\": at {at}", step.name);
-                            all.push((place, Values { volt, ampere }));
+                            all.push((
+                                place,
+                                Values {
+                                    volt,
+                                    ampere,
+                                    ..Default::default()
+                                },
+                            ));
                         }
                     }
                     last = event.at.0;
@@ -350,7 +357,7 @@ impl Step {
                     "{instrument} already provides the signal \"{other}\""
                 )));
             }
-            let limits = &setup.instruments[instrument].limits;
+            let limits = &setup.outputs[instrument].limits;
             signal.check(self.duration, limits).map_err(error)?;
         }
         for expected in &self.expected {
@@ -439,8 +446,8 @@ impl<T: PartialOrd + fmt::Display> Range<T> {
 }
 
 impl Signal {
-    /// The instrument that provides this signal: the one that is connected to
-    /// both terminals.
+    /// Address of the output that provides this signal: the one that is
+    /// connected to both terminals.
     ///
     /// @relation(TST-002, scope=function)
     pub fn instrument<'a>(&self, setup: &'a Setup) -> Result<&'a str, String> {
@@ -453,7 +460,7 @@ impl Signal {
             }
         };
         let connected: Vec<&str> = setup
-            .instruments
+            .outputs
             .keys()
             .map(String::as_str)
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))

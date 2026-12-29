@@ -228,7 +228,7 @@
           "type": "string"
         },
         "instrument": {
-          "description": "Name of the instrument in the setup. Only needed if more than one can\nprovide the signal.",
+          "description": "Name of the instrument in the setup, or of its output such as\n\"supply.ch1\". Only needed if more than one can provide the signal.",
           "type": [
             "string",
             "null"

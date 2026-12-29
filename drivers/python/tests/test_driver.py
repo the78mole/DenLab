@@ -1,6 +1,8 @@
 """The parts of the driver that need neither a service nor an instrument."""
 
-from denlab_drivers.driver import Runner
+from types import SimpleNamespace
+
+from denlab_drivers.driver import Job, Queue, Runner
 
 SECOND = 1_000_000_000
 
@@ -19,3 +21,15 @@ def test_clock_does_not_go_back_after_a_late_message():
     assert runner.service_time(3 * SECOND) >= 102 * SECOND
     runner.set_clock(round(201.95 * SECOND), own=103 * SECOND)
     assert runner.service_time(103 * SECOND) == round(201.95 * SECOND)
+
+
+def test_switching_off_one_output_does_not_replace_requests_for_others():
+    """@relation(INS-017, SAF-016, scope=function)"""
+    queue = Queue()
+    for number, name, output in ((1, "set", "ch1"), (2, "set", "ch2")):
+        queue.add(Job(number, name, SimpleNamespace(output=output)))
+    queue.add(Job(3, "read", SimpleNamespace()))
+    assert queue.add(Job(4, "switch_off", SimpleNamespace(output="ch1"))) == [1]
+    assert queue.next().id == 4
+    assert queue.add(Job(5, "switch_off", SimpleNamespace(output=""))) == [2, 3]
+    assert queue.next().id == 5

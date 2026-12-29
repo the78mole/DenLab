@@ -28,8 +28,8 @@ The service adds one more argument:
 
 - `run`: connect to the service and work until `Stop`.
 - `switch-off`: the switch-off function. Open the connection to the instrument,
-  switch off the output, read it back and end, with exit code 0 only if the
-  output is off. This must work without the service, and also after the driver
+  switch off all its outputs, read them back and end, with exit code 0 only if
+  all are off. This must work without the service, and also after the driver
   itself was ended in the middle of its work. It is the last resort, so try
   again for about 2 seconds if it fails. The service ends it after 5 seconds.
 - `check`: only if the driver sets `checks_values` in `Hello`, which is
@@ -44,7 +44,7 @@ The service adds one more argument:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
 | `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
 
 ## Course
 
@@ -58,7 +58,7 @@ The service adds one more argument:
 ## Rules for every driver
 
 - **Sign of life:** if no message arrives for the time in `Welcome`, the driver
-  switches off its output by itself and ends. This has to work while the
+  switches off all its outputs by itself and ends. This has to work while the
   instrument does not answer, so watch it in a thread of its own.
 - **Switching off has priority** over all requests that are still waiting, and
   must be confirmed within 200 ms. Otherwise the service ends the driver and
@@ -73,6 +73,28 @@ The service adds one more argument:
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then
   switches off the other outputs too.
 
+## Several outputs
+
+The outputs of an instrument can have names. The driver then
+
+- sends version 2 of the protocol in `Hello` and all outputs with their ratings,
+  also those that the setup does not use. The service rejects the driver if the
+  setup names another output or none at all.
+- answers every request with `PowerSupplyStates`, which contains all outputs.
+- finds the name in `output` of `Set`, `SwitchOn`, `SwitchOff` and `Simulate`,
+  and as `"output": "ch1"` in the list for `check`.
+- switches off **all** outputs of the instrument, also those that the setup does
+  not use, if `output` is empty in `SwitchOff`, without a sign of life and in the
+  function `switch-off`. If one of them fails, it still tries the others.
+- lets `SwitchOff` for one output only replace waiting `Set` and `SwitchOn` for
+  the same output.
+
+Outputs that cannot be switched remotely are not supported yet, so leave them
+out.
+
+A driver for an instrument with one output leaves all this out and sends version
+1, so it also works with an older service.
+
 Two libraries do all this. [Templates](../drivers/templates/README.md) show how
 to write a driver with them:
 
@@ -84,5 +106,5 @@ to write a driver with them:
 ## Simulate errors
 
 The driver `simulated` stores its instrument in `simulated/NAME.json` in the
-state folder. While `simulated/NAME.fault` exists next to it, the instrument
+state folder, or every output in `simulated/NAME.OUTPUT.json`. While `simulated/NAME.fault` exists next to it, the instrument
 fails: `hang`, `lost`, `crash` or `ignore-set` as content of the file.

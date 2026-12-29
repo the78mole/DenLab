@@ -18,7 +18,7 @@ use crate::api::{OffResults, ServiceInfo, SetValues, Status};
 use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
 use crate::report;
-use crate::service::{Connection, Error, ErrorKind, InstrumentView};
+use crate::service::{Connection, Error, ErrorKind, InstrumentView, Views};
 use crate::session;
 use crate::setup::{self, Class, SetupFile};
 use crate::test_file::{self, Test};
@@ -200,7 +200,9 @@ pub fn main() -> ExitCode {
     let cli = Cli::parse();
     if let Command::Driver { name, mode } = &cli.command {
         return match name.as_str() {
-            "simulated" => crate::driver::main::<crate::mock::Simulated>(Class::PowerSupply, mode),
+            "simulated" => {
+                crate::driver::main_outputs::<crate::mock::Simulated>(Class::PowerSupply, mode)
+            }
             _ => {
                 eprintln!("There is no driver \"{name}\"");
                 ExitCode::from(Exit::Usage as u8)
@@ -266,11 +268,11 @@ fn run(cli: &Cli) -> Result<()> {
             instrument: Some(name),
         } => {
             client.ensure(options)?;
-            show_instrument(options, &client.get(&address(name, ""))?);
+            show_outputs(options, &client.get(&address(name, ""))?);
         }
         Command::Measure { instrument } => {
             client.ensure(options)?;
-            show_instrument(options, &client.post(&address(instrument, "/read"))?);
+            show_outputs(options, &client.post(&address(instrument, "/read"))?);
         }
         Command::Set {
             instrument,
@@ -290,19 +292,20 @@ fn run(cli: &Cli) -> Result<()> {
         Command::On { instrument } => {
             client.ensure(options)?;
             // @relation(SAF-015, scope=line)
-            let before: InstrumentView = client.get(&address(instrument, ""))?;
-            if before.info.is_some_and(|info| info.output_stays_on) {
+            let before: Views = client.get(&address(instrument, ""))?;
+            let info = before.as_slice().first().and_then(|b| b.info.as_ref());
+            if info.is_some_and(|info| info.output_stays_on) {
                 eprintln!("Note: the output of {instrument} stays on if its connection is lost.");
             }
             show_instrument(options, &client.post(&address(instrument, "/on"))?);
         }
         Command::Off { instrument } => {
             client.ensure(options)?;
-            show_instrument(options, &client.post(&address(instrument, "/off"))?);
+            show_outputs(options, &client.post(&address(instrument, "/off"))?);
         }
         Command::Release { instrument } => {
             client.ensure(options)?;
-            show_instrument(options, &client.post(&address(instrument, "/release"))?);
+            show_outputs(options, &client.post(&address(instrument, "/release"))?);
         }
     }
     Ok(())
@@ -314,7 +317,7 @@ fn address(instrument: &str, action: &str) -> String {
     let name: String = instrument
         .bytes()
         .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => (b as char).to_string(),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect();
@@ -903,6 +906,13 @@ fn show<T: Serialize>(options: &Options, value: &T, text: impl FnOnce()) {
 
 fn show_instrument(options: &Options, view: &InstrumentView) {
     show(options, view, || print_instrument(view));
+}
+
+/// Of an output, or of all outputs of an instrument.
+fn show_outputs(options: &Options, views: &Views) {
+    show(options, views, || {
+        views.as_slice().iter().for_each(print_instrument);
+    });
 }
 
 fn print_instrument(view: &InstrumentView) {

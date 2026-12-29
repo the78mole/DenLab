@@ -474,7 +474,7 @@ impl Service {
             .values(setup)
             .into_iter()
             .map(|(name, places)| async move {
-                let values: Vec<_> = places.iter().map(|(_, values)| *values).collect();
+                let values: Vec<_> = places.iter().map(|(_, values)| values.clone()).collect();
                 let ratings = self.ratings(name).await;
                 (
                     name,
@@ -586,7 +586,12 @@ impl Service {
             let result = tokio::spawn(work)
                 .await
                 .unwrap_or_else(|e| Err(format!("error in DenLab: {e}")));
-            let off = service.outputs_off(&instruments).await;
+            // When in doubt, the whole instruments.
+            let whole = result.is_err() || aborted(&abort).is_err();
+            let off = match whole {
+                true => service.instruments_off(&instruments).await,
+                false => service.outputs_off(&instruments).await,
+            };
             let restored = service.simulate_setup(&instruments).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
@@ -625,7 +630,7 @@ impl Service {
         };
         // At once, not only after the command that is just running. If it
         // fails, the end of the test tries it again and reports it.
-        let _ = self.outputs_off(&instruments).await;
+        let _ = self.instruments_off(&instruments).await;
         let ended = run.wait_for(|run| run.progress != Progress::Running);
         let ended = timeout(END_TIMEOUT, ended).await;
         let ended = ended.ok().and_then(Result::ok).map(|run| run.clone());
@@ -644,14 +649,14 @@ impl Service {
     }
 
     fn simulated(&self, name: &str) -> bool {
-        self.setup.setup.instruments[name].driver.is_simulated()
+        self.view_of(name).simulated
     }
 
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
         let mut errors = Vec::new();
         for name in instruments.iter().filter(|name| self.simulated(name)) {
-            let load = &self.setup.setup.instruments[name].simulation.load;
+            let load = &self.setup.setup.outputs[name].load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
                 if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
@@ -667,16 +672,15 @@ impl Service {
 
     /// @relation(TST-008, scope=function)
     async fn outputs_off(&self, instruments: &[String]) -> Result<(), String> {
-        let results = join_all(instruments.iter().map(|name| self.switch_off_named(name))).await;
-        let failed: Vec<String> = results
-            .iter()
-            .filter(|result| !result.off)
-            .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
-            .collect();
-        match failed.is_empty() {
-            true => Ok(()),
-            false => Err(failed.join("; ")),
-        }
+        let off = instruments.iter().map(|name| self.switch_off_named(name));
+        all_off(&join_all(off).await)
+    }
+
+    /// Like `outputs_off`, but also the other outputs of the same instruments.
+    ///
+    /// @relation(TST-008, SAF-016, scope=function)
+    async fn instruments_off(&self, outputs: &[String]) -> Result<(), String> {
+        all_off(&self.switch_off_instruments(outputs).await)
     }
 
     async fn play(
@@ -751,7 +755,7 @@ impl Service {
             let name = signal.instrument(setup)?;
             let load = match model {
                 Some(model) => test_file::load(model, signal),
-                None => setup.instruments[name].simulation.load.map(|load| load.0),
+                None => setup.outputs[name].load.map(|load| load.0),
             };
             if self.simulated(name) {
                 let simulate = self.simulate(name, load);
@@ -912,6 +916,18 @@ impl Service {
             None if view.connection == Connection::Connected => Ok(()),
             None => Err(format!("{name} is not connected any more")),
         }
+    }
+}
+
+fn all_off(results: &[OffResult]) -> Result<(), String> {
+    let failed: Vec<String> = results
+        .iter()
+        .filter(|result| !result.off)
+        .map(|OffResult { name, detail, .. }| format!("{name}: {detail}"))
+        .collect();
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed.join("; ")),
     }
 }
 

@@ -201,6 +201,49 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
         lab.run("stop")
 
 
+def test_outputs_of_one_instrument(tmp_path):
+    """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"ch2": {"limits": {"voltage": "5 V"}}}
+    setup["connections"] = {"a": ["supply.ch2.+", "dut.A"], "ground": ["supply.ch2.-", "dut.GND"]}
+    file.write_text(json.dumps(setup))
+
+    def on():
+        return [name for name, output in json.loads(state.read_text()).items() if output["output_on"]]
+
+    try:
+        service = lab.start("serve")
+        lab.wait_for_service()
+        assert lab.ok("status", "supply.ch2")["ratings"]["max_ampere"] == 3
+        lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
+        assert lab.ok("on", "supply.ch2")["state"]["volt"] == 5
+        events = [{"at": "0 s", "voltage": "4 V", "current_limit": "1 A", "output": True}]
+        signal = {"type": "dc_supply", "hi": "dut.A", "lo": "dut.GND", "events": events}
+        test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}
+        assert "ch2 only has 3.3 V and 5 V" in lab.check(test)["problem"]
+        # Somebody switches on the other output on the instrument itself.
+        outputs = json.loads(state.read_text())
+        outputs["ch1"]["output_on"] = True
+        state.write_text(json.dumps(outputs))
+        assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
+        lab.ok("off", "supply.ch2")
+        assert on() == ["ch1"]
+        lab.ok("on", "supply.ch2")
+        service.kill()
+        service.wait()
+        deadline = time.monotonic() + 5
+        while on():
+            assert time.monotonic() < deadline, "an output is still on"
+            time.sleep(0.01)
+    finally:
+        lab.run("stop")
+
+
 def test_released_controls(lab, instrument):
     """@relation(INS-012, scope=function)"""
     lab.switch_on()
