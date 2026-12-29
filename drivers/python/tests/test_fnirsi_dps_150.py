@@ -108,6 +108,7 @@ def test_nothing_is_set_if_the_reachable_voltage_is_not_a_number(instrument):
     driver = connect(instrument)
     with pytest.raises(Refused):
         driver.set(5.0, None)
+    assert not [entry for entry in instrument.received if entry[0] == SET]
 
 
 def test_protection_stays_within_the_instrument(instrument):
