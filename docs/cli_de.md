@@ -404,6 +404,10 @@ Funktionen bedienen und abschalten. Der Treiber bestimmt die Namen und Klassen.
 Passt der Aufbau nicht, zeigt der Zustand des Geräts, welche möglich sind. Eine
 Funktion, die der Aufbau nicht nennt, bedient DenLab nicht.
 
+Die höchste Leistung aller Ausgänge zusammen gilt für alle Funktionen. Die Namen in
+`connected_terminals` und `coupled_with` beginnen dann mit der Funktion, zum
+Beispiel `connected_terminals: [[supply.ch1.-, scope.GND]]`.
+
 [`examples/combined.yaml`](../examples/combined.yaml) ist ein Aufbau zum
 Ausprobieren.
 

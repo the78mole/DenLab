@@ -2475,9 +2475,11 @@ fn coupled_outputs_of_a_function_are_not_switched_on() {
     lab.prepare(name, &coupled);
     let warnings = lab.ok(&["measure", name])["warnings"].to_string();
     assert!(warnings.contains("coupled with aux"), "{warnings}");
-    let error = lab.fails(5, &["on", name]);
-    assert!(error.contains("supply.ch1 and aux are coupled"), "{error}");
-    assert!(lab.outputs_on().is_empty());
+    for arguments in [&["on", name][..], &["set", name, "--voltage", "6 V"]] {
+        let error = lab.fails(5, arguments);
+        assert!(error.contains("supply.ch1 and aux are coupled"), "{error}");
+        assert_eq!(lab.instrument(name), coupled);
+    }
 }
 
 /// @relation(INS-019, INS-028, scope=function)

@@ -392,6 +392,10 @@ switched off. The driver determines the names and classes. If the setup does not
 fit, the state of the instrument shows which ones are possible. DenLab does not
 operate a function that the setup does not name.
 
+The highest power of all outputs together applies to all functions. The names in
+`connected_terminals` and `coupled_with` then begin with the function, such as
+`connected_terminals: [[supply.ch1.-, scope.GND]]`.
+
 [`examples/combined.yaml`](../examples/combined.yaml) is a setup to try.
 
 #### Oscilloscope in the setup
