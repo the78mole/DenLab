@@ -577,10 +577,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Instruments with several functions
 STATEMENT: >>>
-A driver must be able to offer several functions of one instrument, for example a function generator and an oscilloscope. Every function must have a name and an instrument class. The user must be able to operate it like a separate instrument of this class. All functions of an instrument must share one driver and one connection. If the connection is lost or the driver fails, this must apply to all of its functions.
+A driver must be able to offer several functions of one instrument, for example a function generator and an oscilloscope. Every function must have a name and an instrument class. The user must be able to operate it like a separate instrument of this class. All functions of an instrument must share one driver and one connection. If the connection is lost or the driver fails, this must apply to all of its functions. When outputs are switched off according to [LINK: SAF-016], all functions together must count as one instrument.
 <<<
 RATIONALE: >>>
-With two separate entries for one instrument, two drivers would compete for the same connection. [LINK: SAF-016] switches off whole instruments, so DenLab must know what belongs together. ATML also describes one instrument with several resources and capabilities.
+With two separate entries for one instrument, two drivers would compete for the same connection. ATML also describes one instrument with several resources and capabilities.
 <<<
 COMMENT: >>>
 [Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
@@ -588,9 +588,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Geräte mit mehreren Funktionen
 
-Aussage: Ein Treiber muss mehrere Funktionen eines Geräts anbieten können, zum Beispiel einen Funktionsgenerator und ein Oszilloskop. Jede Funktion muss einen Namen und eine Geräteklasse haben. Der Nutzer muss sie wie ein eigenes Gerät dieser Klasse bedienen können. Alle Funktionen eines Geräts müssen sich einen Treiber und eine Verbindung teilen. Geht die Verbindung verloren oder fällt der Treiber aus, muss das für alle seine Funktionen gelten.
+Aussage: Ein Treiber muss mehrere Funktionen eines Geräts anbieten können, zum Beispiel einen Funktionsgenerator und ein Oszilloskop. Jede Funktion muss einen Namen und eine Geräteklasse haben. Der Nutzer muss sie wie ein eigenes Gerät dieser Klasse bedienen können. Alle Funktionen eines Geräts müssen sich einen Treiber und eine Verbindung teilen. Geht die Verbindung verloren oder fällt der Treiber aus, muss das für alle seine Funktionen gelten. Beim Abschalten nach [LINK: SAF-016] müssen alle Funktionen zusammen als ein Gerät gelten.
 
-Begründung: Bei zwei getrennten Einträgen für ein Gerät würden zwei Treiber um dieselbe Verbindung konkurrieren. [LINK: SAF-016] schaltet ganze Geräte ab, deshalb muss DenLab wissen, was zusammengehört. Auch ATML beschreibt ein Gerät mit mehreren Ressourcen und Fähigkeiten.
+Begründung: Bei zwei getrennten Einträgen für ein Gerät würden zwei Treiber um dieselbe Verbindung konkurrieren. Auch ATML beschreibt ein Gerät mit mehreren Ressourcen und Fähigkeiten.
 
 Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
 <<<
@@ -607,10 +607,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Several kinds of signals at one output
 STATEMENT: >>>
-If an instrument can generate several kinds of signals at the same output, for example a power supply with a simple function generator, this must remain one output with one set of limits. The driver must state which kinds of signals the output can generate. Only one of them may be active at a time. The limits of the output must apply to the highest and the lowest instantaneous value of every signal.
+If an instrument can generate several kinds of signals at the same output, for example a power supply with a simple function generator, this must remain one output with one set of limits. The driver must state which kinds of signals the output can generate. Only one of them may be active at a time. The limits of the output must apply to the highest and the lowest instantaneous value of every signal. If the setup states no voltage limit, 42 V must apply to a signal that is not a DC voltage, instead of the value from [LINK: SAF-002].
 <<<
 RATIONALE: >>>
-Two entries for the same terminals could have different limits or be switched on at the same time. A sine wave with 5 V amplitude and 10 V offset reaches 15 V.
+Two entries for the same terminals could have different limits or be switched on at the same time. A sine wave with 5 V amplitude and 10 V offset reaches 15 V. AC voltage is dangerous at lower values than DC voltage.
 <<<
 COMMENT: >>>
 [Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
@@ -618,9 +618,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Mehrere Signalarten an einem Ausgang
 
-Aussage: Kann ein Gerät am selben Ausgang mehrere Arten von Signalen erzeugen, zum Beispiel ein Netzteil mit einfachem Funktionsgenerator, muss das ein Ausgang mit einem Satz Grenzen bleiben. Der Treiber muss angeben, welche Arten von Signalen der Ausgang erzeugen kann. Es darf immer nur eine davon aktiv sein. Die Grenzen des Ausgangs müssen für den höchsten und den niedrigsten Augenblickswert jedes Signals gelten.
+Aussage: Kann ein Gerät am selben Ausgang mehrere Arten von Signalen erzeugen, zum Beispiel ein Netzteil mit einfachem Funktionsgenerator, muss das ein Ausgang mit einem Satz Grenzen bleiben. Der Treiber muss angeben, welche Arten von Signalen der Ausgang erzeugen kann. Es darf immer nur eine davon aktiv sein. Die Grenzen des Ausgangs müssen für den höchsten und den niedrigsten Augenblickswert jedes Signals gelten. Nennt der Aufbau keine Spannungsgrenze, müssen für ein Signal, das keine Gleichspannung ist, 42 V statt des Werts aus [LINK: SAF-002] gelten.
 
-Begründung: Zwei Einträge für dieselben Klemmen könnten verschiedene Grenzen haben oder gleichzeitig eingeschaltet sein. Ein Sinus mit 5 V Amplitude und 10 V Offset erreicht 15 V.
+Begründung: Zwei Einträge für dieselben Klemmen könnten verschiedene Grenzen haben oder gleichzeitig eingeschaltet sein. Ein Sinus mit 5 V Amplitude und 10 V Offset erreicht 15 V. Wechselspannung ist schon bei niedrigeren Werten gefährlich als Gleichspannung.
 
 Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
 <<<
@@ -637,7 +637,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Functions that affect each other
 STATEMENT: >>>
-While one function of an instrument is busy, for example waiting for a trigger, the user must be able to operate its other functions as far as the instrument allows it. Switching off its outputs must always be possible within the time from [LINK: SAF-012], even if this aborts the busy function. If a setting of one function is not possible because of another one, DenLab must reject it and name the reason.
+While one function of an instrument is busy, for example waiting for a trigger, the user must be able to operate its other functions as far as the instrument allows it. Switching off its outputs must always be possible within the times from [LINK: SAF-012], even if this aborts the busy function. If a setting of one function is not possible because of another one, DenLab must reject it and name the reason.
 <<<
 RATIONALE: >>>
 An oscilloscope can wait many seconds for a trigger. In an instrument that also has a generator, this must not delay switching off. Some instruments have fewer channels or a lower sampling rate while their generator is running.
@@ -648,7 +648,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Funktionen, die sich beeinflussen
 
-Aussage: Während eine Funktion eines Geräts beschäftigt ist, zum Beispiel auf einen Trigger wartet, muss der Nutzer seine anderen Funktionen bedienen können, soweit das Gerät es erlaubt. Das Abschalten seiner Ausgänge muss immer innerhalb der Zeit aus [LINK: SAF-012] möglich sein, auch wenn das die beschäftigte Funktion abbricht. Ist eine Einstellung einer Funktion wegen einer anderen nicht möglich, muss DenLab sie ablehnen und den Grund nennen.
+Aussage: Während eine Funktion eines Geräts beschäftigt ist, zum Beispiel auf einen Trigger wartet, muss der Nutzer seine anderen Funktionen bedienen können, soweit das Gerät es erlaubt. Das Abschalten seiner Ausgänge muss immer innerhalb der Zeiten aus [LINK: SAF-012] möglich sein, auch wenn das die beschäftigte Funktion abbricht. Ist eine Einstellung einer Funktion wegen einer anderen nicht möglich, muss DenLab sie ablehnen und den Grund nennen.
 
 Begründung: Ein Oszilloskop kann viele Sekunden auf einen Trigger warten. Bei einem Gerät, das auch einen Generator hat, darf das ein Abschalten nicht verzögern. Manche Geräte haben weniger Kanäle oder eine niedrigere Abtastrate, solange ihr Generator läuft.
 
@@ -667,7 +667,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Function generators
 STATEMENT: >>>
-DenLab must have an instrument class ``FunctionGenerator`` for instruments that generate waveforms. The user must be able to choose a standard waveform with frequency, amplitude and offset, or a waveform of their own as a list of samples, as far as the instrument allows it. The user must be able to choose continuous output or a number of periods. DenLab must take the load impedance that the instrument assumes into account when it checks the limits.
+DenLab must have an instrument class ``FunctionGenerator`` for instruments that generate waveforms. The user must be able to choose a standard waveform with frequency, amplitude and offset, or a waveform of their own as a list of samples, as far as the instrument allows it. The user must be able to choose continuous output or a number of periods. The amplitude must be the peak value. The limits must apply according to [LINK: INS-029] to the voltage at the terminals without a load, unless the setup states the load. The driver must report the ratings of the outputs as in [LINK: INS-019].
 <<<
 RATIONALE: >>>
 Arbitrary waveform generators (AWG) belong to this class too. Many generators show the voltage for a load of 50 Ohm. Without this load, the voltage at the terminals is twice as high.
@@ -678,7 +678,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Funktionsgeneratoren
 
-Aussage: DenLab muss eine Geräteklasse ``FunctionGenerator`` für Geräte haben, die Signalverläufe erzeugen. Der Nutzer muss einen Standardverlauf mit Frequenz, Amplitude und Offset oder einen eigenen Verlauf als Liste von Abtastwerten wählen können, soweit das Gerät es erlaubt. Er muss zwischen dauernder Ausgabe und einer Anzahl von Perioden wählen können. DenLab muss bei der Prüfung der Grenzen die Lastimpedanz berücksichtigen, die das Gerät annimmt.
+Aussage: DenLab muss eine Geräteklasse ``FunctionGenerator`` für Geräte haben, die Signalverläufe erzeugen. Der Nutzer muss einen Standardverlauf mit Frequenz, Amplitude und Offset oder einen eigenen Verlauf als Liste von Abtastwerten wählen können, soweit das Gerät es erlaubt. Er muss zwischen dauernder Ausgabe und einer Anzahl von Perioden wählen können. Die Amplitude muss der Spitzenwert sein. Die Grenzen müssen nach [LINK: INS-029] für die Spannung an den Klemmen ohne Last gelten, außer der Aufbau nennt die Last. Der Treiber muss die Nennwerte der Ausgänge wie in [LINK: INS-019] melden.
 
 Begründung: Auch Arbiträrgeneratoren (AWG) gehören zu dieser Klasse. Viele Generatoren zeigen die Spannung für eine Last von 50 Ohm an. Ohne diese Last ist die Spannung an den Klemmen doppelt so hoch.
 

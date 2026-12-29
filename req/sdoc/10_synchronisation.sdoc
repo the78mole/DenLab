@@ -29,7 +29,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Trigger terminals of an instrument
 STATEMENT: >>>
-A driver must state the trigger inputs and outputs of its instrument, the events that the instrument can signal and the actions that a trigger can start. For every trigger input, it must state the edges or levels it reacts to and the permitted voltage. It must state the delay and its variation (jitter), or state that they are unknown. It must also state trigger connections inside the instrument, for example from its generator to its oscilloscope.
+A driver must state the trigger inputs and outputs of its instrument, the events that the instrument can signal and the actions that a trigger can start. For every trigger input, it must state the edges or levels it reacts to and the permitted voltage, and for every trigger output its voltage and whether several such outputs may drive one line. It must state the delay and its variation (jitter), or state that they are unknown. It must also state trigger connections inside the instrument, for example from its generator to its oscilloscope.
 <<<
 RATIONALE: >>>
 Events are, for example, the start of a waveform or an exceeded level, actions the start of a waveform or of a recording. ATML describes the same with trigger ports that have a direction and a type.
@@ -40,7 +40,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Trigger-Anschlüsse eines Geräts
 
-Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts angeben, die Ereignisse, die das Gerät melden kann, und die Aktionen, die ein Trigger auslösen kann. Für jeden Trigger-Eingang muss er die Flanken oder Pegel angeben, auf die er reagiert, und die zulässige Spannung. Er muss die Verzögerung und ihre Schwankung (Jitter) angeben oder angeben, dass sie unbekannt sind. Er muss auch Trigger-Verbindungen im Inneren des Geräts angeben, zum Beispiel von seinem Generator zu seinem Oszilloskop.
+Aussage: Ein Treiber muss die Trigger-Eingänge und -Ausgänge seines Geräts angeben, die Ereignisse, die das Gerät melden kann, und die Aktionen, die ein Trigger auslösen kann. Für jeden Trigger-Eingang muss er die Flanken oder Pegel angeben, auf die er reagiert, und die zulässige Spannung, für jeden Trigger-Ausgang seine Spannung und ob mehrere solche Ausgänge eine Leitung treiben dürfen. Er muss die Verzögerung und ihre Schwankung (Jitter) angeben oder angeben, dass sie unbekannt sind. Er muss auch Trigger-Verbindungen im Inneren des Geräts angeben, zum Beispiel von seinem Generator zu seinem Oszilloskop.
 
 Begründung: Ereignisse sind zum Beispiel der Beginn eines Signalverlaufs oder ein überschrittener Pegel, Aktionen der Start eines Signalverlaufs oder einer Aufnahme. ATML beschreibt dasselbe mit Trigger-Ports, die eine Richtung und einen Typ haben.
 
@@ -59,7 +59,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Reference clock
 STATEMENT: >>>
-A driver must state which sources its instrument accepts for its reference clock (internal, external or backplane), with the permitted frequencies, and whether it can output its own clock. The user must be able to choose the source in the setup. DenLab must check before a test starts and during the test that the instrument is locked to the chosen source, as far as the instrument reports it. If it is not locked, the test must not start or must fail. If the instrument does not report it, DenLab must show this.
+A driver must state which sources its instrument accepts for its reference clock (internal, external or backplane), with the permitted frequencies and voltage, and whether and with which voltage it can output its own clock. The user must be able to choose the source in the setup. DenLab must only change the source while the outputs of the instrument are switched off, and not when connecting. DenLab must check before a test starts and during the test that the instrument is locked to the chosen source, as far as the instrument reports it. If it is not locked, the test must not start or must fail. If the instrument does not report it, DenLab must show this, and it must count as not locked if the test states a largest permitted time error and needs the common clock for it.
 <<<
 RATIONALE: >>>
 A trigger only aligns the start. Afterwards, instruments with separate clocks drift apart: with a difference of 25 ppm, by 25 µs in every second.
@@ -70,7 +70,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Referenztakt
 
-Aussage: Ein Treiber muss angeben, welche Quellen sein Gerät für seinen Referenztakt annimmt (intern, extern oder Backplane), mit den zulässigen Frequenzen, und ob es seinen eigenen Takt ausgeben kann. Der Nutzer muss die Quelle im Aufbau wählen können. DenLab muss vor dem Start eines Tests und während des Tests prüfen, dass das Gerät auf die gewählte Quelle eingerastet ist, soweit das Gerät es meldet. Ist es nicht eingerastet, darf der Test nicht starten oder muss fehlschlagen. Meldet das Gerät es nicht, muss DenLab das zeigen.
+Aussage: Ein Treiber muss angeben, welche Quellen sein Gerät für seinen Referenztakt annimmt (intern, extern oder Backplane), mit den zulässigen Frequenzen und der zulässigen Spannung, und ob und mit welcher Spannung es seinen eigenen Takt ausgeben kann. Der Nutzer muss die Quelle im Aufbau wählen können. DenLab darf die Quelle nur wechseln, solange die Ausgänge des Geräts abgeschaltet sind, und nicht beim Verbinden. DenLab muss vor dem Start eines Tests und während des Tests prüfen, dass das Gerät auf die gewählte Quelle eingerastet ist, soweit das Gerät es meldet. Ist es nicht eingerastet, darf der Test nicht starten oder muss fehlschlagen. Meldet das Gerät es nicht, muss DenLab das zeigen, und es muss als nicht eingerastet gelten, wenn der Test einen größten zulässigen Zeitfehler nennt und dafür den gemeinsamen Takt braucht.
 
 Begründung: Ein Trigger gleicht nur den Beginn ab. Danach laufen Geräte mit getrennten Takten auseinander: bei 25 ppm Unterschied um 25 µs in jeder Sekunde.
 
@@ -89,7 +89,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Trigger and clock lines in the setup
 STATEMENT: >>>
-The setup must describe cables for triggers and clocks as nets according to [LINK: MOD-007], like all other connections. DenLab must reject a net that joins several trigger or clock outputs, and a net whose output can exceed the permitted voltage of an input.
+The setup must describe cables for triggers and clocks as nets according to [LINK: MOD-007], like all other connections. DenLab must reject a net on which several outputs would drive at the same time, unless all of them are made for this. It must also reject a net on which a source, for example the output of a power supply, can exceed the permitted voltage of a trigger or clock input. If one of the voltages is unknown, DenLab must warn.
 <<<
 RATIONALE: >>>
 No second kind of connection is needed, and the lines appear in the diagram and in the ATML export. Two outputs on one line can damage each other.
@@ -100,7 +100,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Trigger- und Taktleitungen im Aufbau
 
-Aussage: Der Aufbau muss Kabel für Trigger und Takte wie alle anderen Verbindungen als Netze nach [LINK: MOD-007] beschreiben. DenLab muss ein Netz ablehnen, das mehrere Trigger- oder Taktausgänge verbindet, und ein Netz, dessen Ausgang die zulässige Spannung eines Eingangs überschreiten kann.
+Aussage: Der Aufbau muss Kabel für Trigger und Takte wie alle anderen Verbindungen als Netze nach [LINK: MOD-007] beschreiben. DenLab muss ein Netz ablehnen, auf dem mehrere Ausgänge gleichzeitig treiben würden, außer alle sind dafür gebaut. Es muss auch ein Netz ablehnen, auf dem eine Quelle, zum Beispiel der Ausgang eines Netzteils, die zulässige Spannung eines Trigger- oder Takteingangs überschreiten kann. Ist eine der Spannungen unbekannt, muss DenLab warnen.
 
 Begründung: Es braucht keine zweite Art von Verbindung, und die Leitungen erscheinen im Diagramm und im ATML-Export. Zwei Ausgänge auf einer Leitung können sich gegenseitig beschädigen.
 
@@ -119,7 +119,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Lines of a chassis
 STATEMENT: >>>
-The setup must be able to name a chassis, such as a PXI chassis, and the slot of every instrument in it. DenLab must then know the trigger and clock lines of the backplane without the user entering them as nets, including the star trigger and the limits between segments of the trigger bus. The user must be able to reserve lines that DenLab must not use. DenLab must never let two instruments drive the same line at the same time, and must release its lines after a test.
+The setup must be able to name a chassis, such as a PXI chassis, and the slot of every instrument in it. DenLab must then know the trigger and clock lines of the backplane without the user entering them as nets, including the star trigger and the limits between segments of the trigger bus. The user must be able to reserve lines that DenLab must not use. DenLab must never let two instruments drive the same line at the same time.
 <<<
 RATIONALE: >>>
 In a PXI chassis, the backplane connects the instruments: eight shared trigger lines, star triggers with equal lengths from the system timing slot, and common clocks. Large chassis divide the trigger bus into segments. Programs other than DenLab may use lines too.
@@ -130,7 +130,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Leitungen eines Chassis
 
-Aussage: Der Aufbau muss ein Chassis, zum Beispiel ein PXI-Chassis, und den Steckplatz jedes Geräts darin nennen können. DenLab muss dann die Trigger- und Taktleitungen der Backplane kennen, ohne dass der Nutzer sie als Netze einträgt, auch den Star-Trigger und die Grenzen zwischen den Segmenten des Trigger-Busses. Der Nutzer muss Leitungen reservieren können, die DenLab nicht verwenden darf. DenLab darf nie zwei Geräte gleichzeitig dieselbe Leitung treiben lassen und muss seine Leitungen nach einem Test freigeben.
+Aussage: Der Aufbau muss ein Chassis, zum Beispiel ein PXI-Chassis, und den Steckplatz jedes Geräts darin nennen können. DenLab muss dann die Trigger- und Taktleitungen der Backplane kennen, ohne dass der Nutzer sie als Netze einträgt, auch den Star-Trigger und die Grenzen zwischen den Segmenten des Trigger-Busses. Der Nutzer muss Leitungen reservieren können, die DenLab nicht verwenden darf. DenLab darf nie zwei Geräte gleichzeitig dieselbe Leitung treiben lassen.
 
 Begründung: In einem PXI-Chassis verbindet die Backplane die Geräte: acht gemeinsame Trigger-Leitungen, gleich lange Star-Trigger vom System-Timing-Steckplatz und gemeinsame Takte. Große Chassis teilen den Trigger-Bus in Segmente. Auch andere Programme als DenLab können Leitungen verwenden.
 
@@ -149,10 +149,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Timing controllers
 STATEMENT: >>>
-DenLab must have an instrument class ``TimingController`` for instruments that route, delay or generate triggers and clocks, for example a star trigger controller in a PXI chassis or an external trigger distributor. The driver must state which inputs can be routed to which outputs. DenLab must set the routes that a test needs by itself.
+DenLab must have an instrument class ``TimingController`` for instruments that route, delay or generate triggers and clocks, for example a star trigger controller in a PXI chassis or an external trigger distributor. The driver must state which inputs can be routed to which outputs. DenLab must set the routes that a test needs by itself. It must remove them, stop generated triggers and release the lines when the test ends, also after an abort or an error, on "All Outputs Off" and when the service stops. The driver must do the same without a sign of life of the service ([LINK: SAF-009]).
 <<<
 RATIONALE: >>>
-Such an instrument has no signal for the device under test. It is comparable to a switch matrix for triggers.
+Such an instrument has no signal for the device under test. It is comparable to a switch matrix for triggers. A route that remains could later trigger another instrument.
 <<<
 COMMENT: >>>
 [Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
@@ -160,9 +160,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Timing-Controller
 
-Aussage: DenLab muss eine Geräteklasse ``TimingController`` für Geräte haben, die Trigger und Takte weiterleiten, verzögern oder erzeugen, zum Beispiel ein Star-Trigger-Controller in einem PXI-Chassis oder ein externer Trigger-Verteiler. Der Treiber muss angeben, welche Eingänge sich auf welche Ausgänge leiten lassen. DenLab muss die Wege, die ein Test braucht, selbst einstellen.
+Aussage: DenLab muss eine Geräteklasse ``TimingController`` für Geräte haben, die Trigger und Takte weiterleiten, verzögern oder erzeugen, zum Beispiel ein Star-Trigger-Controller in einem PXI-Chassis oder ein externer Trigger-Verteiler. Der Treiber muss angeben, welche Eingänge sich auf welche Ausgänge leiten lassen. DenLab muss die Wege, die ein Test braucht, selbst einstellen. Es muss sie entfernen, erzeugte Trigger beenden und die Leitungen freigeben, wenn der Test endet, auch nach einem Abbruch oder Fehler, bei „All Outputs Off“ und wenn der Dienst endet. Der Treiber muss dasselbe ohne Lebenszeichen des Dienstes tun ([LINK: SAF-009]).
 
-Begründung: Ein solches Gerät hat kein Signal für den Prüfling. Es ist mit einer Schaltmatrix für Trigger vergleichbar.
+Begründung: Ein solches Gerät hat kein Signal für den Prüfling. Es ist mit einer Schaltmatrix für Trigger vergleichbar. Ein stehengebliebener Weg könnte später ein anderes Gerät auslösen.
 
 Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
 <<<
@@ -209,7 +209,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Hardware trigger or rejection
 STATEMENT: >>>
-DenLab must choose a path of trigger lines in the setup for every synchronisation in a test on real instruments. If there is none, or if its time error is larger than permitted or unknown although the test states a limit, DenLab must reject the test before it starts and name the reason. It must not use commands from the computer instead. The result must name the path used and its time error, as far as known. In a simulation, the synchronisation must work without trigger lines.
+DenLab must choose a hardware path for every synchronisation in a test on real instruments. It can consist of trigger lines in the setup, of connections inside an instrument, or of a measuring input to whose level the instrument itself reacts. If there is none, or if its time error is larger than permitted or unknown although the test states a limit, DenLab must reject the test before it starts and name the reason. It must not use commands from the computer instead. The result must name the path used and its time error, as far as known. In a simulation, the synchronisation must also work without such a path, but DenLab must report that the path is missing.
 <<<
 RATIONALE: >>>
 If only the timeline matters, the test can give signals the same time on it, and commands from the computer are sufficient. ``sync`` therefore always means more than that. A silent replacement would make measurements misleading.
@@ -220,7 +220,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Hardware-Trigger oder Ablehnung
 
-Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten einen Weg aus Trigger-Leitungen im Aufbau wählen. Gibt es keinen, oder ist sein Zeitfehler größer als zulässig oder unbekannt, obwohl der Test eine Grenze nennt, muss DenLab den Test vor dem Start ablehnen und den Grund nennen. Es darf nicht stattdessen Befehle vom Rechner verwenden. Das Ergebnis muss den verwendeten Weg und seinen Zeitfehler nennen, soweit bekannt. In einer Simulation muss die Synchronisierung ohne Trigger-Leitungen funktionieren.
+Aussage: DenLab muss für jede Synchronisierung in einem Test an echten Geräten einen Weg in Hardware wählen. Er kann aus Trigger-Leitungen im Aufbau, aus Verbindungen im Inneren eines Geräts oder aus einem Messeingang bestehen, auf dessen Pegel das Gerät selbst reagiert. Gibt es keinen, oder ist sein Zeitfehler größer als zulässig oder unbekannt, obwohl der Test eine Grenze nennt, muss DenLab den Test vor dem Start ablehnen und den Grund nennen. Es darf nicht stattdessen Befehle vom Rechner verwenden. Das Ergebnis muss den verwendeten Weg und seinen Zeitfehler nennen, soweit bekannt. In einer Simulation muss die Synchronisierung auch ohne einen solchen Weg funktionieren, DenLab muss aber melden, dass er fehlt.
 
 Begründung: Kommt es nur auf die Zeitleiste an, kann der Test Signalen darauf dieselbe Zeit geben, und Befehle vom Rechner reichen. ``sync`` bedeutet deshalb immer mehr als das. Ein stillschweigender Ersatz würde Messungen irreführend machen.
 
@@ -239,10 +239,10 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Arm before the start
 STATEMENT: >>>
-DenLab must first prepare (arm) all instruments that wait for a trigger, and may only start the source of the trigger after all of them have confirmed that they are ready. If a trigger does not arrive within a time that the test states, DenLab must abort the waiting instruments, switch off the outputs of the test and let the test step fail.
+DenLab must first prepare (arm) all instruments that wait for a trigger, and may only start the source of the trigger after all of them have confirmed that they are ready. Waiting instruments must not trigger by themselves without the event. If an instrument triggers before the source has started, or if the trigger does not arrive within the time that the test states or a default, DenLab must abort the waiting instruments, let the test step fail and switch off according to [LINK: TST-008]. An output that the user arms by hand must have a time limit as well.
 <<<
 RATIONALE: >>>
-An oscilloscope that is not ready yet misses the trigger. Without a time limit, a missing cable would block the test.
+An oscilloscope that is not ready yet misses the trigger. One that triggers on interference or by itself (auto trigger) records something else, and the test could pass by mistake. Without a time limit, a missing cable would block the test.
 <<<
 COMMENT: >>>
 [Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
@@ -250,9 +250,9 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Vor dem Start scharf schalten
 
-Aussage: DenLab muss zuerst alle Geräte vorbereiten (scharf schalten), die auf einen Trigger warten, und darf die Quelle des Triggers erst starten, wenn alle bestätigt haben, dass sie bereit sind. Kommt ein Trigger nicht innerhalb einer Zeit, die der Test angibt, muss DenLab die wartenden Geräte abbrechen, die Ausgänge des Tests abschalten und den Testschritt fehlschlagen lassen.
+Aussage: DenLab muss zuerst alle Geräte vorbereiten (scharf schalten), die auf einen Trigger warten, und darf die Quelle des Triggers erst starten, wenn alle bestätigt haben, dass sie bereit sind. Wartende Geräte dürfen nicht von selbst ohne das Ereignis auslösen. Löst ein Gerät aus, bevor die Quelle gestartet ist, oder kommt der Trigger nicht innerhalb der Zeit, die der Test angibt, oder eines Standardwerts, muss DenLab die wartenden Geräte abbrechen, den Testschritt fehlschlagen lassen und nach [LINK: TST-008] abschalten. Auch ein Ausgang, den der Nutzer von Hand scharf schaltet, muss eine zeitliche Grenze haben.
 
-Begründung: Ein Oszilloskop, das noch nicht bereit ist, verpasst den Trigger. Ohne zeitliche Grenze würde ein fehlendes Kabel den Test blockieren.
+Begründung: Ein Oszilloskop, das noch nicht bereit ist, verpasst den Trigger. Eines, das durch eine Störung oder von selbst auslöst (Auto-Trigger), zeichnet etwas anderes auf, und der Test könnte irrtümlich bestehen. Ohne zeitliche Grenze würde ein fehlendes Kabel den Test blockieren.
 
 Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
 <<<
@@ -269,7 +269,7 @@ STATUS: Proposed
 STAGE: Later
 TITLE: Outputs that a trigger can switch
 STATEMENT: >>>
-Before DenLab arms an output that a trigger can switch on or change, it must check all values that the trigger can set against the limits of the output and the ratings of the instrument. It must show such an output as armed. Whenever DenLab or a driver switches off an output, this must also disarm it, so that a later trigger cannot switch it on or change it. If the instrument cannot do this, DenLab must not arm the output. If the connection to an armed instrument is lost, DenLab must show that its output can still switch on.
+Arming an output that a trigger can switch on or change must count as switching it on: DenLab must first fulfil every requirement that applies before an output is switched on, for all values that the trigger can set. It must show such an output as armed. Whenever DenLab or a driver switches off an output, also without a sign of life of the service ([LINK: SAF-009]) and with the switch-off function ([LINK: SAF-010]), this must also disarm it, so that a later trigger cannot switch it on or change it. If the instrument cannot do this, DenLab must not arm the output. The driver must state whether the instrument disarms its outputs by itself when it loses the connection. If it does not, DenLab must show this before arming, and after a lost connection that the output can still switch on.
 <<<
 RATIONALE: >>>
 A hardware trigger acts without the service, so the service cannot reject anything at that moment. Without disarming, an output could switch on after "All Outputs Off".
@@ -280,7 +280,7 @@ COMMENT: >>>
 COMMENT: >>>
 [DE] Ausgänge, die ein Trigger schalten kann
 
-Aussage: Bevor DenLab einen Ausgang scharf schaltet, den ein Trigger einschalten oder ändern kann, muss es alle Werte, die der Trigger einstellen kann, gegen die Grenzen des Ausgangs und die Nennwerte des Geräts prüfen. Es muss einen solchen Ausgang als scharf anzeigen. Immer wenn DenLab oder ein Treiber einen Ausgang abschaltet, muss das auch die Scharfschaltung aufheben, damit ein späterer Trigger ihn nicht einschalten oder ändern kann. Kann das Gerät das nicht, darf DenLab den Ausgang nicht scharf schalten. Geht die Verbindung zu einem scharfen Gerät verloren, muss DenLab zeigen, dass sein Ausgang noch einschalten kann.
+Aussage: Einen Ausgang scharf zu schalten, den ein Trigger einschalten oder ändern kann, muss als Einschalten gelten: DenLab muss vorher jede Anforderung erfüllen, die vor dem Einschalten eines Ausgangs gilt, und zwar für alle Werte, die der Trigger einstellen kann. Es muss einen solchen Ausgang als scharf anzeigen. Immer wenn DenLab oder ein Treiber einen Ausgang abschaltet, auch ohne Lebenszeichen des Dienstes ([LINK: SAF-009]) und mit der Abschaltfunktion ([LINK: SAF-010]), muss das auch die Scharfschaltung aufheben, damit ein späterer Trigger ihn nicht einschalten oder ändern kann. Kann das Gerät das nicht, darf DenLab den Ausgang nicht scharf schalten. Der Treiber muss angeben, ob das Gerät die Scharfschaltung selbst aufhebt, wenn es die Verbindung verliert. Tut es das nicht, muss DenLab das vor dem Scharfschalten zeigen und nach einem Verbindungsverlust, dass der Ausgang noch einschalten kann.
 
 Begründung: Ein Hardware-Trigger wirkt ohne den Dienst, der Dienst kann in diesem Moment also nichts ablehnen. Ohne das Aufheben könnte ein Ausgang nach „All Outputs Off“ einschalten.
 
