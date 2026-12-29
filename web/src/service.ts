@@ -45,6 +45,11 @@ export interface Instrument {
     max_ampere: number | null;
     max_watt: number | null;
     limits_power: boolean;
+    /** The only possible voltages. Empty: every one between min and max. */
+    volts: number[];
+    /** DenLab cannot set them. */
+    fixed_volt: boolean;
+    fixed_ampere: boolean;
   } | null;
   state: SupplyState | null;
   warnings: string[];

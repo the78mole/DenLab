@@ -73,6 +73,14 @@ Der Dienst hängt ein weiteres Argument an:
   in `Connected` die Werte, in denen das tatsächliche Gerät abweicht. Der Dienst
   lehnt dann   Sollwerte außerhalb davon ab, auch während jemand einen Test ohne das Gerät
   bearbeitet.
+- **Gib an, was DenLab nicht kann**, in denselben Nenndaten: `volts`, wenn nur
+  bestimmte Spannungen möglich sind, `fixed_volt` und `fixed_ampere` für das, was
+  sich nicht einstellen lässt, `unmeasured_volt` und `unmeasured_ampere` für das,
+  was nicht gemessen wird. Unbekannte Werte im Zustand sind "keine Zahl" (NaN).
+  Für einen festen Wert schickt der Dienst kein `Set` und in `SwitchOn` "keine
+  Zahl". Ist der Strom fest, gib auch an, ob das Gerät OCP (`has_ocp`) und OPP
+  (`has_opp`) hat: Sonst müssen sein höchster Strom und seine höchste Leistung
+  innerhalb der Grenzen liegen.
 - **OVP, OCP und OPP** werden beim Einschalten gesetzt, nicht beim Verbinden.
 - **Verbindung verloren:** Antworte mit `Failed` und `connection_lost`. Der
   Dienst schaltet dann auch die anderen Ausgänge ab.

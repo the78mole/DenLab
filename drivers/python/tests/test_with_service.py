@@ -245,6 +245,44 @@ def test_outputs_of_one_instrument(tmp_path):
         lab.run("stop")
 
 
+def test_output_with_a_fixed_voltage(tmp_path):
+    """@relation(INS-018, SAF-019, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"aux": {"limits": {"voltage": "5 V", "current": "2 A"}}}
+    setup["connections"] = {}
+
+    def start(**limits):
+        supply["outputs"]["aux"]["limits"].update(limits)
+        file.write_text(json.dumps(setup))
+
+    try:
+        start()
+        view = lab.ok("on", "supply.aux")
+        values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
+        assert values == [None, 2, None, None, None]
+        assert view["state"]["output_on"] and view["warnings"] == []
+        assert two_outputs.load(state)["aux"]["output_on"]
+        # Nobody knows whether 5 V is selected.
+        result = lab.run("set", "supply.aux", "--voltage", "5 V")
+        assert result.returncode == 4
+        assert "DenLab cannot set the voltage" in result.stdout + result.stderr
+        lab.ok("off", "supply.aux")
+        lab.run("stop")
+        # The switch may be at 5 V.
+        start(voltage="4 V")
+        result = lab.run("on", "supply.aux")
+        assert result.returncode == 4
+        assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
+        assert not two_outputs.load(state)["aux"]["output_on"]
+    finally:
+        lab.run("stop")
+
+
 def test_released_controls(lab, instrument):
     """@relation(INS-012, scope=function)"""
     lab.switch_on()

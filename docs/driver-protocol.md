@@ -69,6 +69,13 @@ The service adds one more argument:
   `Hello`, and in `Connected` those values in which the actual instrument
   differs. The service then rejects set values outside of them, also while somebody edits a
   test without the instrument.
+- **State what DenLab cannot do** with an output, in the same ratings: `volts` if
+  only certain voltages are possible, `fixed_volt` and `fixed_ampere` for what
+  cannot be set, `unmeasured_volt` and `unmeasured_ampere` for what is not
+  measured. Unknown values in the state are "not a number". The service does not
+  send `Set` for a fixed value, and "not a number" for it in `SwitchOn`. If the
+  current is fixed, also state whether the instrument has OCP (`has_ocp`) and OPP
+  (`has_opp`): otherwise its highest current and power must be within the limits.
 - **OVP, OCP and OPP** are set when switching on, not when connecting.
 - **Lost connection:** answer `Failed` with `connection_lost`. The service then
   switches off the other outputs too.
