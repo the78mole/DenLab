@@ -1633,6 +1633,7 @@ impl Service {
     async fn switch_off_now(&self, instrument: &Instrument, only: Option<&Output>) -> OffResult {
         let token = instrument.token();
         let name = only.map_or(&instrument.name, |output| &output.name);
+        let mut reason = "the driver did not respond".to_string();
         if let Some(token) = &token {
             // One after the other: a driver answers a request to switch off
             // with Failed if the next one replaces it.
@@ -1654,7 +1655,11 @@ impl Service {
                     .await
                     .unwrap_or_else(|_| Err("the driver does not answer".into())),
             };
-            if let Ok(Ok(states)) = confirmed.map(|answer| instrument.states(answer)) {
+            let states = confirmed.map(|answer| instrument.states(answer));
+            if let Ok(Err(failed)) = &states {
+                reason = format!("the driver could not switch off ({})", failed.reason);
+            }
+            if let Ok(Ok(states)) = states {
                 // @relation(SAF-017, scope=line)
                 let names = only.map(|only| {
                     let (outputs, unnamed) = instrument.together(only);
@@ -1670,14 +1675,16 @@ impl Service {
                     .iter()
                     .filter(concerned)
                     .filter(|state| !unswitchable.contains(&state.output));
-                if !concerned.any(|state| state.state.output_on) {
+                let Some(on) = concerned.find(|state| state.state.output_on) else {
                     instrument.store(&states);
                     return OffResult {
                         name: name.clone(),
                         off: true,
                         detail: "confirmed by the instrument".into(),
                     };
-                }
+                };
+                let on = instrument.address(&on.output);
+                reason = format!("the driver has reported that {on} is still on");
             }
         }
         // This switches off all outputs.
@@ -1686,10 +1693,9 @@ impl Service {
         }
         let result = self.force_off(instrument, token.as_deref()).await;
         if token.is_some() && instrument.token() == token {
-            let reason = "the driver did not respond and was ended".to_string();
-            instrument.disconnected(Connection::Lost, reason);
+            instrument.disconnected(Connection::Lost, format!("{reason} and was ended"));
         }
-        let function = "the driver did not respond, its switch-off function was used";
+        let function = format!("{reason}, its switch-off function was used");
         OffResult {
             name: name.clone(),
             off: result.is_ok(),
@@ -1700,7 +1706,7 @@ impl Service {
                 Ok(()) if only.is_some_and(|only| !only.output.is_empty()) => {
                     format!("{function}, for all outputs of {}", instrument.name)
                 }
-                Ok(()) => function.into(),
+                Ok(()) => function,
                 Err(error) => may_be_on(instrument, &error),
             },
         }
