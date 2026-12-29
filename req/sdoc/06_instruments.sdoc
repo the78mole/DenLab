@@ -685,7 +685,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 9f1d4bf5e65b4819a033539870f44f09
 UID: INS-026
-STATUS: Proposed
+STATUS: Implemented
 STAGE: Later
 TITLE: Driver for Hantek 6254BC
 STATEMENT: >>>
@@ -695,7 +695,7 @@ RATIONALE: >>>
 The instrument is available. A wrong write access could make it unusable.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude of 29.12.2026 for the driver of the Hantek 6254BC that the78mole has ordered. Details not agreed yet.
+[Claude] Ordered by the78mole, wording proposed by Claude, confirmed by the78mole on 29.12.2026.
 <<<
 COMMENT: >>>
 [DE] Treiber für Hantek 6254BC
@@ -704,7 +704,7 @@ Aussage: DenLab muss einen Treiber für das Oszilloskop Hantek 6254BC enthalten.
 
 Begründung: Das Gerät ist vorhanden. Ein falscher Schreibzugriff könnte es unbrauchbar machen.
 
-Kommentar: [Claude] Vorschlag von Claude vom 29.12.2026 für den von the78mole beauftragten Treiber des Hantek 6254BC. Einzelheiten noch nicht abgestimmt.
+Kommentar: [Claude] Von the78mole beauftragt, Wortlaut von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
