@@ -312,6 +312,14 @@ pub struct Simulation {
     )]
     #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
     pub outputs: BTreeMap<String, SimulatedOutput>,
+    /// Highest power of all outputs together. Unknown if not stated.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Watt")]
+    pub total_power: Option<Watt>,
+    /// Terminals of different outputs that are connected inside the instrument,
+    /// such as `[[ch1.-, ch2.-]]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connected_terminals: Vec<Vec<String>>,
 }
 
 /// One of several outputs of a simulated instrument.

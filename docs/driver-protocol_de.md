@@ -110,6 +110,16 @@ Die Ausgänge eines Geräts können Namen haben. Der Treiber
 Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
 Version 1. So läuft er auch mit einem älteren Dienst.
 
+## Alle Ausgänge zusammen
+
+Kann das Gerät nicht an allen Ausgängen gleichzeitig die höchste Leistung liefern,
+gib seine höchste Gesamtleistung in `instrument.max_watt` von `Hello` an, und
+`limits_power`, wenn es sie selbst einhält. Sonst lehnt DenLab Sollwerte und das
+Einschalten darüber ab. Nenne in `connected` auch die Klemmen verschiedener
+Ausgänge, die im Gerät verbunden sind, zum Beispiel `ch1.-` und `ch2.-`. DenLab
+warnt, wenn sie im Aufbau in verschiedenen Netzen liegen. `Connected` kann für das
+tatsächliche Gerät andere Werte nennen.
+
 ## Nicht schaltbare Ausgänge
 
 Lässt sich ein Ausgang nicht aus der Ferne schalten, gib das als `unswitchable` in

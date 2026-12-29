@@ -328,6 +328,19 @@ die Nenndaten jedes Ausgangs die anderen, zum Beispiel `switched_with: [ch2]`.
 
 ![Prüfplatz mit zwei Ausgängen, die nur gemeinsam schalten](images/switch-together.png)
 
+Nennt der Treiber eine höchste Leistung für alle Ausgänge zusammen, addiert DenLab
+die höchsten Leistungen, die die Sollwerte aller eingeschalteten Ausgänge zulassen,
+auch derer, die der Aufbau nicht nennt. Darüber lehnt es `on`, `set` und einen Test
+ab. Eine Warnung gibt es auch, wenn Klemmen, die im Gerät verbunden sind, im Aufbau
+in verschiedenen Netzen liegen. In der Simulation:
+
+```yaml
+    simulation:
+      total_power: 100 W
+      connected_terminals: [[ch1.-, ch2.-]]
+      outputs: {ch1: {}, ch2: {}}
+```
+
 Ausgänge können auch am Gerät selbst gekoppelt sein: in Reihe, parallel oder durch
 Tracking. Ein Sollwert für einen ändert dann auch einen anderen. Solche Ausgänge
 stellt DenLab nicht ein und schaltet sie nicht ein. Werden sie gekoppelt, während

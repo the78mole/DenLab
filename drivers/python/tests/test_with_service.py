@@ -232,7 +232,9 @@ def test_outputs_of_one_instrument(tmp_path, state):
     try:
         service = lab.start("serve")
         lab.wait_for_service()
-        assert lab.ok("status", "supply.ch2")["ratings"]["max_ampere"] == 3
+        view = lab.ok("status", "supply.ch2")
+        # @relation(INS-019, scope=line)
+        assert (view["ratings"]["max_ampere"], view["total_watt"]) == (3, 40)
         lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
         assert lab.ok("on", "supply.ch2")["state"]["volt"] == 5
         events = [{"at": "0 s", "voltage": "4 V", "current_limit": "1 A", "output": True}]

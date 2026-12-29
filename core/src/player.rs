@@ -452,6 +452,17 @@ fn checks(
     checks
 }
 
+/// Whether outputs get more power at this time than before.
+fn rises(group: &[Playing<'_>], time: f64) -> bool {
+    let watt = |settings: &Settings| match (settings.output_on, settings.volt, settings.ampere) {
+        (true, Some(volt), Some(ampere)) => volt * ampere,
+        _ => 0.0,
+    };
+    let new = group.iter().map(|output| output.signal.settings(time));
+    let old = group.iter().map(|output| watt(&output.settings));
+    new.map(|new| watt(&new)).sum::<f64>() > old.sum()
+}
+
 /// Says which set value of a test an instrument cannot reach.
 ///
 /// @relation(INS-019, scope=function)
@@ -568,6 +579,33 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 }
 
 impl Service {
+    /// Says where all outputs of an instrument together would deliver too much
+    /// in a test. Outputs that the test does not use are only checked when it
+    /// switches on.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn too_much_together(&self, test: &Test, instrument: &str) -> Option<String> {
+        let setup = &self.setup.setup;
+        test.steps.iter().find_map(|step| {
+            let signals = step.signals.values().filter_map(|signal| {
+                let output = signal.instrument(setup).ok()?;
+                (setup.outputs[output].instrument == instrument).then_some((output, signal))
+            });
+            let signals = Vec::from_iter(signals);
+            let used = Vec::from_iter(signals.iter().map(|(_, signal)| *signal));
+            Test::times(&used).into_iter().find_map(|at| {
+                let on = signals.iter().filter_map(|(output, signal)| {
+                    let settings = signal.settings(at.0);
+                    settings
+                        .output_on
+                        .then_some((*output, settings.volt, settings.ampere))
+                });
+                let reason = self.check_together(instrument, &Vec::from_iter(on)).err()?;
+                Some(format!("step \"{}\": at {at}: {reason}", step.name))
+            })
+        })
+    }
+
     /// Checks a test without setting anything on an instrument.
     ///
     /// @relation(TST-034, TST-035, INS-019, scope=function)
@@ -612,6 +650,9 @@ impl Service {
                 invalid
                     .find_map(|((place, _), reason)| Some(format!("{place}: {name}: {}", reason?)))
             });
+        }
+        for instrument in setup.instruments.keys() {
+            problem = problem.or_else(|| self.too_much_together(test, instrument));
         }
         TestCheck { problem, unchecked }
     }
@@ -691,6 +732,7 @@ impl Service {
                         .or_else(|| not_measured(&test, setup, name, &ratings))
                         .or_else(|| switched_alone(&test, setup, name, &instrument, &ratings))
                 });
+                let problem = problem.or_else(|| self.too_much_together(&test, &instrument));
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
@@ -965,9 +1007,18 @@ impl Service {
                 run.delay = run.delay.max(delay);
                 longer
             });
-            let changes = groups
-                .values_mut()
-                .map(|group| self.apply(group, time, abort));
+            let mut instruments = BTreeMap::<&str, [Vec<_>; 2]>::new();
+            for group in groups.values_mut() {
+                let instrument = &self.setup.setup.outputs[group[0].name].instrument;
+                let changes = instruments.entry(instrument).or_default();
+                changes[usize::from(rises(group, time))].push(self.apply(group, time, abort));
+            }
+            // An instrument first lowers its power. Otherwise, all its outputs
+            // together could have too much in between (INS-019).
+            let changes = instruments.into_values().map(|[lower, rise]| async {
+                try_join_all(lower).await?;
+                try_join_all(rise).await
+            });
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
                 receive(measured)?;

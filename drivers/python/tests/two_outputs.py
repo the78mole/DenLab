@@ -9,7 +9,7 @@ import json
 import time
 from pathlib import Path
 
-from denlab_drivers.driver import Info, PowerSupplies, Ratings, Refused, State, main
+from denlab_drivers.driver import Info, InstrumentRatings, PowerSupplies, Ratings, Refused, State, main
 
 AUX = Ratings(
     volts=[3.3, 5.0], max_ampere=2.0, fixed_volt=True, fixed_ampere=True, unmeasured_volt=True, unmeasured_ampere=True
@@ -64,8 +64,11 @@ class TwoOutputs(PowerSupplies):
             "right": Ratings(switched_with=["left"]),
         }
 
+    def instrument(self):
+        return InstrumentRatings(max_watt=50.0, connected=[["ch1.-", "ch2.-"]])
+
     def connect(self):
-        return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)})
+        return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)}, instrument=InstrumentRatings(max_watt=40.0))
 
     def read(self):
         states = {
