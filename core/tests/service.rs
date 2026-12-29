@@ -1353,7 +1353,7 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 2") && error.contains("version 99"),
+        error.contains("version 3") && error.contains("version 99"),
         "{error}"
     );
 }
@@ -1855,4 +1855,142 @@ connections:
     let error = lab.fails(4, &["test", "run", &unknown]);
     assert!(error.contains("an unknown voltage"), "{error}");
     assert!(!lab.instrument("supply.logic").output_on);
+}
+
+/// @relation(SAF-018, SAF-019, scope=function)
+#[test]
+fn output_that_cannot_be_switched() {
+    let always = "voltages: [12 V], current: 1 A, fixed_voltage: true, fixed_current: true, \
+        not_switchable: true";
+    let lab = Lab::new(&format!(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      ch1: {{limits: {{voltage: 5 V}}}}
+      always: {{limits: {{voltage: 12 V}}}}
+    simulation:
+      outputs:
+        ch1: {{}}
+        always: {{ratings: {{{always}}}}}
+        hidden: {{ratings: {{{always}}}}}
+  alone:
+    class: PowerSupply
+    driver: simulated
+    limits: {{voltage: 5 V}}
+    simulation: {{ratings: {{{always}}}}}
+connections:
+  a: [supply.always.+, dut.A]
+  ground: [supply.always.-, dut.GND]
+"
+    ));
+    lab.ok(&["set", "supply.ch1", "--voltage", "5 V", "--current", "1 A"]);
+    let view = lab.ok(&["on", "supply.ch1"]);
+    // The setup does not name this one, so nothing else would show it.
+    let warnings = view["warnings"].to_string();
+    assert!(warnings.contains("hidden may be on"), "{warnings}");
+    let status = lab.ok(&["status", "supply.always"]);
+    assert_eq!(status["state"]["output_on"], true);
+    let text = lab.run(&["status", "supply.always"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(
+        text.contains("may be on, DenLab cannot switch it"),
+        "{text}"
+    );
+    for command in [
+        ["on", "supply.always"],
+        ["off", "supply.always"],
+        ["off", "alone"],
+    ] {
+        let error = lab.fails(4, &command);
+        assert!(error.contains("cannot switch"), "{error}");
+    }
+
+    // Nobody can lower the 12 V of the last one, also if it is not connected.
+    let too_high = |lab: &Lab| {
+        let view = lab.ok(&["status", "alone"]);
+        let warnings = view["warnings"].to_string();
+        assert!(
+            warnings.contains("12 V is above the limit of 5 V"),
+            "{warnings}"
+        );
+        view["connection"].clone()
+    };
+    assert_eq!(too_high(&lab), "connected");
+    lab.fault("alone", "lost");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while too_high(&lab) != "lost" {
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    assert!(!lab.instrument("supply.ch1").output_on);
+    // The unnamed one is still shown while its instrument is not connected.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    lab.fault("supply", "lost");
+    loop {
+        let view = lab.ok(&["status", "supply.ch1"]);
+        let warnings = view["warnings"].to_string();
+        assert!(warnings.contains("hidden may be on"), "{view}");
+        if view["connection"] == "lost" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lab.ok(&["status", "supply.ch1"])["connection"] != "connected" {
+        assert!(
+            Instant::now() < deadline,
+            "the instrument does not come back"
+        );
+    }
+
+    let events = "{at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}";
+    let file = lab.directory.path().join("always.yaml");
+    let test = format!(
+        "name: a\nsteps:\n- {{name: b, duration: 500 ms, signals: \
+         {{a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{events}]}}}}}}\n"
+    );
+    std::fs::write(&file, test).unwrap();
+    let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
+    assert!(error.contains("a test cannot use it"), "{error}");
+
+    // The driver still confirms that the other output is off.
+    lab.ok(&["on", "supply.ch1"]);
+    let results = lab.ok(&["all-off"]);
+    let outputs = results["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1, "{results}");
+    assert_eq!(outputs[0]["detail"], "confirmed by the instrument");
+    let expected = ["alone", "supply.always", "supply.hidden"];
+    assert_eq!(results["not_switchable"], serde_json::json!(expected));
+    assert!(!lab.instrument("supply.ch1").output_on);
+    // So does the switch-off function.
+    lab.ok(&["on", "supply.ch1"]);
+    lab.fault("supply", "hang");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(results["outputs"][0]["off"], true, "{results}");
+    assert!(!lab.instrument("supply.ch1").output_on);
+}
+
+/// The driver is rejected because the setup is wrong. All the same, an output
+/// that cannot be switched must not be reported as off.
+///
+/// @relation(SAF-018, scope=function)
+#[test]
+fn rejected_driver_has_said_what_cannot_be_switched() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs: {wrong: {}}
+    simulation: {outputs: {ch1: {}, always: {ratings: {not_switchable: true}}}}
+",
+    );
+    assert_eq!(lab.ok(&["status", "supply"])["connection"], "rejected");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(
+        results["not_switchable"],
+        serde_json::json!(["supply.always"])
+    );
 }

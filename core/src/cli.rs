@@ -14,12 +14,12 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::api::{ServiceInfo, SetValues, Status};
 use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
 use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
 use crate::report;
-use crate::service::{Connection, Error, ErrorKind, InstrumentView, Views};
+use crate::service::{Connection, Error, ErrorKind, InstrumentView, OffResults, Views};
 use crate::session;
 use crate::setup::{self, SetupFile};
 use crate::test_file::{self, Test};
@@ -454,7 +454,7 @@ fn serve(options: &Options, web: bool) -> Result<()> {
 
 fn stop(options: &Options, client: &Client) -> Result<()> {
     if client.info()?.is_none() {
-        show(options, &OffResults { outputs: vec![] }, || {
+        show(options, &OffResults::default(), || {
             println!("The service is not running");
         });
         return Ok(());
@@ -1020,12 +1020,19 @@ fn print_instrument(view: &InstrumentView) {
     if let Some(error) = &view.error {
         println!("  {error}");
     }
+    let ratings = view.ratings.as_ref();
+    let unswitchable = ratings.is_some_and(|ratings| ratings.unswitchable);
+    if unswitchable && view.state.is_none() {
+        println!("  Output:   may be on, DenLab cannot switch it");
+    }
     if let Some(state) = &view.state {
         let regulation = state.regulation.as_deref().unwrap_or_default();
-        println!(
-            "  Output:   {} {regulation}",
-            if state.output_on { "on" } else { "off" }
-        );
+        let output = match state.output_on {
+            _ if unswitchable => "may be on, DenLab cannot switch it",
+            true => "on",
+            false => "off",
+        };
+        println!("  Output:   {output} {regulation}");
         if let Some(tripped) = &state.tripped {
             println!("  Tripped:  {tripped}");
         }
@@ -1094,6 +1101,9 @@ fn off_results(options: &Options, results: OffResults) -> Result<()> {
         for output in &results.outputs {
             let state = if output.off { "off" } else { "NOT CONFIRMED" };
             println!("{}: {state}, {}", output.name, output.detail);
+        }
+        for name in &results.not_switchable {
+            println!("{name}: NOT SWITCHABLE, the output may still be on");
         }
     });
     match results.outputs.iter().all(|output| output.off) {

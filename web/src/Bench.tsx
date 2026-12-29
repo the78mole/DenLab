@@ -284,31 +284,35 @@ function Device({ data }: NodeProps<DeviceNode>) {
           </p>
           <strong data-tripped={!state || !!state.tripped}>{status}</strong>
         </div>
-        <div className="switch" role="group" aria-label="Output">
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === true}
-            disabled={!supply.canSwitchOn && !state?.output_on}
-            title={
-              supply.entered
-                ? "Set or discard the entered values first"
-                : undefined
-            }
-            // Pressing the lit button again must not do anything.
-            onClick={() => supply.canSwitchOn && supply.on()}
-          >
-            On
-          </button>
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === false}
-            onClick={supply.off}
-          >
-            Off
-          </button>
-        </div>
+        {supply.switchable ? (
+          <div className="switch" role="group" aria-label="Output">
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === true}
+              disabled={!supply.canSwitchOn && !state?.output_on}
+              title={
+                supply.entered
+                  ? "Set or discard the entered values first"
+                  : undefined
+              }
+              // Pressing the lit button again must not do anything.
+              onClick={() => supply.canSwitchOn && supply.on()}
+            >
+              On
+            </button>
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === false}
+              onClick={supply.off}
+            >
+              Off
+            </button>
+          </div>
+        ) : (
+          <p className="always">May be on, cannot be switched</p>
+        )}
         <form className="nodrag" onSubmit={supply.set}>
           <Field
             label="Voltage"

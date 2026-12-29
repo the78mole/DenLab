@@ -157,8 +157,8 @@ pub trait PowerSupplies: Sized + Send + 'static {
         watt: Option<f64>,
     ) -> Outcome<()>;
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
-    /// Switches off all outputs, also those that the setup does not use. If one
-    /// fails, it must still try the others.
+    /// Switches off all outputs that can be switched, also those that the setup
+    /// does not use. If one fails, it must still try the others.
     ///
     /// @relation(SAF-016, scope=function)
     fn switch_all_off(&mut self) -> Outcome<()>;
@@ -170,7 +170,10 @@ pub trait PowerSupplies: Sized + Send + 'static {
 }
 
 /// An instrument with one output, which has no name.
-struct Single<T>(T);
+struct Single<T> {
+    device: T,
+    unswitchable: bool,
+}
 
 impl<T: PowerSupply> PowerSupplies for Single<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
@@ -188,13 +191,18 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         T::RESOLUTION
     }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
-        T::connect(config).map(|(device, info)| (Self(device), info))
+        let unswitchable = T::ratings(config).is_some_and(|ratings| ratings.unswitchable);
+        let single = |device| Self {
+            device,
+            unswitchable,
+        };
+        T::connect(config).map(|(device, info)| (single(device), info))
     }
     fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>> {
-        Ok(vec![self.0.read()?])
+        Ok(vec![self.device.read()?])
     }
     fn set(&mut self, _output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()> {
-        self.0.set(volt, ampere)
+        self.device.set(volt, ampere)
     }
     fn set_protection(
         &mut self,
@@ -203,19 +211,22 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()> {
-        self.0.set_protection(volt, ampere, watt)
+        self.device.set_protection(volt, ampere, watt)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
-        self.0.switch(on)
+        self.device.switch(on)
     }
     fn switch_all_off(&mut self) -> Outcome<()> {
-        self.0.switch(false)
+        match self.unswitchable {
+            true => Ok(()),
+            false => self.device.switch(false),
+        }
     }
     fn release(&mut self) -> Outcome<()> {
-        self.0.release()
+        self.device.release()
     }
     fn simulate(&mut self, _output: &str, load_ohm: Option<f64>) -> Outcome<()> {
-        self.0.simulate(load_ohm)
+        self.device.simulate(load_ohm)
     }
 }
 
@@ -273,7 +284,15 @@ impl<T: PowerSupplies> Device for Supplies<T> {
     fn switch_off(config: &Config) -> Outcome<()> {
         let (mut device, _) = T::connect(config)?;
         device.switch_all_off()?;
-        match device.read()?.iter().find(|state| state.output_on) {
+        let mut outputs = T::outputs(config);
+        outputs.retain(is_unswitchable);
+        let can_be_off = |state: &&pb::PowerSupplyState| {
+            let mut unswitchable = outputs.iter();
+            !unswitchable.any(|output| output.name == state.output)
+        };
+        let states = device.read()?;
+        let mut states = states.iter().filter(can_be_off);
+        match states.find(|state| state.output_on) {
             Some(state) if state.output.is_empty() => {
                 Err(Failure::Refused("the output is still on".into()))
             }
@@ -390,14 +409,15 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
 fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
+    let mut outputs = T::outputs(config);
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.to_string(),
         checks_values: T::CHECKS_VALUES,
         ..Default::default()
     };
-    let mut outputs = T::outputs(config);
-    match &outputs[..] {
+    let all_switchable = !outputs.iter().any(is_unswitchable);
+    let mut hello = match &outputs[..] {
         [output] if output.name.is_empty() => pb::Hello {
             ratings: outputs.remove(0).ratings,
             ..hello
@@ -407,7 +427,17 @@ fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
             outputs,
             ..hello
         },
+    };
+    if !all_switchable {
+        hello.protocol_version = pb::VERSION_SWITCHING;
     }
+    hello
+}
+
+/// @relation(SAF-018, scope=function)
+fn is_unswitchable(output: &pb::Output) -> bool {
+    let ratings = output.ratings.as_ref();
+    ratings.is_some_and(|ratings| ratings.unswitchable)
 }
 
 /// What the thread of the instrument has to do.

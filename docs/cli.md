@@ -297,6 +297,15 @@ applies to the power. The simulation can do this too:
 
 ![Test bench with a power supply that has an adjustable output, a fixed one that is not measured, and one with two possible voltages](images/fixed-voltage.png)
 
+An output that DenLab cannot switch may always be on, and DenLab shows it like
+that. It cannot be used in a test. `denlab all-off` and `denlab stop` list it
+separately (`not_switchable` in JSON), and the exit code is only about the other
+outputs. If its fixed values can exceed its limits, there is a warning as long as
+the setup is loaded. Provide a switch in hardware for it. In the simulation, it
+is `not_switchable: true` in the ratings.
+
+![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the

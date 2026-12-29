@@ -50,6 +50,8 @@ export interface Instrument {
     /** DenLab cannot set them. */
     fixed_volt: boolean;
     fixed_ampere: boolean;
+    /** DenLab cannot switch the output, so it may always be on. */
+    unswitchable: boolean;
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
@@ -94,6 +96,11 @@ export interface OffResult {
   name: string;
   off: boolean;
   detail: string;
+}
+export interface OffResults {
+  outputs: OffResult[];
+  /** Outputs that DenLab cannot switch. They may still be on. */
+  not_switchable: string[];
 }
 
 /** The service repeats its message at least every 0.5 s. */

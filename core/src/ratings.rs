@@ -39,6 +39,11 @@ pub struct Ratings {
     pub has_ocp: bool,
     #[serde(default)]
     pub has_opp: bool,
+    /// DenLab cannot switch the output, so it may always be on.
+    ///
+    /// @relation(SAF-018, scope=line)
+    #[serde(default)]
+    pub unswitchable: bool,
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -60,6 +65,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             unmeasured_ampere,
             has_ocp,
             has_opp,
+            unswitchable,
         } = ratings;
         let single = volts.iter().map(|volt| ("volts", Some(*volt)));
         for (name, value) in single.chain([
@@ -96,6 +102,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             unmeasured_ampere,
             has_ocp,
             has_opp,
+            unswitchable,
         })
     }
 }
@@ -121,6 +128,7 @@ impl Ratings {
             unmeasured_ampere: self.unmeasured_ampere || model.unmeasured_ampere,
             has_ocp: self.has_ocp,
             has_opp: self.has_opp,
+            unswitchable: self.unswitchable || model.unswitchable,
         }
     }
 
@@ -258,6 +266,7 @@ mod tests {
         unmeasured_ampere: false,
         has_ocp: false,
         has_opp: false,
+        unswitchable: false,
     };
 
     #[test]

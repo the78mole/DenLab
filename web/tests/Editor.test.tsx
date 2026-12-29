@@ -62,6 +62,7 @@ let problem: string | null;
 let unchecked: string[];
 let simulated: boolean;
 let live: () => void;
+let repeated: ReturnType<typeof setInterval> | undefined;
 
 const button = (name: string | RegExp) =>
   screen.getByRole<HTMLButtonElement>("button", { name });
@@ -105,7 +106,14 @@ beforeEach(() => {
       onmessage?: (message: { data: string }) => void;
       close() {}
       constructor() {
-        live = () =>
+        // Again and again, as the service does. Otherwise the connection counts
+        // as lost if a test takes longer than two seconds.
+        live = () => {
+          clearInterval(repeated);
+          repeated = setInterval(send, 500);
+          send();
+        };
+        const send = () =>
           act(() =>
             this.onmessage!({
               data: JSON.stringify({
@@ -162,6 +170,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearInterval(repeated);
   cleanup();
   vi.unstubAllGlobals();
 });

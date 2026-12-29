@@ -107,11 +107,16 @@ Die Ausgänge eines Geräts können Namen haben. Der Treiber
 - ersetzt bei `SwitchOff` für einen Ausgang nur wartende `Set` und `SwitchOn` für
   denselben Ausgang.
 
-Ausgänge, die sich nicht aus der Ferne schalten lassen, werden noch nicht
-unterstützt. Lass sie deshalb weg.
-
 Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
 Version 1. So läuft er auch mit einem älteren Dienst.
+
+## Nicht schaltbare Ausgänge
+
+Lässt sich ein Ausgang nicht aus der Ferne schalten, gib das als `unswitchable` in
+seinen Nenndaten an, schon in `Hello`, und sende die Version 3 des Protokolls,
+auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dann
+beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
+noch eingeschaltet.
 
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
