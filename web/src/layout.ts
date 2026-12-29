@@ -16,8 +16,9 @@ export interface Cable {
   to: { part: string; terminal: string };
   /** Whether only terminals "+" of instruments feed it. */
   plus: boolean;
-  /** It leads to an input of a measuring instrument. */
-  measured: boolean;
+  /** It carries a signal: it leads to an input of a measuring instrument, or a
+   * function generator feeds it. */
+  signal: boolean;
   /** Which side of the device under test it is on. */
   side: Side;
   /** It passes below the boards between these positions without touching them. */
@@ -98,7 +99,9 @@ function half(side: Side, order: string[], others: string[], setup: Setup): Half
       targets = targets.slice(0, 1);
     }
     const label = passed.map((pad) => pad.terminal).join(" – ");
-    const measured = side === "right" && !own.every(isGround);
+    const isSignal = (end: End) =>
+      side === "right" ? !isGround(end) : end.terminal === SIGNAL_OUTPUT;
+    const signal = own.some(isSignal);
     const across = side === "right" && targets.length === 0 && opposite.length > 0;
     if (across) {
       const hub = passed.length > 0 ? { part: "adapter", terminal: label } : opposite[0]!;
@@ -109,7 +112,7 @@ function half(side: Side, order: string[], others: string[], setup: Setup): Half
           from: end,
           to: hub,
           plus: false,
-          measured: !isGround(end),
+          signal: !isGround(end),
           side,
           // The caller knows where the boards are.
           below: { left: 0, right: 0, y: 0 },
@@ -122,7 +125,7 @@ function half(side: Side, order: string[], others: string[], setup: Setup): Half
         ({ part, terminal }) =>
           order.indexOf(part) * 100 +
           (side === "left"
-            ? terminal === "+" ? 0 : 1
+            ? isGround({ part, terminal }) ? 1 : 0
             : INPUTS.indexOf(terminal)),
       ),
     );
@@ -147,13 +150,16 @@ function half(side: Side, order: string[], others: string[], setup: Setup): Half
         from: onward ? hub : end,
         to: onward ? end : hub,
         plus: board ? plus : end.terminal === "+",
-        measured: board ? measured : side === "right" && !isGround(end),
+        signal: board ? signal : isSignal(end),
         side,
       });
     }
   }
   return { order, cables, pads, passes, labels };
 }
+
+/** Terminal of a function generator. The other one is "GND". */
+export const SIGNAL_OUTPUT = "OUT";
 
 /** Terminals of an oscilloscope, from top to bottom. */
 export const INPUTS = ["CH1", "CH2", "CH3", "CH4", "GND"];

@@ -29,6 +29,7 @@ denlab stop
 | `denlab status [NAME]` | shows the state of all instruments or of one |
 | `denlab measure NAME` | measures voltage and current now |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
+| `denlab generate NAME --frequency "1 kHz" --amplitude "2 V"` | sets the signal of a [function generator](#function-generator) |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
 | `denlab all-off` | switches off all outputs of all instruments in the setup |
 | `denlab capture NAME --channel 1 --time "500 us"` | [captures signals](#oscilloscope) with an oscilloscope |
@@ -62,8 +63,8 @@ such as `combo.scope` or `combo.supply.ch1`.
 
 While the service is running, it offers the web UI at <http://localhost:7370>
 on this computer. **Test bench** shows the device under test, the instruments
-and their connections with live values: power supplies on the left, oscilloscopes
-on the right. The instruments can be operated there, a
+and their connections with live values: power supplies and function generators on
+the left, oscilloscopes on the right. The instruments can be operated there, a
 double click opens all settings. **Panels** shows a panel for every instrument:
 
 ![Test bench in the web UI with two simulated power supplies and the device under test](images/test-bench.png)
@@ -146,6 +147,39 @@ A capture changes no output and is also possible while a test is running. It is
 not part of a [recording](#recordings) yet, and the web UI only shows whether the
 oscilloscope is connected.
 
+## Function generator
+
+An instrument of the class `FunctionGenerator` generates waveforms:
+
+```sh
+denlab generate generator --shape square --frequency "1 kHz" --amplitude "2 V" --offset "500 mV"
+denlab on generator
+```
+
+- `--shape` is `sine`, `square`, `triangle` or `ramp`, and `sine` if not stated.
+- `--amplitude` is the **peak value**: this signal goes from -1.5 V to 2.5 V.
+- `--samples FILE` generates an own waveform instead of a shape. The file has one
+  number between -1 and 1 per line for one period, up to 100,000 of them. The
+  amplitude scales them.
+- `--periods 5` generates five periods after switching on. The output then stays
+  on. Without it, the signal is continuous.
+- Every command sets the whole signal, also while the output is on. What is not
+  stated has its default value, not the last one.
+- The driver rejects values that the instrument does not have.
+
+**All voltages are those without a load**, unless the [setup](#function-generator-in-the-setup)
+states the load. Many generators show the voltage with a load of 50 Ohm instead:
+without this load, it is twice as high.
+
+![Test bench with a function generator, a power supply, an amplifier and an oscilloscope](images/function-generator.png)
+
+The panel in the web UI has all settings, also the file with an own waveform. The
+test bench shows frequency and amplitude. DenLab shows the signal that is set on
+the instrument. It does not measure it.
+
+A [recording](#recordings) contains the signal. [Tests](#test-file) cannot use a
+function generator yet.
+
 ## Recordings
 
 ```sh
@@ -163,7 +197,8 @@ outputs and then ends the recording.
 
 - **CSV** is a table of the measurements: time in UTC, seconds since the start,
   instrument, whether the output is on, measured values and set values with the
-  unit in the name of the column, CV or CC, and a protection that has tripped.
+  unit in the name of the column, CV or CC, and a protection that has tripped. For a function generator, it has
+  the signal instead of voltage and current.
 - **JSON** also contains the events, such as `set`, `on`, `off` or
   `disconnected`, with time, set values and the `result`: `ok`, `failed` with
   the reason, or `unknown` if the recording ended first. The units are in `units`, and the setup file and the
@@ -238,8 +273,8 @@ connections:        # nets by name, each joins two or more terminals
   ground: [supply.-, dut.GND]
 ```
 
-A power supply has the terminals `+` and `-`, an oscilloscope `CH1` to `CH4` and
-`GND`. The test bench does not draw an oscilloscope yet. The names of the terminals of the
+A power supply has the terminals `+` and `-`, a function generator `OUT` and `GND`,
+an oscilloscope `CH1` to `CH4` and `GND`. The names of the terminals of the
 test adapter and of the device under test are free. The test adapter only passes
 signals on: its terminals in a net are joined. A terminal belongs to one net
 only.
@@ -411,6 +446,36 @@ instruments:
     driver: simulated   # or a command, see drivers/hantek-6254bc
 ```
 
+#### Function generator in the setup
+
+```yaml
+instruments:
+  generator:
+    class: FunctionGenerator
+    driver: simulated
+    limits: {voltage: 5 V}  # 42 V if not stated
+    load: 50 Ohm            # what is connected, if it is known
+    simulation:             # only for the driver "simulated"
+      ratings: {voltage: 20 V, frequency: 25 MHz, output_impedance: 50 Ohm}
+```
+
+- The voltage limit applies to **the highest and the lowest value of the signal**,
+  so to offset and amplitude together: with 5 V, an amplitude of 3 V is possible
+  with an offset of up to 2 V. For an own waveform, the amplitude counts too, even
+  if its samples do not reach it.
+- There are no limits for current and power, because DenLab can neither set nor
+  measure them on a generator.
+- With `load`, all voltages of this output are those with this load, also the limit.
+  DenLab converts them with the output impedance that the driver states. If the
+  load is missing in reality, the voltage is higher than the limit, with 50 Ohm
+  twice as high. So state it only if it is always connected.
+- A generator can have [several outputs](#several-outputs) and can be
+  [one of several functions](#several-functions) of an instrument. The names of the
+  terminals are then for example `combo.generator.OUT`.
+
+The simulated oscilloscope does not see the signal of the simulated generator yet.
+[`examples/generator.yaml`](../examples/generator.yaml) is a setup to try.
+
 #### Real instruments
 
 A driver for a real instrument is a command, for example
@@ -563,6 +628,7 @@ and watts.
 | `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument or a function with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, the last two are optional. For an own waveform `"shape": "samples"` and `"samples": [0, 1, 0, -1]` |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` also with `falling` and `timeout_second` |
 | `GET /api/v1/recordings` | all recordings and the one that is running |

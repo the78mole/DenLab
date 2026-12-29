@@ -29,6 +29,7 @@ use crate::report;
 use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResults, Service, Views};
 use crate::session;
 use crate::setup::SetupFile;
+use crate::signal::Generate;
 use crate::test_file::Test;
 use crate::test_store::{self, Changed, Stored};
 
@@ -184,6 +185,17 @@ async fn off(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
 
 async fn release(State(app): State<App>, Path(name): Path<String>) -> ViewsOf {
     complete(async move { app.service.release(&name).await })
+        .await
+        .map(Json)
+}
+
+/// @relation(INS-031, scope=function)
+async fn generate(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    Json(signal): Json<Generate>,
+) -> View {
+    complete(async move { app.service.generate(&name, &signal).await })
         .await
         .map(Json)
 }
@@ -555,6 +567,7 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
         .route("/api/v1/instruments/{name}/release", post(release))
+        .route("/api/v1/instruments/{name}/generate", post(generate))
         .route("/api/v1/instruments/{name}/capture", post(capture));
     let router = match web {
         true => router.fallback(get(web_file)),

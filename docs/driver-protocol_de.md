@@ -137,6 +137,30 @@ sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
 und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
 auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
 
+## Funktionsgeneratoren
+
+Die Klasse `FunctionGenerator` bekommt dieselben Anfragen wie `PowerSupply`, mit
+`Generate` statt `Set`. Auch die Regeln zum Abschalten und zum Lebenszeichen gelten.
+Der Treiber
+
+- gibt in `signals` der Nenndaten an, was seine Ausgänge können, mindestens die
+  Impedanz `output_ohm`. Ohne sie kann der Aufbau keine Last nennen.
+- **rechnet alle Spannungen in die an den Klemmen ohne Last um.** Ein Gerät, das auf
+  eine Last von 50 Ohm eingestellt ist, erzeugt das Doppelte der angezeigten Spannung.
+- beantwortet jede Anfrage mit dem Signal, das er aus dem Gerät gelesen hat, auch bei
+  ausgeschaltetem Ausgang. Ein Signal, das das Protokoll nicht kennt, etwa Rauschen,
+  meldet er mit `SHAPE_UNSPECIFIED`.
+- lehnt einen Wert ab, den das Gerät nicht hat, statt ihn zu runden.
+- wählt die Reihenfolge seiner Befehle so, dass bei eingeschaltetem Ausgang **kein
+  Wert auf dem Weg außerhalb des alten und des neuen Signals liegt**. Er senkt zum
+  Beispiel erst die Amplitude und erhöht dann den Offset.
+- beantwortet `Generate` innerhalb von 1 Sekunde, auch bei vielen Abtastwerten.
+- vergleicht vor dem Einschalten das Signal mit dem in `SwitchOn`. Hat das Gerät einen
+  Schutz gegen zu hohe Spannung, ist `ovp_volt` der höchste Wert für beide Polaritäten.
+
+In Rust hat der Trait `PowerSupplies` dafür die Methode `generate`. Die Bibliothek für
+Python unterstützt diese Klasse noch nicht.
+
 ## Mehrere Funktionen
 
 Ein Gerät kann mehrere Funktionen haben, zum Beispiel ein Netzteil und ein

@@ -1,18 +1,22 @@
 /** Numbers with a unit the way people enter and read them. */
 
-const PREFIXES: Record<string, number> = { "": 0, k: 3, m: -3, u: -6, µ: -6, μ: -6 };
+const PREFIXES: Record<string, number> = { "": 0, M: 6, k: 3, m: -3, u: -6, µ: -6, μ: -6 };
 
-export type Unit = "V" | "A" | "s" | "Ohm";
+export type Unit = "V" | "A" | "s" | "Ohm" | "Hz";
 
 /**
  * Reads an entry such as `5`, `3,3`, `12 V` or `100 mA`. A number alone is in
  * `unit`, which is shown next to the field. Returns `null` if it is not valid.
+ * Only an offset can be negative.
  */
-export function parse(text: string, unit: Unit): number | null {
-  const match = /^(\d+(?:[.,]\d*)?|[.,]\d+)\s*(?:([kmuµμ]?)(V|A|s|Ohm))?$/.exec(
+export function parse(text: string, unit: Unit, signed = false): number | null {
+  const match = /^(-?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*(?:([Mkmuµμ]?)(V|A|s|Ohm|Hz))?$/.exec(
     text.trim(),
   );
   if (!match || (match[3] && match[3] !== unit)) return null;
+  if (match[1]!.startsWith("-") && !signed) return null;
+  // "5 MV" is rather a wrong "5 mV".
+  if (match[2] === "M" && unit !== "Hz") return null;
   // As text, because 100 * 0.001 would not be exactly 0.1.
   const exponent = PREFIXES[match[2] ?? ""];
   const value = Number(`${match[1]!.replace(",", ".")}e${exponent}`);
@@ -34,4 +38,10 @@ export function brief(value: number | null): string {
   if (value === null) return "–";
   // Instruments often calculate with 32 bit, which are 7 digits.
   return String(Number(value.toPrecision(6)));
+}
+
+/** Frequency with a unit that keeps the number short, such as `2.5 MHz`. */
+export function frequency(hertz: number): string {
+  const [factor, prefix] = hertz >= 1e6 ? [1e6, "M"] : hertz >= 1e3 ? [1e3, "k"] : [1, ""];
+  return `${brief(hertz / factor)} ${prefix}Hz`;
 }

@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use serde_json::Value;
 
 use crate::recording::{header, read_lines, Events, Lines};
-use crate::setup::{Setup, DUT};
+use crate::setup::{Class, Setup, DUT};
 use crate::test_file::{Event, Kind, Signal, Step, Test, Transition};
 use crate::units::{Ampere, Second, Volt};
 
@@ -102,8 +102,15 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
 
     let mut signals = BTreeMap::new();
     for (name, session) in &sessions {
-        if !setup.outputs.contains_key(name) {
+        let Some(output) = setup.outputs.get(name) else {
             return Err(format!("the setup in the recording has no {name}"));
+        };
+        if output.class != Class::PowerSupply {
+            notes.push(format!(
+                "{name} is a {}. Tests cannot use it yet, so its signals are missing in the test",
+                output.class
+            ));
+            continue;
         }
         if switched_off_unseen(session) {
             notes.push(format!(
@@ -123,7 +130,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         signals.insert(name.clone(), signal(name, events, &setup));
     }
     if signals.is_empty() {
-        return Err("no output was on in the recording".into());
+        return Err("no output was on in the recording that a test can use".into());
     }
     let id = header["id"].as_str().unwrap_or_default();
     let test = Test {

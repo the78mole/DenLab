@@ -12,7 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::driver::Values;
-use crate::setup::{place, stated, Limits, Setup};
+use crate::setup::{place, stated, Class, Limits, Setup};
 use crate::units::{Ampere, Ohm, Second, Volt};
 
 /// Test for DenLab, in YAML or JSON. It names no commands of instruments, so
@@ -476,7 +476,7 @@ impl Signal {
         let connected: Vec<&str> = setup
             .outputs
             .iter()
-            .filter(|(_, output)| output.class.has_output())
+            .filter(|(_, output)| output.class == Class::PowerSupply)
             .map(|(name, _)| name.as_str())
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
             .collect();

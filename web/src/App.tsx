@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 
+import { AnyPanel } from "./AnyPanel";
 import { Bench } from "./Bench";
 import { Tests, useEditor } from "./Editor";
-import { Panel } from "./Panel";
 import { Recorder, Recordings } from "./Recordings";
-import { ScopePanel } from "./ScopePanel";
 import {
   isSupply,
   post,
@@ -13,6 +12,7 @@ import {
   useSetup,
   type OffResults,
 } from "./service";
+import { SignalDraftsContext, type SignalDrafts } from "./signal";
 import { DraftsContext, type Drafts } from "./supply";
 import { TestStatus } from "./TestRun";
 
@@ -36,6 +36,7 @@ export function App() {
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
+  const signalDrafts = useState<SignalDrafts>({});
   const editor = useEditor();
   const [chosen, setChosen] = useState<View | null>(null);
   // The panels are easier to use on a small screen.
@@ -47,6 +48,7 @@ export function App() {
     view === "bench" || (view === "tests" && !!setup && editor.open !== null);
   return (
     <DraftsContext value={drafts}>
+    <SignalDraftsContext value={signalDrafts}>
       <header className="top">
         <h1>DenLab</h1>
         {service && (
@@ -105,15 +107,12 @@ export function App() {
             started={() => setChosen("bench")}
           />
         ) : (
-          instruments.map((instrument) =>
-            isSupply(instrument) ? (
-              <Panel key={instrument.name} instrument={instrument} />
-            ) : (
-              <ScopePanel key={instrument.name} instrument={instrument} />
-            ),
-          )
+          instruments.map((instrument) => (
+            <AnyPanel key={instrument.name} instrument={instrument} />
+          ))
         )}
       </main>
+    </SignalDraftsContext>
     </DraftsContext>
   );
 }

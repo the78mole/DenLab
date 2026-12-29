@@ -131,6 +131,31 @@ driver sets the thresholds of all, compares the set values of all and then
 switches once. `SwitchOff` for one of them switches off all, and it also replaces
 a waiting `SwitchOn` that has this output in `together`.
 
+## Function generators
+
+The class `FunctionGenerator` gets the same requests as `PowerSupply`, with
+`Generate` instead of `Set`. The rules about switching off and the sign of life
+apply too. The driver
+
+- states what its outputs can do in `signals` of the ratings, at least the
+  impedance `output_ohm`. Without it, the setup cannot state a load.
+- **converts all voltages to those at the terminals without a load.** An instrument
+  that is set to a load of 50 Ohm generates twice the voltage that it shows.
+- answers every request with the signal that it has read from the instrument, also
+  while the output is off. It reports a signal that the protocol does not know, such
+  as noise, with `SHAPE_UNSPECIFIED`.
+- refuses a value that the instrument does not have, instead of rounding it.
+- chooses the order of its commands so that, while the output is on, **no value on
+  the way is outside of the old and the new signal**. For example, it lowers the
+  amplitude first and then raises the offset.
+- answers `Generate` within 1 second, also with many samples.
+- compares the signal with the one in `SwitchOn` before switching on. If the
+  instrument has a protection against a voltage that is too high, `ovp_volt` is the
+  highest value for both polarities.
+
+In Rust, the trait `PowerSupplies` has the method `generate` for this. The library for
+Python does not support this class yet.
+
 ## Several functions
 
 An instrument can have several functions, such as a power supply and an

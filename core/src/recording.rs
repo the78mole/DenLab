@@ -24,6 +24,7 @@ use tokio::time::timeout;
 
 use crate::service::{Info, InstrumentView, State};
 use crate::setup::SetupFile;
+use crate::signal::Generate;
 
 const FORMAT: &str = "denlab-recording";
 /// Changes when programs that read a recording have to be changed.
@@ -40,11 +41,39 @@ pub(crate) fn rfc3339(time_ns: u64) -> String {
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Set,
+    Generate,
     On,
     Off,
     Release,
     Connected,
     Disconnected,
+}
+
+/// What an action sets.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Values<'a> {
+    volt: Option<f64>,
+    ampere: Option<f64>,
+    signal: Option<&'a Generate>,
+}
+
+impl From<(Option<f64>, Option<f64>)> for Values<'_> {
+    fn from((volt, ampere): (Option<f64>, Option<f64>)) -> Self {
+        Self {
+            volt,
+            ampere,
+            signal: None,
+        }
+    }
+}
+
+impl<'a> From<&'a Generate> for Values<'a> {
+    fn from(signal: &'a Generate) -> Self {
+        Self {
+            signal: Some(signal),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -70,6 +99,9 @@ struct Event<'a> {
     volt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ampere: Option<f64>,
+    /// With all samples, only for [`Action::Generate`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signal: Option<&'a Generate>,
     /// The instrument, only for [`Action::Connected`].
     #[serde(skip_serializing_if = "Option::is_none")]
     info: Option<Info>,
@@ -313,22 +345,27 @@ impl Recorder {
     }
 
     /// An action begins. [`Recorder::end`] needs the number returned.
-    pub fn begin(
+    pub fn begin<'a>(
         &self,
         instrument: &str,
         action: Action,
-        values: (Option<f64>, Option<f64>),
+        values: impl Into<Values<'a>>,
     ) -> u64 {
         self.begin_all(&[instrument], action, values)[0]
     }
 
     /// The same action for several instruments, at exactly the same time.
-    pub fn begin_all(
+    pub fn begin_all<'a>(
         &self,
         instruments: &[&str],
         action: Action,
-        (volt, ampere): (Option<f64>, Option<f64>),
+        values: impl Into<Values<'a>>,
     ) -> Vec<u64> {
+        let Values {
+            volt,
+            ampere,
+            signal,
+        } = values.into();
         let state = self.state.lock().unwrap();
         // Within the lock, so that the lines are in order.
         let time = rfc3339(self.clock.now());
@@ -342,6 +379,7 @@ impl Recorder {
                     action,
                     volt,
                     ampere,
+                    signal,
                     info: None,
                     result: Outcome::Unknown,
                     error: None,
@@ -379,6 +417,7 @@ impl Recorder {
                 action,
                 volt: None,
                 ampere: None,
+                signal: None,
                 info,
                 result: Outcome::Ok,
                 error,
@@ -577,16 +616,19 @@ pub fn open(folder: &Path, id: &str) -> io::Result<File> {
 }
 
 /// Units of the values in measurements and events.
-const UNITS: [(&str, &str); 5] = [
+const UNITS: [(&str, &str); 8] = [
     ("volt", "V"),
     ("ampere", "A"),
     ("watt", "W"),
     ("set_volt", "V"),
     ("set_ampere", "A"),
+    ("hertz", "Hz"),
+    ("peak_volt", "V"),
+    ("offset_volt", "V"),
 ];
 
-/// Columns after the time, with their names in a measurement.
-const COLUMNS: [(&str, &str); 9] = [
+/// Columns after the time, with their places in a measurement.
+const COLUMNS: [(&str, &str); 14] = [
     ("instrument", "instrument"),
     ("output_on", "output_on"),
     ("voltage_V", "volt"),
@@ -596,6 +638,11 @@ const COLUMNS: [(&str, &str); 9] = [
     ("set_current_A", "set_ampere"),
     ("regulation", "regulation"),
     ("tripped", "tripped"),
+    ("signal", "signal/shape"),
+    ("frequency_Hz", "signal/hertz"),
+    ("amplitude_V", "signal/peak_volt"),
+    ("offset_V", "signal/offset_volt"),
+    ("periods", "signal/periods"),
 ];
 
 /// Writes a recording as JSON or CSV, also one that is still running or was
@@ -711,10 +758,10 @@ fn csv(header: &Value, lines: Lines, out: &mut impl Write) -> io::Result<()> {
         for (_, name) in COLUMNS {
             // No text contains a comma or a quotation mark: CV, OVP and names,
             // which the setup only allows with a-z, 0-9, - and _.
-            match &measurement[name] {
-                Value::Null => write!(out, ",")?,
-                Value::String(text) => write!(out, ",{text}")?,
-                value => write!(out, ",{value}")?,
+            match measurement.pointer(&format!("/{name}")) {
+                None | Some(Value::Null) => write!(out, ",")?,
+                Some(Value::String(text)) => write!(out, ",{text}")?,
+                Some(value) => write!(out, ",{value}")?,
             }
         }
         writeln!(out, ",{setup}")
@@ -785,7 +832,7 @@ mod tests {
         let csv = exported(&text, Format::Csv).unwrap();
         assert_eq!(
             csv.lines().nth(1).unwrap(),
-            "2026-12-27T00:00:01.500Z,1.500,supply,true,5.0,,,5.0,0.1,CV,,abc"
+            "2026-12-27T00:00:01.500Z,1.500,supply,true,5.0,,,5.0,0.1,CV,,,,,,,abc"
         );
         assert_eq!(csv.lines().count(), 2);
         let json: Value = serde_json::from_str(&exported(&text, Format::Json).unwrap()).unwrap();

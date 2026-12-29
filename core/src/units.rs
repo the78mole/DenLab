@@ -19,6 +19,8 @@ fn parse(text: &str, unit: &str, example: &str) -> Result<f64, String> {
         Some('µ' | 'μ' | 'u') => (rest, 1e-6),
         Some('m') => (rest, 1e-3),
         Some('k') => (rest, 1e3),
+        // Not for the others: "5 MV" is rather a wrong "5 mV".
+        Some('M') if unit == "Hz" => (rest, 1e6),
         _ => (rest, 1.0),
     };
     let number = if factor == 1.0 {
@@ -43,8 +45,21 @@ fn parse(text: &str, unit: &str, example: &str) -> Result<f64, String> {
     }
 }
 
+/// Rounded to 1e-6, without trailing zeros.
+fn show(value: f64, unit: &str) -> String {
+    let (factor, prefix) = match value.abs() {
+        value if unit == "Hz" && value >= 1e6 => (1e6, "M"),
+        value if unit == "Hz" && value >= 1e3 => (1e3, "k"),
+        _ => (1.0, ""),
+    };
+    format!("{} {prefix}{unit}", (value / factor * 1e6).round() / 1e6)
+}
+
 macro_rules! unit {
     ($(#[$doc:meta])* $name:ident, $unit:literal, $example:literal) => {
+        unit!($(#[$doc])* $name, $unit, $example, "µμumk");
+    };
+    ($(#[$doc:meta])* $name:ident, $unit:literal, $example:literal, $prefixes:literal) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
         pub struct $name(pub f64);
@@ -58,8 +73,7 @@ macro_rules! unit {
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                // Rounded to 1e-6, without trailing zeros.
-                write!(f, "{} {}", (self.0 * 1e6).round() / 1e6, $unit)
+                f.write_str(&show(self.0, $unit))
             }
         }
 
@@ -102,7 +116,7 @@ macro_rules! unit {
                 schemars::json_schema!({
                     "type": "string",
                     "description": concat!("Value with the unit ", $unit, ", such as \"", $example, "\""),
-                    "pattern": concat!(r"^\s*\+?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*[µμumk]?", $unit, r"\s*$"),
+                    "pattern": concat!(r"^\s*\+?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*[", $prefixes, "]?", $unit, r"\s*$"),
                 })
             }
         }
@@ -113,6 +127,7 @@ unit!(Volt, "V", "12 V");
 unit!(Ampere, "A", "500 mA");
 unit!(Watt, "W", "5 W");
 unit!(Ohm, "Ohm", "10 Ohm");
+unit!(Hertz, "Hz", "1 kHz", "µμumkM");
 unit!(
     #[derive(Default)]
     Second,
@@ -132,6 +147,8 @@ mod tests {
         assert_eq!("100 mA".parse(), Ok(Ampere(0.1)));
         assert_eq!("20 µA".parse(), Ok(Ampere(0.00002)));
         assert_eq!("1.5 kOhm".parse(), Ok(Ohm(1500.0)));
+        assert_eq!("2.5 MHz".parse(), Ok(Hertz(2.5e6)));
+        assert!("5 MV".parse::<Volt>().is_err());
         for wrong in [
             "12", "12 A", "V", "", "-1 V", "NaN V", "inf V", "1e999 V", "1 2 V", "1 mmV",
         ] {
@@ -145,5 +162,7 @@ mod tests {
     fn shown_without_rounding_errors() {
         assert_eq!(Volt(0.1 + 0.2).to_string(), "0.3 V");
         assert_eq!(Ampere(5.0).to_string(), "5 A");
+        assert_eq!(Hertz(999.5).to_string(), "999.5 Hz");
+        assert_eq!(Hertz(25e6).to_string(), "25 MHz");
     }
 }

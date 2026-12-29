@@ -334,6 +334,7 @@ function Editor(props: {
         regulation: rampUntil === null ? null : `Ramp until ${seconds(rampUntil)}`,
         tripped: null,
         controls_locked: false,
+        signal: null,
       },
     };
   });
