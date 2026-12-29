@@ -621,6 +621,64 @@ RELATIONS:
   VALUE: UR-003
 
 [REQUIREMENT]
+MID: 82e9eee8ef6a4d319643c393fc314e3f
+UID: TST-039
+STATUS: Proposed
+STAGE: Later
+TITLE: Wait for a condition
+STATEMENT: >>>
+The user must be able to place a point on the timeline of a test step at which the test waits until a condition is met. The condition must be that a measured value is inside a stated range, optionally without interruption for a stated time. If it is already met, the test must continue at once. The time without interruption must cover at least two measurements. DenLab must check the condition itself from the measurements, so that no trigger lines and no permitted time error are needed. The user must state the longest waiting time. If the condition is not met within it, or if DenLab cannot measure the value, the test step must fail and DenLab must switch off according to [LINK: TST-008]. The result must contain the waiting time. In a run without a model, DenLab must skip the point and report this. How the test behaves while it waits is described in [LINK: TST-040].
+<<<
+RATIONALE: >>>
+Many tests only need an order: switch on the power supply, wait until the voltage has been reached, then start testing. The timing is not critical there, and a fixed waiting time would be too short or longer than needed. This is different from a synchronisation according to [LINK: SYN-006], which is about when exactly two signals start.
+<<<
+COMMENT: >>>
+[Claude] Use case described by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Auf eine Bedingung warten
+
+Aussage: Der Nutzer muss auf der Zeitleiste eines Testschritts einen Punkt setzen können, an dem der Test wartet, bis eine Bedingung erfüllt ist. Die Bedingung muss sein, dass ein Messwert in einem angegebenen Bereich liegt, auf Wunsch für eine angegebene Zeit ohne Unterbrechung. Ist sie schon erfüllt, muss der Test sofort weiterlaufen. Die Zeit ohne Unterbrechung muss mindestens zwei Messungen umfassen. DenLab muss die Bedingung selbst an den Messwerten prüfen, sodass weder Trigger-Leitungen noch ein zulässiger Zeitfehler nötig sind. Der Nutzer muss die längste Wartezeit angeben. Ist die Bedingung bis dahin nicht erfüllt, oder kann DenLab den Wert nicht messen, muss der Testschritt fehlschlagen und DenLab nach [LINK: TST-008] abschalten. Das Ergebnis muss die Wartezeit enthalten. In einem Lauf ohne Modell muss DenLab den Punkt überspringen und das melden. Wie sich der Test beim Warten verhält, beschreibt [LINK: TST-040].
+
+Begründung: Viele Tests brauchen nur eine Reihenfolge: Netzteil einschalten, warten, bis die Spannung erreicht ist, dann mit dem Testen beginnen. Das Timing ist dabei unkritisch, und eine feste Wartezeit wäre zu kurz oder länger als nötig. Das ist etwas anderes als eine Synchronisierung nach [LINK: SYN-006], bei der es darauf ankommt, wann genau zwei Signale beginnen.
+
+Kommentar: [Claude] Anwendungsfall von the78mole am 29.12.2026 beschrieben, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+
+[REQUIREMENT]
+MID: 9c7f6e4fb0d94912a5c94d74c7777d00
+UID: TST-040
+STATUS: Proposed
+STAGE: Later
+TITLE: Behaviour while waiting for a condition
+STATEMENT: >>>
+While a test waits according to [LINK: TST-039], the timeline must stand still. All outputs keep their set values. All times of the test step, also those of expected values and its duration, refer to this timeline. An expected value whose period contains the point must also be checked while the test waits. DenLab must reject a transition between two events that goes across the point, already while the test step is edited. Only measurements that were taken after the test reached the point and after the instruments confirmed all earlier events must count for the condition. A set value must not count as a measurement. If outputs are switched off while the test waits, the wait must end, the test step must fail and DenLab must not carry out any later event. If a value cannot be measured, the result must state this as an error. This error must not count as the expected failure of a model according to [LINK: TST-013].
+<<<
+RATIONALE: >>>
+Otherwise, an old measured value could end the wait although the output has only just been switched on. If a test waits until a voltage has dropped, "All Outputs Off" would meet the condition, and a later event could switch an output on again.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Verhalten beim Warten auf eine Bedingung
+
+Aussage: Während ein Test nach [LINK: TST-039] wartet, muss die Zeitleiste stehen bleiben. Alle Ausgänge behalten ihre Sollwerte. Alle Zeiten des Testschritts, auch die von erwarteten Werten und seine Dauer, beziehen sich auf diese Zeitleiste. Ein erwarteter Wert, in dessen Zeitraum der Punkt liegt, muss auch während des Wartens geprüft werden. DenLab muss einen Übergang zwischen zwei Ereignissen ablehnen, der über den Punkt hinweggeht, schon beim Bearbeiten des Testschritts. Für die Bedingung dürfen nur Messungen zählen, die entstanden sind, nachdem der Test den Punkt erreicht hat und die Geräte alle früheren Ereignisse bestätigt haben. Ein Sollwert darf nicht als Messung zählen. Werden Ausgänge abgeschaltet, während der Test wartet, muss das Warten enden, der Testschritt fehlschlagen, und DenLab darf kein späteres Ereignis mehr ausführen. Lässt sich ein Wert nicht messen, muss das Ergebnis das als Fehler nennen. Dieser Fehler darf nicht als das erwartete Fehlschlagen eines Modells nach [LINK: TST-013] zählen.
+
+Begründung: Sonst könnte ein alter Messwert das Warten beenden, obwohl der Ausgang gerade erst eingeschaltet wurde. Wartet ein Test, bis eine Spannung gesunken ist, würde „All Outputs Off“ die Bedingung erfüllen, und ein späteres Ereignis könnte einen Ausgang wieder einschalten.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
 MID: 1a019fb8b6a940058e6d752d11664e32
 UID: TST-033
 STATUS: Implemented
