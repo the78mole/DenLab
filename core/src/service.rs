@@ -546,6 +546,8 @@ struct Output {
     class: Class,
     limits: Limits,
     view: Mutex<InstrumentView>,
+    /// Warnings of the last measurement that come from the rest of the instrument.
+    others: Mutex<Vec<String>>,
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
@@ -558,6 +560,32 @@ struct Output {
 impl Output {
     fn view(&self) -> InstrumentView {
         self.view.lock().unwrap().clone()
+    }
+
+    /// Keeps a measurement and its warnings, and says whether it is a new one.
+    fn keep(&self, view: &mut InstrumentView, state: &State, others: &[String]) -> bool {
+        if view.connection != Connection::Connected {
+            return false;
+        }
+        // Answers may overtake each other between here and the receiver.
+        let newer = |kept: &State| kept.time_ns > state.time_ns;
+        let is_new = !view.state.as_ref().is_some_and(newer);
+        if is_new {
+            view.state = Some(state.clone());
+            *self.others.lock().unwrap() = others.to_vec();
+        }
+        // Also if it is an old one: the newer one may have come before it was
+        // known that the thresholds are set.
+        let ratings = match self.has_thresholds.load(Ordering::SeqCst) {
+            true => view.ratings.clone(),
+            false => without_thresholds(view.ratings.as_ref()),
+        };
+        let kept = view.state.as_ref().unwrap_or(state);
+        let mut warnings = self.limits.warnings(kept, ratings.as_ref());
+        warnings.extend(self.contradiction(view.ratings.as_ref()));
+        warnings.extend_from_slice(&self.others.lock().unwrap());
+        view.warnings = warnings;
+        is_new
     }
 
     fn contradiction(&self, ratings: Option<&Ratings>) -> Option<String> {
@@ -1070,30 +1098,12 @@ impl Instrument {
 
     fn store_one(&self, output: &Output, state: State, others: &[String]) {
         let mut view = output.view.lock().unwrap();
-        if view.connection != Connection::Connected {
-            return;
+        if output.keep(&mut view, &state, others) {
+            let recorder = &self.recorder;
+            recorder.measurement(&output.name, state.time_ns, &state);
+            // An error only means that nobody needs it.
+            let _ = output.measured.send(state);
         }
-        // Answers may overtake each other between here and the receiver.
-        if view
-            .state
-            .as_ref()
-            .is_some_and(|s| s.time_ns > state.time_ns)
-        {
-            return;
-        }
-        let ratings = match output.has_thresholds.load(Ordering::SeqCst) {
-            true => view.ratings.clone(),
-            false => without_thresholds(view.ratings.as_ref()),
-        };
-        view.warnings = output.limits.warnings(&state, ratings.as_ref());
-        let contradiction = output.contradiction(view.ratings.as_ref());
-        view.warnings.extend(contradiction);
-        view.warnings.extend_from_slice(others);
-        let recorder = &self.recorder;
-        recorder.measurement(&output.name, state.time_ns, &state);
-        // An error only means that nobody needs it.
-        let _ = output.measured.send(state.clone());
-        view.state = Some(state);
     }
 
     fn disconnected(&self, connection: Connection, error: String) {
@@ -1421,6 +1431,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             state: None,
             warnings: Vec::new(),
         }),
+        others: Mutex::default(),
         switched_off: AtomicU64::new(0),
         has_thresholds: AtomicBool::new(false),
         measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
@@ -3008,6 +3019,41 @@ mod tests {
         let warning = coupled_warning(&states, "ch1").unwrap();
         assert!(warning.contains("with ch2 on the instrument while ch1 is on"));
         assert!(coupled_warning(&states, "ch3").is_none());
+    }
+
+    /// The answer to SwitchOn comes after a newer measurement.
+    ///
+    /// @relation(SAF-019, scope=function)
+    #[test]
+    fn late_answer_to_switching_on_ends_the_warning_about_the_thresholds() {
+        let text = "instruments:\n  supply:\n    class: PowerSupply\n    driver: simulated\n    \
+                    limits: {voltage: 5 V, current: 1 A}\nconnections: {}\n";
+        let setup = setup::Setup::parse(text).unwrap();
+        let config = &setup.instruments["supply"];
+        let output = output("supply", &setup.outputs["supply"], &config.driver);
+        let mut view = output.view();
+        view.connection = Connection::Connected;
+        view.ratings = Some(Ratings {
+            max_ampere: Some(3.0),
+            fixed_ampere: true,
+            has_ocp: true,
+            ..Default::default()
+        });
+        let state = |time_ns| {
+            let state = pb::PowerSupplyState {
+                output_on: true,
+                set_volt: 5.0,
+                ..Default::default()
+            };
+            State::of(&state, time_ns, view.ratings.as_ref())
+        };
+        let (old, new) = (state(1), state(2));
+        assert!(output.keep(&mut view, &new, &["other".into()]));
+        assert_eq!(view.warnings.len(), 2, "{:?}", view.warnings);
+        output.has_thresholds.store(true, Ordering::SeqCst);
+        assert!(!output.keep(&mut view, &old, &[]));
+        assert_eq!(view.warnings, ["other"]);
+        assert_eq!(view.state.unwrap().time_ns, 2);
     }
 
     /// @relation(SAF-001, scope=function)
