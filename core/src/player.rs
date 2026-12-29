@@ -452,11 +452,12 @@ fn checks(
     checks
 }
 
-/// Whether an output gets more power at this time than before.
+/// Whether an output gets more power at this time than before. A test need not
+/// state a value that DenLab cannot set. It stays the same then.
 fn rises(old: &Settings, new: &Settings) -> bool {
-    let watt = |settings: &Settings| match (settings.output_on, settings.volt, settings.ampere) {
-        (true, Some(volt), Some(ampere)) => volt * ampere,
-        _ => 0.0,
+    let watt = |settings: &Settings| match settings.output_on {
+        true => settings.volt.unwrap_or(1.0) * settings.ampere.unwrap_or(1.0),
+        false => 0.0,
     };
     watt(new) > watt(old)
 }
@@ -1065,9 +1066,7 @@ impl Service {
         abort: &Abort,
     ) -> Result<(), String> {
         aborted(abort)?;
-        for output in group.iter().filter(|output| output.settings.output_on) {
-            self.still_on(output.name)?;
-        }
+        self.all_still_on(group)?;
         let was_on = group[0].settings.output_on;
         let is_on = group[0].signal.settings(time).output_on;
         if was_on && !is_on {
@@ -1094,6 +1093,7 @@ impl Service {
         let first = group[0].name;
         let switched_off = self.switched_off(first);
         aborted(abort)?;
+        self.all_still_on(group)?;
         self.set_group(group, time, true).await?;
         let was_on = group[0].settings.output_on;
         let is_on = group[0].signal.settings(time).output_on;
@@ -1157,6 +1157,11 @@ impl Service {
             }
         }
         Ok(())
+    }
+
+    fn all_still_on(&self, group: &[Playing<'_>]) -> Result<(), String> {
+        let mut on = group.iter().filter(|output| output.settings.output_on);
+        on.try_for_each(|output| self.still_on(output.name))
     }
 
     /// An error if an output is off that must be on, for example because a
@@ -1225,6 +1230,24 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(INS-019, scope=function)
+    #[test]
+    fn output_with_a_fixed_value_rises_too() {
+        let at = |volt, ampere, output_on| Settings {
+            volt,
+            ampere,
+            output_on,
+        };
+        for volt in [None, Some(5.0)] {
+            let (low, high) = (at(volt, Some(1.0), true), at(volt, Some(3.0), true));
+            assert!(rises(&low, &high));
+            assert!(!rises(&high, &low));
+            assert!(!rises(&low, &low));
+            assert!(rises(&at(volt, Some(3.0), false), &low));
+            assert!(!rises(&low, &at(volt, Some(3.0), false)));
+        }
     }
 
     /// @relation(TST-011, TST-012, TST-015, scope=function)
