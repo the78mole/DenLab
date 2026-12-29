@@ -1462,6 +1462,22 @@ fn waiting_for_a_trigger_does_not_lose_the_connection() {
     lab.ok(&["stop"]);
 }
 
+/// The command must not wait for the time that the capture could have taken.
+///
+/// @relation(SAF-008, INS-025, scope=function)
+#[test]
+fn driver_that_ends_during_a_capture_ends_the_command() {
+    let lab = Lab::new(SCOPE);
+    lab.ok(&["set", "supply", "--voltage", "5 V"]);
+    lab.fault("scope", "crash-capture");
+    let started = Instant::now();
+    let capture = ["capture", "scope", "--channel", "1", "--time", "1 ms"];
+    let error = lab.fails(5, &capture);
+    assert!(error.contains("the driver does not answer"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+    lab.ok(&["stop"]);
+}
+
 /// The instrument still answers when the service reads it.
 ///
 /// @relation(SAF-008, INS-025, scope=function)

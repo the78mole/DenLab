@@ -41,12 +41,17 @@ denlab capture scope --channel 1 --time "500 us" --trigger "1 V" -o capture.csv
 [Command line and service](../../docs/cli.md#oscilloscope) describes the command.
 Without the instrument, `driver: simulated` takes its place.
 
+The ground of the inputs is connected to the ground of the computer through USB.
+If the instrument to measure is connected to the same computer, a ground clip can
+short its output, also at the negative terminal. Then use one channel for each
+terminal without a ground clip, and subtract them.
+
 ## What it can do
 
 - 1 to 4 channels, 4096 samples each (4080 if the instrument finds no edge on its
   own in a capture without `--trigger`), DC coupling, 0 V in the middle of the
   screen
-- 2 mV to 10 V per division, which shows about 5.3 divisions above and below 0 V
+- 2 mV to 10 V per division, which shows about 5 divisions above and below 0 V
 - 2 ns to 200 ms per division. Longer captures would take more than 4 seconds.
 - trigger on a rising or falling edge
 
@@ -60,15 +65,17 @@ AC coupling, the bandwidth limit, pulse and video triggers are still missing.
 
 ## Accuracy
 
-Two values differ from the library:
+Differences from the library, and what to expect:
 
 - **Scale:** the library was measured on a board with the revision 1.06. On
-  revision 1.08, its voltages would be 12 to 14 % too high at 500 MSa/s and
-  1 GSa/s. This driver uses the same scale for all rates on all
-  revisions but 1.06. Only 1.08 has been measured. With the
-  calibrator (2 V, 1 kHz), all channels showed 2.00 V to 2.16 V at 0.5 V, 1 V and
-  2 V per division. The other ranges and the absolute accuracy have not been
-  checked.
+  revision 1.08, its voltages would be about 16 to 18 % too high at 500 MSa/s
+  and 1 GSa/s, and about 4 % at the slower rates. This driver uses the same scale for all rates on all
+  revisions but 1.06. Only 1.08 has been measured. Against a
+  multimeter, 2 V and 10 V were 1 to 2 % too high at 0.5, 1 and 5 V per division.
+  With the calibrator (2 V, 1 kHz), all channels are within 5 %. The ranges below
+  0.5 V and above 5 V per division have not been checked.
+- **Zero:** at 2 V and 5 V per division, 0 V can be off by about one step of the
+  converter (0.04 divisions) or slightly more. The driver does not correct that.
 - **Trigger:** the instrument reports the trigger about 230 ns late. The driver
   looks for the edge in the samples and reports the first sample behind it. If it
   finds none, it reports the expected place, which can be off by some samples.

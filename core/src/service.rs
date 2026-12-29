@@ -1102,6 +1102,9 @@ impl Service {
     /// @relation(SAF-007, SAF-008, scope=function)
     async fn lost(self: &Arc<Self>, instrument: &Arc<Instrument>, token: &str, reason: String) {
         instrument.disconnected(Connection::Lost, reason.clone());
+        // Nobody answers these requests any more. A capture would wait for
+        // seconds and keep the next driver from being read.
+        self.waiting.lock().unwrap().retain(|key, _| key.0 != token);
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }

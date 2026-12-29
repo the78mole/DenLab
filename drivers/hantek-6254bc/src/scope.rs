@@ -13,7 +13,7 @@ use hantek6xx4_lib::{
 /// Code of the converter at 0 V, with the vertical position in the middle.
 const ZERO: f64 = 128.0;
 /// Codes of the converter per division, see [`counts_per_div`].
-const COUNTS_PER_DIV: f64 = 24.15;
+const COUNTS_PER_DIV: f64 = 25.0;
 /// Highest code that the trigger accepts.
 const HIGHEST_LEVEL: f64 = 228.0;
 /// A longer capture would block the instrument for too long.
@@ -50,8 +50,9 @@ pub fn failure(error: Error) -> Failure {
 ///
 /// The library has measured a unit with the PCB 1.06, where the scale depends on
 /// the sampling rate. On all others, the gain of the converter makes up for
-/// that, and the scale is the same at every rate. Measured with the calibrator
-/// at 0.5, 1 and 2 V per division on all channels of a unit with the PCB 1.08.
+/// that, and the scale is the same at every rate. Measured on a unit with the PCB
+/// 1.08: with the calibrator at 0.5, 1 and 2 V per division on all channels, and
+/// with 1 to 12 V DC against a multimeter on channel 1 and 2.
 fn counts_per_div(pcb: &str, library: f64) -> f64 {
     match parse_pcb_revision(pcb.as_bytes()) {
         106 => library,
@@ -309,7 +310,7 @@ mod tests {
             (trigger.source, trigger.slope),
             (Channel::Ch2, Slope::Falling)
         );
-        assert_eq!((trigger.sweep, trigger.level), (Sweep::Normal, 176));
+        assert_eq!((trigger.sweep, trigger.level), (Sweep::Normal, 178));
         // 4096 samples of 2 us, the wait for the trigger and the overhead.
         assert_eq!(timeout, Duration::from_micros(8192 + 1_500_000 + 200_000));
         let (config, _) = translate(&settings(&[4], 1.0, 2e-7), NEW).unwrap();
@@ -339,7 +340,7 @@ mod tests {
         refused(translate(&settings(&[1], 1.0, 1.0), NEW), "16 s");
         refused(
             translate(&with_trigger(2.5, false), NEW),
-            "between -2.65 V and 2.07 V",
+            "between -2.56 V and 2.00 V",
         );
         refused(translate(&with_trigger(f64::NAN, false), NEW), "between");
     }
@@ -382,9 +383,9 @@ mod tests {
 
     #[test]
     fn scale_depends_on_the_revision_of_the_board() {
-        assert_eq!(counts_per_div("V1.08", 21.1), 24.15);
+        assert_eq!(counts_per_div("V1.08", 21.1), COUNTS_PER_DIV);
         assert_eq!(counts_per_div("P1.06", 21.1), 21.1);
-        assert_eq!(counts_per_div("", 21.1), 24.15);
+        assert_eq!(counts_per_div("", 21.1), COUNTS_PER_DIV);
     }
 
     /// An instrument with the PCB 1.08 whose samples are `codes`, again and
@@ -439,7 +440,7 @@ mod tests {
         };
         assert_eq!((waveform.channel, waveform.clipped), (1, false));
         for volt in &waveform.volt {
-            assert!((volt.abs() - 24.0 / 24.15).abs() < 1e-6, "{volt}");
+            assert!((volt.abs() - 24.0 / 25.0).abs() < 1e-6, "{volt}");
         }
     }
 

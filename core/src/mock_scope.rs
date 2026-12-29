@@ -91,8 +91,13 @@ impl Oscilloscope for Simulated {
 
     fn capture(&mut self, settings: &pb::Capture) -> Result<pb::Waveforms, Failure> {
         fail(&self.fault)?;
-        if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "lost-capture") {
-            return Err(Failure::Lost("the capture was aborted".into()));
+        match std::fs::read_to_string(&self.fault)
+            .as_deref()
+            .map(str::trim)
+        {
+            Ok("lost-capture") => return Err(Failure::Lost("the capture was aborted".into())),
+            Ok("crash-capture") => std::process::abort(),
+            _ => {}
         }
         capture(settings)
     }

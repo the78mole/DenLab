@@ -119,4 +119,4 @@ zeigen, wie Du damit einen Treiber schreibst:
 Der Treiber `simulated` speichert sein Gerät in `simulated/NAME.json` im
 Ordner für den Zustand, oder jeden Ausgang in `simulated/NAME.AUSGANG.json`. Solange daneben `simulated/NAME.fault` existiert, fällt
 das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash`,
-`ignore-set` oder, bei einem Oszilloskop, `lost-capture`.
+`ignore-set` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.

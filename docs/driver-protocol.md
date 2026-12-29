@@ -114,4 +114,4 @@ to write a driver with them:
 The driver `simulated` stores its instrument in `simulated/NAME.json` in the
 state folder, or every output in `simulated/NAME.OUTPUT.json`. While `simulated/NAME.fault` exists next to it, the instrument
 fails: `hang`, `lost`, `crash`, `ignore-set` or, for an oscilloscope,
-`lost-capture` as content of the file.
+`lost-capture` or `crash-capture` as content of the file.

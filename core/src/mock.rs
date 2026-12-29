@@ -58,8 +58,8 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 
 /// File that makes the instrument `name` fail while it exists. It contains
 /// `hang` (does not answer), `lost` (connection lost), `ignore-set` (accepts
-/// set values, but does not apply them), `lost-capture` (an oscilloscope loses
-/// the connection only when it captures) or `crash` (the driver crashes).
+/// set values, but does not apply them), `lost-capture` or `crash-capture` (an
+/// oscilloscope only fails when it captures) or `crash` (the driver crashes).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
 }
