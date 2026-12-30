@@ -31,6 +31,7 @@ denlab stop
 | `denlab status [NAME]` | zeigt den Zustand aller Geräte oder eines Geräts |
 | `denlab measure NAME` | misst Spannung und Strom sofort |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | stellt einen oder beide Werte ein |
+| `denlab generate NAME --frequency "1 kHz" --amplitude "2 V"` | stellt das Signal eines [Funktionsgenerators](#funktionsgenerator) ein |
 | `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
 | `denlab all-off` | schaltet alle Ausgänge aller Geräte im Aufbau ab |
 | `denlab capture NAME --channel 1 --time "500 us"` | [zeichnet Signale](#oszilloskop) mit einem Oszilloskop auf |
@@ -64,8 +65,8 @@ Name wie `combo.scope` oder `combo.supply.ch1`.
 
 Solange der Dienst läuft, bietet er auf diesem Rechner unter
 <http://localhost:7370> die Weboberfläche an. **Test bench** zeigt den Prüfling,
-die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte links, Oszilloskope
-rechts. Die Geräte lassen sich dort
+die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte und
+Funktionsgeneratoren links, Oszilloskope rechts. Die Geräte lassen sich dort
 bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
 Gerät ein Bedienfeld:
 
@@ -154,6 +155,40 @@ denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger 
 Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich. Sie
 ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
 zeigt nur, ob das Oszilloskop verbunden ist.
+
+## Funktionsgenerator
+
+Ein Gerät der Klasse `FunctionGenerator` erzeugt Signalverläufe:
+
+```sh
+denlab generate generator --shape square --frequency "1 kHz" --amplitude "2 V" --offset "500 mV"
+denlab on generator
+```
+
+- `--shape` ist `sine`, `square`, `triangle` oder `ramp`, ohne Angabe `sine`.
+- `--amplitude` ist der **Spitzenwert**: Dieses Signal geht von -1,5 V bis 2,5 V.
+- `--samples DATEI` erzeugt statt einer Standardform einen eigenen Verlauf. Die
+  Datei enthält für eine Periode eine Zahl zwischen -1 und 1 pro Zeile, höchstens
+  100 000. Die Amplitude skaliert sie.
+- `--periods 5` erzeugt fünf Perioden nach dem Einschalten. Der Ausgang bleibt
+  danach an. Ohne Angabe läuft das Signal dauernd.
+- Jeder Befehl stellt das ganze Signal ein, auch bei eingeschaltetem Ausgang. Was
+  fehlt, bekommt den Standardwert, nicht den letzten Wert.
+- Der Treiber lehnt Werte ab, die außerhalb des Bereichs des Geräts liegen.
+
+**Alle Spannungen gelten ohne Last**, außer der
+[Aufbau](#funktionsgenerator-im-aufbau) nennt die Last. Viele Generatoren zeigen
+stattdessen die Spannung mit einer Last von 50 Ohm an: Ohne diese Last ist sie
+doppelt so hoch.
+
+![Prüfplatz mit Funktionsgenerator, Netzgerät, Verstärker und Oszilloskop](images/function-generator.png)
+
+Das Bedienfeld in der Weboberfläche hat alle Einstellungen, auch die Datei mit
+einem eigenen Verlauf. Der Prüfplatz zeigt Frequenz und Amplitude. DenLab zeigt das
+Signal, das am Gerät eingestellt ist. Es misst das Signal nicht.
+
+Eine [Aufzeichnung](#aufzeichnungen) enthält das Signal. [Tests](#test-datei)
+können einen Funktionsgenerator noch nicht verwenden.
 
 ## Aufzeichnungen
 
@@ -247,8 +282,8 @@ connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüs
   ground: [supply.-, dut.GND]
 ```
 
-Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Oszilloskop `CH1` bis `CH4`
-und `GND`. Der gezeichnete Prüfplatz zeigt ein Oszilloskop noch nicht. Die Namen der Anschlüsse am
+Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Funktionsgenerator `OUT` und
+`GND`, ein Oszilloskop `CH1` bis `CH4` und `GND`. Die Namen der Anschlüsse am
 Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
 Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
 Anschluss gehört nur zu einem Netz.
@@ -424,6 +459,37 @@ instruments:
     driver: simulated   # oder ein Befehl, siehe drivers/hantek-6254bc
 ```
 
+#### Funktionsgenerator im Aufbau
+
+```yaml
+instruments:
+  generator:
+    class: FunctionGenerator
+    driver: simulated
+    limits: {voltage: 5 V}  # ohne Angabe 42 V
+    load: 50 Ohm            # was angeschlossen ist, falls bekannt
+    simulation:             # nur für den Treiber "simulated"
+      ratings: {voltage: 20 V, frequency: 25 MHz, output_impedance: 50 Ohm}
+```
+
+- Die Spannungsgrenze gilt für **den höchsten und den niedrigsten Wert des
+  Signals**, also für Offset und Amplitude zusammen: Mit 5 V ist eine Amplitude von
+  3 V bei einem Offset bis 2 V möglich. Auch bei einem eigenen Verlauf zählt die
+  Amplitude, selbst wenn seine Abtastwerte sie nicht erreichen.
+- Grenzen für Strom und Leistung gibt es nicht, weil DenLab beides an einem
+  Generator weder einstellen noch messen kann.
+- Mit `load` gelten alle Spannungen dieses Ausgangs mit dieser Last, auch die
+  Grenze. DenLab rechnet sie mit der Ausgangsimpedanz um, die der Treiber angibt.
+  Fehlt die Last in Wirklichkeit, ist die Spannung höher als die Grenze, bei 50 Ohm
+  doppelt so hoch. Gib sie deshalb nur an, wenn sie immer angeschlossen ist.
+- Ein Generator kann [mehrere Ausgänge](#mehrere-ausgänge) haben und
+  [eine von mehreren Funktionen](#mehrere-funktionen) eines Geräts sein. Die
+  Anschlüsse heißen dann zum Beispiel `combo.generator.OUT`.
+
+Das simulierte Oszilloskop sieht das Signal des simulierten Generators noch nicht.
+[`examples/generator.yaml`](../examples/generator.yaml) ist ein Aufbau zum
+Ausprobieren.
+
 #### Echte Geräte
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
@@ -582,6 +648,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät oder einer Funktion mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, die letzten beiden sind optional. Für einen eigenen Verlauf `"shape": "samples"` und `"samples": [0, 1, 0, -1]`. Mit dem zuletzt gesehenen Signal in `based_on` wird nichts eingestellt, wenn es sich seitdem geändert hat |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` auch mit `falling` und `timeout_second` |
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |

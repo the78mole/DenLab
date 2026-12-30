@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::protocol as pb;
 use crate::setup::Limits;
+use crate::signal::SignalRatings;
 use crate::units::{Ampere, Volt, Watt};
 
 /// Ratings of an output. `None` means unknown, so nothing is rejected for it.
@@ -50,6 +51,11 @@ pub struct Ratings {
     /// @relation(SAF-017, scope=line)
     #[serde(default)]
     pub switched_with: Vec<String>,
+    /// What a function generator can generate. Its other values are not used.
+    ///
+    /// @relation(INS-031, scope=line)
+    #[serde(default)]
+    pub signals: Option<SignalRatings>,
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -73,6 +79,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_opp,
             unswitchable,
             mut switched_with,
+            signals,
         } = ratings;
         switched_with.sort();
         switched_with.dedup();
@@ -113,6 +120,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_opp,
             unswitchable,
             switched_with,
+            signals: signals.map(SignalRatings::try_from).transpose()?,
         })
     }
 }
@@ -140,6 +148,10 @@ impl Ratings {
             has_opp: self.has_opp,
             unswitchable: self.unswitchable || model.unswitchable,
             switched_with: model.switched_with.clone(),
+            signals: match (self.signals, &model.signals) {
+                (Some(own), Some(model)) => Some(own.or_model(model)),
+                (own, model) => own.or(model.clone()),
+            },
         }
     }
 
@@ -310,6 +322,9 @@ impl InstrumentRatings {
 /// Such as "0 V to 30 V, 5 A, 150 W".
 impl fmt::Display for Ratings {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if let Some(signals) = &self.signals {
+            return signals.fmt(f);
+        }
         let voltage = match (self.min_volt, self.max_volt) {
             _ if !self.volts.is_empty() => Some(self.voltages()),
             (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
@@ -366,6 +381,7 @@ mod tests {
         has_opp: false,
         unswitchable: false,
         switched_with: Vec::new(),
+        signals: None,
     };
 
     #[test]

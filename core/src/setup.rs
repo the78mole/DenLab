@@ -9,12 +9,17 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::units::{Ampere, Ohm, Volt, Watt};
+use crate::units::{Ampere, Hertz, Ohm, Volt, Watt};
 
 /// Limit for the voltage if the setup states none.
 ///
 /// @relation(SAF-002, scope=line)
 pub const DEFAULT_VOLTAGE_LIMIT: Volt = Volt(60.0);
+
+/// The same for a signal that is not a DC voltage.
+///
+/// @relation(INS-029, scope=line)
+pub const DEFAULT_SIGNAL_LIMIT: Volt = Volt(42.0);
 
 /// Setup of a test station for DenLab, in YAML or JSON.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -68,6 +73,10 @@ pub struct Supply {
     pub limits: Limits,
     /// Load of a simulated output.
     pub load: Option<Ohm>,
+    /// Load of a function generator that its voltages apply to.
+    ///
+    /// @relation(INS-031, scope=line)
+    pub signal_load: Option<Ohm>,
 }
 
 /// The test station.
@@ -120,8 +129,19 @@ pub struct Instrument {
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Limits")]
-    pub limits: Option<Limits>,
+    #[schemars(with = "StatedLimits")]
+    pub limits: Option<StatedLimits>,
+    /// Only for a function generator: the load that is always connected, such as
+    /// "50 Ohm". All voltages are then those with this load. Otherwise, they are
+    /// those without a load, which are twice as high for 50 Ohm.
+    // @relation(INS-031, scope=line)
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Ohm")]
+    pub load: Option<Ohm>,
     /// The outputs that are used, by the name that the driver gives them. Only
     /// for an instrument with several outputs. DenLab does not set or switch on
     /// an output that is missing here.
@@ -155,7 +175,14 @@ pub struct Instrument {
 #[serde(deny_unknown_fields, default)]
 pub struct Output {
     /// The service rejects every set value above a limit.
-    pub limits: Limits,
+    pub limits: StatedLimits,
+    /// Only for a function generator: the load that is always connected, such as
+    /// "50 Ohm". All voltages are then those with this load. Otherwise, they are
+    /// those without a load, which are twice as high for 50 Ohm.
+    // @relation(INS-031, scope=line)
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ohm")]
+    pub load: Option<Ohm>,
 }
 
 /// One of several functions of an instrument. The user operates it like an
@@ -171,8 +198,19 @@ pub struct Function {
         deserialize_with = "stated",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Limits")]
-    pub limits: Option<Limits>,
+    #[schemars(with = "StatedLimits")]
+    pub limits: Option<StatedLimits>,
+    /// Only for a function generator: the load that is always connected, such as
+    /// "50 Ohm". All voltages are then those with this load. Otherwise, they are
+    /// those without a load, which are twice as high for 50 Ohm.
+    // @relation(INS-031, scope=line)
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Ohm")]
+    pub load: Option<Ohm>,
     /// The outputs that are used, as for an instrument.
     #[serde(default, deserialize_with = "unique_outputs")]
     #[schemars(extend("minProperties" = 1, "propertyNames" = {"pattern": "^[a-z0-9][a-z0-9_-]*$"}))]
@@ -198,8 +236,19 @@ impl Function {
                 return Err("it has no output, so it cannot have \"outputs\"".into());
             }
         }
-        if !self.outputs.is_empty() && self.limits.is_some() {
-            return Err("with \"outputs\", every output has \"limits\" of its own".into());
+        if !self.outputs.is_empty() {
+            if self.limits.is_some() {
+                return Err("with \"outputs\", every output has \"limits\" of its own".into());
+            }
+            if self.load.is_some() {
+                return Err("with \"outputs\", every output has a \"load\" of its own".into());
+            }
+        }
+        let single = (self.limits.as_ref(), self.load);
+        let outputs = self.outputs.values();
+        let outputs = outputs.map(|output| (Some(&output.limits), output.load));
+        for (limits, load) in outputs.chain([single]) {
+            self.class.check_output(limits, load)?;
         }
         if (!self.outputs.is_empty() || several) && (load || ratings) {
             return Err("with several outputs, \"load\" and \"ratings\" belong to \
@@ -220,6 +269,7 @@ impl Instrument {
         let function = Function {
             class,
             limits: self.limits.clone(),
+            load: self.load,
             outputs: self.outputs.clone(),
         };
         BTreeMap::from([(String::new(), function)])
@@ -262,11 +312,16 @@ impl Instrument {
             let function = Function {
                 class: simulated.class,
                 limits: None,
+                load: None,
                 outputs: BTreeMap::new(),
             };
             let (load, ratings) = (simulated.load.is_some(), simulated.ratings.is_some());
             function
                 .check(load, ratings, !simulated.outputs.is_empty())
+                .and_then(|()| {
+                    let single = (simulated.load, simulated.ratings.as_ref());
+                    simulated.class.check_simulated(single, &simulated.outputs)
+                })
                 .map_err(|e| format!("the simulated function \"{name}\": {e}"))?;
         }
         if self.functions.is_empty() {
@@ -275,12 +330,17 @@ impl Instrument {
             }
             let (load, ratings) = (simulation.load.is_some(), simulation.ratings.is_some());
             let several = !simulation.outputs.is_empty();
+            let single = (simulation.load, simulation.ratings.as_ref());
             let mut functions = self.functions().into_values();
-            return functions.try_for_each(|own| own.check(load, ratings, several));
+            return functions.try_for_each(|own| {
+                own.check(load, ratings, several)?;
+                own.class.check_simulated(single, &simulation.outputs)
+            });
         }
-        if self.class.is_some() || self.limits.is_some() || !self.outputs.is_empty() {
+        let has_own = self.limits.is_some() || self.load.is_some() || !self.outputs.is_empty();
+        if self.class.is_some() || has_own {
             return Err(
-                "with \"functions\", every function has \"class\", \"limits\" and \
+                "with \"functions\", every function has \"class\", \"limits\", \"load\" and \
                  \"outputs\" of its own"
                     .into(),
             );
@@ -315,16 +375,18 @@ impl Instrument {
             let mut outputs = own.outputs;
             if outputs.is_empty() {
                 let limits = own.limits.unwrap_or_default();
-                outputs.insert(String::new(), Output { limits });
+                let load = own.load;
+                outputs.insert(String::new(), Output { limits, load });
             }
-            for (output, Output { limits }) in outputs {
+            for (output, Output { limits, load }) in outputs {
                 let supply = Supply {
                     instrument: name.into(),
                     function: function.clone(),
                     class: own.class,
                     output: address(&[&function, &output]),
-                    limits,
+                    limits: limits.of(own.class),
                     load: self.load(&function, &output),
+                    signal_load: load,
                 };
                 supplies.push((address(&[name, &supply.output]), supply));
             }
@@ -355,12 +417,20 @@ pub enum Class {
     PowerSupply,
     /// It only measures. The user operates it with `denlab capture`.
     Oscilloscope,
+    /// It generates signals, also those of an own waveform. The user sets them
+    /// with `denlab generate`.
+    // @relation(INS-031, scope=line)
+    FunctionGenerator,
 }
 
 impl Class {
     /// The class with this name, as in the messages of a driver.
     pub fn named(name: &str) -> Option<Self> {
-        let all = [Class::PowerSupply, Class::Oscilloscope];
+        let all = [
+            Class::PowerSupply,
+            Class::Oscilloscope,
+            Class::FunctionGenerator,
+        ];
         all.into_iter().find(|class| class.to_string() == name)
     }
 
@@ -369,15 +439,68 @@ impl Class {
         match self {
             Class::PowerSupply => &["+", "-"],
             Class::Oscilloscope => &["CH1", "CH2", "CH3", "CH4", "GND"],
+            Class::FunctionGenerator => &["OUT", "GND"],
         }
     }
 
     /// Whether DenLab has to switch it off.
     pub fn has_output(self) -> bool {
         match self {
-            Class::PowerSupply => true,
+            Class::PowerSupply | Class::FunctionGenerator => true,
             Class::Oscilloscope => false,
         }
+    }
+
+    /// Whether an output of this class can have these limits and this load.
+    ///
+    /// @relation(INS-029, INS-031, scope=function)
+    fn check_output(self, limits: Option<&StatedLimits>, load: Option<Ohm>) -> Result<(), String> {
+        if self != Class::FunctionGenerator {
+            return match load {
+                None => Ok(()),
+                Some(_) => Err("only a function generator can have a \"load\" here".into()),
+            };
+        }
+        // Somebody could rely on it.
+        if limits.is_some_and(|limits| limits.current.is_some() || limits.power.is_some()) {
+            return Err("DenLab can only limit the voltage of a function generator".into());
+        }
+        match load.is_some_and(|load| load.0 <= 0.0) {
+            true => Err("the \"load\" must be more than 0 Ohm".into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether a simulated instrument of this class can have these loads and
+    /// ratings.
+    fn check_simulated(
+        self,
+        single: (Option<Ohm>, Option<&SimulatedRatings>),
+        outputs: &BTreeMap<String, SimulatedOutput>,
+    ) -> Result<(), String> {
+        let outputs = outputs.values();
+        let outputs = outputs.map(|output| (output.load, output.ratings.as_ref()));
+        for (load, ratings) in outputs.chain([single]) {
+            let is_generator = self == Class::FunctionGenerator;
+            if is_generator && load.is_some() {
+                return Err(
+                    "the load of a function generator is not simulated. If its voltages \
+                     are to apply to a load, \"load\" belongs beside \"limits\""
+                        .into(),
+                );
+            }
+            let Some(ratings) = ratings else { continue };
+            let (wrong, class) = match is_generator {
+                true => (ratings.only_for_supplies(), self),
+                false => (ratings.only_for_generators(), self),
+            };
+            if let Some(wrong) = wrong {
+                return Err(format!(
+                    "a simulated {class} has no \"{wrong}\" in \"ratings\""
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -411,11 +534,15 @@ pub enum BuiltIn {
 
 /// Limits of the output.
 // @relation(SAF-001, scope=line)
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
-pub struct Limits {
-    /// 60 V if not stated.
-    pub voltage: Volt,
+#[schemars(rename = "Limits")]
+pub struct StatedLimits {
+    /// 60 V if not stated, or 42 V for a function generator. For the latter, it
+    /// applies to the highest and to the lowest value of the signal.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub voltage: Option<Volt>,
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Ampere")]
     pub current: Option<Ampere>,
@@ -424,13 +551,34 @@ pub struct Limits {
     pub power: Option<Watt>,
 }
 
+impl StatedLimits {
+    /// The limits that apply to an output of this class.
+    ///
+    /// @relation(SAF-002, INS-029, scope=function)
+    fn of(self, class: Class) -> Limits {
+        let default = match class {
+            Class::FunctionGenerator => DEFAULT_SIGNAL_LIMIT,
+            Class::PowerSupply | Class::Oscilloscope => DEFAULT_VOLTAGE_LIMIT,
+        };
+        Limits {
+            voltage: self.voltage.unwrap_or(default),
+            current: self.current,
+            power: self.power,
+        }
+    }
+}
+
+/// Limits that apply to an output.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limits {
+    pub voltage: Volt,
+    pub current: Option<Ampere>,
+    pub power: Option<Watt>,
+}
+
 impl Default for Limits {
     fn default() -> Self {
-        Self {
-            voltage: DEFAULT_VOLTAGE_LIMIT,
-            current: None,
-            power: None,
-        }
+        StatedLimits::default().of(Class::PowerSupply)
     }
 }
 
@@ -549,6 +697,41 @@ pub struct SimulatedRatings {
     /// of them must name all others.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub switched_with: Vec<String>,
+    /// Highest frequency of a function generator.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Hertz")]
+    pub frequency: Option<Hertz>,
+    /// Impedance of the output of a function generator. 50 Ohm if not stated.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ohm")]
+    pub output_impedance: Option<Ohm>,
+}
+
+impl SimulatedRatings {
+    /// Something stated that a function generator does not have.
+    fn only_for_supplies(&self) -> Option<&'static str> {
+        [
+            (self.current.is_some(), "current"),
+            (self.power.is_some(), "power"),
+            (!self.voltages.is_empty(), "voltages"),
+            (self.fixed_voltage, "fixed_voltage"),
+            (self.fixed_current, "fixed_current"),
+            (self.not_measured, "not_measured"),
+            (self.without_thresholds, "without_thresholds"),
+        ]
+        .into_iter()
+        .find_map(|(stated, name)| stated.then_some(name))
+    }
+
+    /// Something stated that only a function generator has.
+    fn only_for_generators(&self) -> Option<&'static str> {
+        [
+            (self.frequency.is_some(), "frequency"),
+            (self.output_impedance.is_some(), "output_impedance"),
+        ]
+        .into_iter()
+        .find_map(|(stated, name)| stated.then_some(name))
+    }
 }
 
 impl<'de> Deserialize<'de> for Driver {
@@ -1122,6 +1305,67 @@ mod tests {
         ] {
             let error = setup(combo, nets).unwrap_err();
             assert!(error.contains(reason), "{combo}, {nets}: {error}");
+        }
+    }
+
+    /// @relation(SAF-002, INS-029, INS-031, scope=function)
+    #[test]
+    fn function_generator_has_limits_of_its_own() {
+        let setup = |rest: &str| {
+            read(&format!(
+                "instruments:\n  gen: {{driver: simulated, {rest}}}\n"
+            ))
+        };
+        let gen = "class: FunctionGenerator";
+        let outputs = setup(gen).unwrap().outputs;
+        assert_eq!(outputs["gen"].limits.voltage, Volt(42.0));
+        assert_eq!(outputs["gen"].signal_load, None);
+        let stated = "outputs: {a: {limits: {voltage: 60 V}, load: 50 Ohm}, b: {}}";
+        let outputs = setup(&format!("{gen}, {stated}")).unwrap().outputs;
+        assert_eq!(outputs["gen.a"].limits.voltage, Volt(60.0));
+        assert_eq!(outputs["gen.a"].signal_load, Some(Ohm(50.0)));
+        assert_eq!(outputs["gen.b"].limits.voltage, Volt(42.0));
+        for (wrong, reason) in [
+            (
+                "class: FunctionGenerator, limits: {current: 1 A}",
+                "only limit the voltage",
+            ),
+            ("class: FunctionGenerator, load: 0 Ohm", "more than 0 Ohm"),
+            (
+                "class: FunctionGenerator, load: 50 Ohm, outputs: {a: {}}",
+                "of its own",
+            ),
+            (
+                "class: PowerSupply, load: 50 Ohm",
+                "only a function generator",
+            ),
+            (
+                "class: PowerSupply, outputs: {a: {load: 1 Ohm}}",
+                "only a function generator",
+            ),
+            (
+                "load: 1 Ohm, functions: {a: {class: PowerSupply}}",
+                "of its own",
+            ),
+            (
+                "functions: {a: {class: Oscilloscope, load: 1 Ohm}}",
+                "only a function generator",
+            ),
+            (
+                "class: FunctionGenerator, simulation: {load: 50 Ohm}",
+                "belongs beside \"limits\"",
+            ),
+            (
+                "class: FunctionGenerator, simulation: {ratings: {current: 1 A}}",
+                "has no \"current\"",
+            ),
+            (
+                "class: PowerSupply, simulation: {ratings: {frequency: 1 Hz}}",
+                "has no \"frequency\"",
+            ),
+        ] {
+            let error = setup(wrong).unwrap_err();
+            assert!(error.contains(reason), "{wrong}: {error}");
         }
     }
 

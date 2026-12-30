@@ -129,7 +129,7 @@ test("measuring instruments are on the right of the device under test", () => {
   expect(dut.taps.map(({ terminal }) => terminal)).toEqual(["OUT", "VIN", "GND"]);
   expect(adapterRight).toBeNull();
   const right = cables.filter(({ side }) => side === "right");
-  expect(right.map(({ id, to, measured }) => `${id} ${to.terminal} ${measured}`)).toEqual([
+  expect(right.map(({ id, to, signal }) => `${id} ${to.terminal} ${signal}`)).toEqual([
     "s.CH2 VIN true",
     "s.GND GND false",
     "s.CH1 OUT true",
@@ -178,4 +178,26 @@ test("an instrument that measures another one is joined below the device under t
   // It stays outside of the adapter that it is joined to.
   expect(second!.below!.left).toBe(dut.x);
   expect(first!.below!.left).toBeLessThan(dut.x);
+});
+
+/** @relation(INS-031, TST-038, scope=function) */
+test("a function generator is a source with a signal", () => {
+  const generator = { name: "g", class: "FunctionGenerator" } as const;
+  const { devices, dut, cables } = layout([scope, generator], {
+    ...parts,
+    dut: { name: "" },
+    connections: {
+      ground: ["g.GND", "dut.GND"],
+      input: ["g.OUT", "s.CH1", "adapter.X1", "dut.IN"],
+    },
+  });
+  expect(devices.find(({ name }) => name === "g")!.x).toBeLessThan(dut.x);
+  const left = cables.filter(({ side }) => side === "left");
+  expect(left.map(({ id, plus, signal }) => `${id} ${plus} ${signal}`)).toEqual([
+    "g.GND false false",
+    "g.OUT false true",
+    "dut.IN false true",
+  ]);
+  // Its output is above the ground.
+  expect(dut.pads.map(({ terminal }) => terminal)).toEqual(["IN", "GND"]);
 });

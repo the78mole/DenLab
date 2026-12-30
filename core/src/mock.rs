@@ -1,4 +1,5 @@
-//! Driver "simulated": a simulated power supply with an ohmic load at every output.
+//! Driver "simulated": a simulated power supply with an ohmic load at every output,
+//! or a function generator.
 //! [`crate::mock_scope`] is the one for an oscilloscope. An instrument with
 //! several functions has both in one driver.
 //!
@@ -17,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
+use crate::ratings::above;
 use crate::setup::{address, Class, SimulatedOutput, SimulatedRatings};
+use crate::signal::{Shape, Signal};
 use crate::units::Ohm;
 
 /// Runs the driver for the class of the instrument.
@@ -29,6 +32,9 @@ pub fn main(mode: &str) -> ExitCode {
         Ok(config) if config.class == Some(Class::Oscilloscope) => {
             driver::oscilloscope::<mock_scope::Simulated>(mode)
         }
+        Ok(Config {
+            class: Some(class), ..
+        }) => driver::main_outputs::<Simulated>(class, mode),
         // It also says what is wrong with the configuration.
         _ => driver::main_outputs::<Simulated>(Class::PowerSupply, mode),
     }
@@ -47,6 +53,10 @@ pub struct Output {
     pub controls_locked: bool,
     /// Somebody has coupled it with these outputs on the instrument (INS-021).
     pub coupled_with: Vec<String>,
+    /// Of a function generator. It was never set if it is missing.
+    pub signal: Option<Signal>,
+    /// One period of its own waveform.
+    pub samples: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -136,9 +146,32 @@ impl Output {
     }
 }
 
+/// What a function generator is set to before anybody has used it. It has no
+/// voltage, so it is within every limit.
+const FIRST_SIGNAL: Signal = Signal {
+    shape: Shape::Sine,
+    hertz: 1000.0,
+    peak_volt: 0.0,
+    offset_volt: 0.0,
+    periods: None,
+    sample_count: 0,
+};
+
+impl Output {
+    /// Trips OVP if a signal is above the threshold.
+    fn trip(&mut self, signal: Signal) {
+        let is_above = |limit| signal.extreme().is_none_or(|volt| above(volt.abs(), limit));
+        if self.output_on && self.ovp_volt.is_some_and(is_above) {
+            self.output_on = false;
+            self.tripped = Some(Trip::Ovp);
+        }
+    }
+}
+
 /// An output with its file and its load.
 struct Channel {
     name: String,
+    class: Class,
     ratings: SimulatedRatings,
     path: PathBuf,
     load: Option<f64>,
@@ -186,6 +219,9 @@ impl Channel {
             output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
         }
         output.output_on |= ratings.not_switchable;
+        if self.class == Class::FunctionGenerator {
+            output.signal.get_or_insert(FIRST_SIGNAL);
+        }
         Ok(output)
     }
 
@@ -211,7 +247,13 @@ impl Channel {
     fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
         let mut output = self.load()?;
         let before = output.clone();
-        let (volt, ampere, limited) = output.measure(self.load);
+        let (volt, ampere, limited) = match output.signal {
+            Some(signal) => {
+                output.trip(signal);
+                (f64::NAN, f64::NAN, false)
+            }
+            None => output.measure(self.load),
+        };
         if output != before {
             output.store(&self.path).map_err(Failure::Lost)?;
         }
@@ -226,7 +268,10 @@ impl Channel {
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
             Some(Trip::Opp) => pb::Protection::OverPower,
         };
-        let (set_volt, set_ampere) = self.set_values(&output);
+        let (set_volt, set_ampere) = match output.signal {
+            Some(_) => (f64::NAN, f64::NAN),
+            None => self.set_values(&output),
+        };
         let measured = |value| match self.ratings.not_measured {
             true => f64::NAN,
             false => value,
@@ -242,6 +287,7 @@ impl Channel {
             controls_locked: output.controls_locked,
             output: self.name.clone(),
             coupled_with: output.coupled_with,
+            signal: output.signal.map(Into::into),
         })
     }
 }
@@ -285,6 +331,44 @@ fn simulated(config: &Config) -> Vec<(String, SimulatedOutput)> {
     vec![(String::new(), SimulatedOutput { load, ratings })]
 }
 
+/// Class of the function that an output belongs to.
+fn class_of(config: &Config, output: &str) -> Class {
+    let functions = Simulated::functions(config);
+    let name = output.split_once('.').map_or(output, |(name, _)| name);
+    let function = functions.iter().find(|function| function.name == name);
+    let class = function.map(|function| function.class).or(config.class);
+    class.unwrap_or(Class::PowerSupply)
+}
+
+/// Impedance of the output of most function generators.
+const OUTPUT_OHM: f64 = 50.0;
+
+/// A function generator always states its ratings, because a load in the setup
+/// needs the impedance.
+///
+/// @relation(INS-019, INS-031, scope=function)
+fn signal_ratings(ratings: &SimulatedRatings) -> pb::Ratings {
+    let shapes = [
+        pb::Shape::Sine,
+        pb::Shape::Square,
+        pb::Shape::Triangle,
+        pb::Shape::Ramp,
+        pb::Shape::Samples,
+    ];
+    pb::Ratings {
+        unswitchable: ratings.not_switchable,
+        switched_with: ratings.switched_with.clone(),
+        signals: Some(pb::SignalRatings {
+            shapes: shapes.map(Into::into).to_vec(),
+            max_hertz: ratings.frequency.map(|frequency| frequency.0),
+            max_volt: ratings.voltage.map(|volt| volt.0),
+            output_ohm: Some(ratings.output_impedance.map_or(OUTPUT_OHM, |ohm| ohm.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
 fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
     pb::Ratings {
         min_volt: Some(0.0),
@@ -301,6 +385,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         has_opp: !ratings.without_thresholds,
         unswitchable: ratings.not_switchable,
         switched_with: ratings.switched_with.clone(),
+        signals: None,
     }
 }
 
@@ -315,8 +400,13 @@ impl PowerSupplies for Simulated {
         let outputs = simulated(config).into_iter();
         outputs
             .map(|(name, output)| pb::Output {
+                ratings: match class_of(config, &name) {
+                    Class::FunctionGenerator => {
+                        Some(signal_ratings(&output.ratings.unwrap_or_default()))
+                    }
+                    _ => output.ratings.as_ref().map(ratings),
+                },
                 name,
-                ratings: output.ratings.as_ref().map(ratings),
             })
             .collect()
     }
@@ -346,6 +436,7 @@ impl PowerSupplies for Simulated {
                 .map(|(name, output)| {
                     let address = address(&[&config.name, &name]);
                     Channel {
+                        class: class_of(config, &name),
                         path: file(&config.state_dir, &address),
                         load: output.load.map(|Ohm(load)| load),
                         ratings: output.ratings.unwrap_or_default(),
@@ -356,7 +447,7 @@ impl PowerSupplies for Simulated {
             fault: fault(&config.state_dir, &config.name),
             capture: None,
         };
-        let info = || info(!Self::functions(config).is_empty());
+        let info = || info(config);
         // The switch-off function opens a connection of its own, which works
         // although the driver hangs or has crashed.
         let fault = std::fs::read_to_string(&simulated.fault).unwrap_or_default();
@@ -389,6 +480,24 @@ impl PowerSupplies for Simulated {
         self.change(output, |output| {
             output.set_volt = volt.unwrap_or(output.set_volt);
             output.set_ampere = ampere.unwrap_or(output.set_ampere);
+        })
+    }
+
+    fn generate(
+        &mut self,
+        output: &str,
+        signal: &pb::Signal,
+        samples: &[f32],
+    ) -> Result<(), Failure> {
+        if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
+            return Ok(());
+        }
+        if self.channel(output)?.class != Class::FunctionGenerator {
+            return Err(Failure::Refused("the output has no signals".into()));
+        }
+        self.change(output, |output| {
+            output.signal = Some(signal.into());
+            output.samples = samples.to_vec();
         })
     }
 
@@ -489,10 +598,11 @@ impl Combined for Simulated {
     }
 }
 
-fn info(combined: bool) -> pb::Connected {
-    let model = match combined {
-        true => "Simulated combined instrument",
-        false => "Simulated power supply",
+fn info(config: &Config) -> pb::Connected {
+    let model = match config.class {
+        _ if !Simulated::functions(config).is_empty() => "Simulated combined instrument",
+        Some(Class::FunctionGenerator) => "Simulated function generator",
+        _ => "Simulated power supply",
     };
     pb::Connected {
         manufacturer: "DenLab".into(),

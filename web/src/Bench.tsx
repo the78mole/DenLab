@@ -27,16 +27,19 @@ import {
   DUT_WIDTH,
   INPUTS,
   layout,
+  SIGNAL_OUTPUT,
   split,
   type Cable,
   type Side,
   type Pad,
 } from "./layout";
-import { CONNECTION, Field, Panel } from "./Panel";
+import { AnyPanel } from "./AnyPanel";
+import { CONNECTION, Field } from "./Panel";
 import { show } from "./quantity";
-import { ScopePanel } from "./ScopePanel";
-import { isSupply, type Instrument, type Setup } from "./service";
-import { useSupply } from "./supply";
+import { hasOutput, type Instrument, type Setup } from "./service";
+import { describe, describeBriefly, useGenerator } from "./signal";
+import { Curve, SignalFields } from "./SignalPanel";
+import { useSupply, type Output } from "./supply";
 
 type DeviceNode = Node<
   {
@@ -46,7 +49,7 @@ type DeviceNode = Node<
     /** Colour of its instrument, if this has several devices on the bench. */
     group: number | null;
   },
-  "device" | "scope"
+  "device" | "scope" | "generator"
 >;
 type DutNode = Node<
   { name: string; pads: Pad[]; taps: Pad[]; supplies: Instrument[]; planned?: boolean },
@@ -99,7 +102,7 @@ export function Bench(props: {
   const nodes: (DeviceNode | AdapterNode | DutNode)[] = [
     ...plan.devices.map(({ name, x, y }): DeviceNode => ({
       id: name,
-      type: isSupply(part(name)) ? "device" : "scope",
+      type: NODE_TYPE[part(name).class],
       ...fixed,
       position: { x, y },
       width: DEVICE.width,
@@ -136,18 +139,18 @@ export function Bench(props: {
         name: setup.dut.name || "Device under test",
         pads: plan.dut.pads,
         taps: plan.dut.taps,
-        supplies: instruments.filter((i) => isSupply(i) && joined.has(i.name)),
+        supplies: instruments.filter((i) => hasOutput(i) && joined.has(i.name)),
         planned,
       },
     },
   ];
   const edges: Edge[] = plan.cables.map((cable) => {
-    const { id, net, from, to, plus, measured, below } = cable;
+    const { id, net, from, to, plus, signal, below } = cable;
     return {
       id,
       ...(below && { type: "around", data: below }),
       ...ends(cable),
-      className: measured ? "signal" : plus ? "plus" : "minus",
+      className: signal ? "signal" : plus ? "plus" : "minus",
       ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
     };
   });
@@ -191,12 +194,7 @@ export function Bench(props: {
           name={details.name}
           close={() => setOpen(null)}
         >
-          {props.details?.(details) ??
-            (isSupply(details) ? (
-              <Panel instrument={details} />
-            ) : (
-              <ScopePanel instrument={details} />
-            ))}
+          {props.details?.(details) ?? <AnyPanel instrument={details} />}
         </Details>
       )}
     </>
@@ -273,9 +271,19 @@ function Details(props: {
   );
 }
 
+const NODE_TYPE = {
+  PowerSupply: "device",
+  FunctionGenerator: "generator",
+  Oscilloscope: "scope",
+} as const;
+
 const JACKS = [
-  { terminal: "+", top: 130 },
-  { terminal: "-", top: 170 },
+  { terminal: "+", top: 130, kind: "plus" },
+  { terminal: "-", top: 170, kind: "minus" },
+];
+const SIGNAL_JACKS = [
+  { terminal: SIGNAL_OUTPUT, top: 130, kind: "signal" },
+  { terminal: "GND", top: 170, kind: "minus" },
 ];
 
 /** Joins the devices of one instrument, which may be far apart.
@@ -353,23 +361,24 @@ function Scope({ data }: NodeProps<DeviceNode>) {
 const INPUT_TOP = 80;
 const INPUT_STEP = 40;
 
-/** Stylised power supply with its basic functions. */
-function Device({ data }: NodeProps<DeviceNode>) {
+/** What every device with an output has. The parts of its class are the children. */
+function OutputDevice(props: {
+  data: DeviceNode["data"];
+  output: Output;
+  jacks: typeof JACKS;
+  children: [display: ReactNode, form: ReactNode];
+}) {
+  const { data, output, jacks } = props;
   const { instrument, open, choose } = data;
-  const { name, info, state, connection } = instrument;
-  const supply = useSupply(instrument);
+  const { name, info, state } = instrument;
+  const [display, form] = props.children;
   const messages = [
-    supply.error,
+    output.error,
     instrument.error &&
       `${instrument.error}${state ? "" : ". The output may still be on."}`,
     state?.tripped && `${state.tripped} has switched off the output.`,
     ...instrument.warnings,
   ].filter(Boolean);
-  const status = state
-    ? (state.tripped ?? state.regulation ?? "")
-    : connection === "connecting"
-      ? "Connecting"
-      : "Unknown";
 
   return (
     <article
@@ -391,29 +400,21 @@ function Device({ data }: NodeProps<DeviceNode>) {
         </button>
       </header>
       <div className="case">
-        <div className="lcd">
-          <p>
-            <span data-testid="volt">{show(state?.volt, 3)}</span> V
-          </p>
-          <p>
-            <span data-testid="ampere">{show(state?.ampere, 3)}</span> A
-          </p>
-          <strong data-tripped={!state || !!state.tripped}>{status}</strong>
-        </div>
-        {supply.switchable ? (
+        {display}
+        {output.switchable ? (
           <div className="switch" role="group" aria-label="Output">
             <button
               type="button"
               className="nodrag"
               aria-pressed={state?.output_on === true}
-              disabled={!supply.canSwitchOn && !state?.output_on}
+              disabled={!output.canSwitchOn && !state?.output_on}
               title={
-                supply.entered
+                output.entered
                   ? "Set or discard the entered values first"
                   : undefined
               }
               // Pressing the lit button again must not do anything.
-              onClick={() => supply.canSwitchOn && supply.on()}
+              onClick={() => output.canSwitchOn && output.on()}
             >
               On
             </button>
@@ -421,44 +422,16 @@ function Device({ data }: NodeProps<DeviceNode>) {
               type="button"
               className="nodrag"
               aria-pressed={state?.output_on === false}
-              onClick={supply.off}
+              onClick={output.off}
             >
               Off
             </button>
-            {supply.together && <small>Together with {supply.together}</small>}
+            {output.together && <small>Together with {output.together}</small>}
           </div>
         ) : (
           <p className="always">May be on, cannot be switched</p>
         )}
-        <form className="nodrag" onSubmit={supply.set}>
-          <Field
-            label="Voltage"
-            unit="V"
-            entry={supply.volt}
-            current={state?.set_volt}
-            invalid={supply.voltInvalid}
-            fixed={supply.voltFixed}
-            hint={supply.voltHint}
-            onChange={supply.enterVolt}
-          />
-          <Field
-            label="Current"
-            unit="A"
-            entry={supply.ampere}
-            current={state?.set_ampere}
-            invalid={supply.ampereInvalid}
-            fixed={supply.ampereFixed}
-            hint={supply.ampereHint}
-            onChange={supply.enterAmpere}
-          />
-          <button
-            disabled={
-              supply.busy || !supply.entered || !state || !supply.valid
-            }
-          >
-            Set
-          </button>
-        </form>
+        {form}
         {info?.output_stays_on && (
           <small>Output stays on if the connection is lost.</small>
         )}
@@ -468,17 +441,105 @@ function Device({ data }: NodeProps<DeviceNode>) {
           {messages.join(" ")}
         </p>
       )}
-      {JACKS.map(({ terminal, top }) => (
+      {jacks.map(({ terminal, top, kind }) => (
         <Handle
           key={terminal}
           id={terminal}
           type="source"
           position={Position.Right}
-          className={terminal === "+" ? "jack plus" : "jack minus"}
+          className={`jack ${kind}`}
           style={{ top }}
         />
       ))}
     </article>
+  );
+}
+
+/** What the display says about an output that has no state or has tripped. */
+function Status({ instrument, normal }: { instrument: Instrument; normal: string }) {
+  const { state, connection } = instrument;
+  const text = state
+    ? (state.tripped ?? normal)
+    : connection === "connecting"
+      ? "Connecting"
+      : "Unknown";
+  return <strong data-tripped={!state || !!state.tripped}>{text}</strong>;
+}
+
+/** Stylised power supply with its basic functions. */
+function Device({ data }: NodeProps<DeviceNode>) {
+  const { instrument } = data;
+  const { state } = instrument;
+  const supply = useSupply(instrument);
+  return (
+    <OutputDevice data={data} output={supply} jacks={JACKS}>
+      <div className="lcd">
+        <p>
+          <span data-testid="volt">{show(state?.volt, 3)}</span> V
+        </p>
+        <p>
+          <span data-testid="ampere">{show(state?.ampere, 3)}</span> A
+        </p>
+        <Status instrument={instrument} normal={state?.regulation ?? ""} />
+      </div>
+      <form className="nodrag" onSubmit={supply.set}>
+        <Field
+          label="Voltage"
+          unit="V"
+          entry={supply.volt}
+          current={state?.set_volt}
+          invalid={supply.voltInvalid}
+          fixed={supply.voltFixed}
+          hint={supply.voltHint}
+          onChange={supply.enterVolt}
+        />
+        <Field
+          label="Current"
+          unit="A"
+          entry={supply.ampere}
+          current={state?.set_ampere}
+          invalid={supply.ampereInvalid}
+          fixed={supply.ampereFixed}
+          hint={supply.ampereHint}
+          onChange={supply.enterAmpere}
+        />
+        <button disabled={supply.busy || !supply.entered || !state || !supply.valid}>
+          Set
+        </button>
+      </form>
+    </OutputDevice>
+  );
+}
+
+/**
+ * Stylised function generator with its basic functions. The others are in the
+ * details.
+ *
+ * @relation(INS-031, TST-037, TST-038, scope=function)
+ */
+function Generator({ data }: NodeProps<DeviceNode>) {
+  const { instrument } = data;
+  const generator = useGenerator(instrument);
+  const { signal } = generator;
+  const error =
+    generator.error ??
+    (generator.needsFile
+      ? "A change needs the file with the own waveform again. Choose it in the details."
+      : null);
+  return (
+    <OutputDevice data={data} output={{ ...generator, error }} jacks={SIGNAL_JACKS}>
+      <div className="lcd signal-lcd">
+        <Curve signal={signal} samples={generator.waveform} />
+        <Status
+          instrument={instrument}
+          normal={signal ? describe(signal) : "Unknown signal"}
+        />
+      </div>
+      <form className="nodrag" onSubmit={generator.set}>
+        <SignalFields generator={generator} />
+        <button disabled={!generator.canSet}>Set</button>
+      </form>
+    </OutputDevice>
   );
 }
 
@@ -502,7 +563,9 @@ function Dut({ data }: NodeProps<DutNode>) {
             {!state
               ? "unknown"
               : state.output_on
-                ? `${show(state.volt, 2)} V, ${data.planned ? "up to " : ""}${show(state.ampere, 3)} A`
+                ? state.signal
+                  ? describeBriefly(state.signal)
+                  : `${show(state.volt, 2)} V, ${data.planned ? "up to " : ""}${show(state.ampere, 3)} A`
                 : "off"}
           </li>
         ))}
@@ -592,5 +655,5 @@ function Around(props: EdgeProps<AroundEdge>) {
   );
 }
 
-const NODE_TYPES = { device: Device, scope: Scope, adapter: Adapter, dut: Dut };
+const NODE_TYPES = { device: Device, generator: Generator, scope: Scope, adapter: Adapter, dut: Dut };
 const EDGE_TYPES = { around: Around };

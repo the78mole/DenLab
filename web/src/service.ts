@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import type { TestRun } from "./run";
 
-/** State of a power supply, `State` in `core/src/service.rs`. */
+/** State of a power supply or a function generator, `State` in `core/src/service.rs`. */
 export interface SupplyState {
   time: string;
   output_on: boolean;
@@ -20,6 +20,31 @@ export interface SupplyState {
   regulation: string | null;
   tripped: string | null;
   controls_locked: boolean;
+  /** Only of a function generator, which has no other values. `null` if the
+   * instrument does not state it. */
+  signal: Signal | null;
+}
+
+export type Shape = "sine" | "square" | "triangle" | "ramp" | "samples" | "other";
+
+/** A signal, `Signal` in `core/src/signal.rs`. */
+export interface Signal {
+  shape: Shape;
+  hertz: number;
+  /** Peak value. */
+  peak_volt: number;
+  offset_volt: number;
+  /** `null`: continuous. */
+  periods: number | null;
+  sample_count: number;
+}
+
+/** The signal that the user wants, `Generate` in `core/src/signal.rs`. */
+export interface Generate extends Omit<Signal, "sample_count"> {
+  /** One period between -1 and 1, only with the shape "samples". */
+  samples?: number[];
+  /** If the instrument has another signal by now, nothing is set. */
+  based_on?: Signal;
 }
 
 /** What the service knows about an instrument, `InstrumentView`. */
@@ -29,7 +54,7 @@ export interface Instrument {
   name: string;
   /** The instrument that it belongs to. */
   instrument: string;
-  class: "PowerSupply" | "Oscilloscope";
+  class: "PowerSupply" | "Oscilloscope" | "FunctionGenerator";
   /** Tests need a consent for all others. */
   simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
@@ -40,7 +65,13 @@ export interface Instrument {
     serial_number: string;
     output_stays_on: boolean;
   } | null;
-  limits: { volt: number; ampere: number | null; watt: number | null };
+  limits: {
+    volt: number;
+    ampere: number | null;
+    watt: number | null;
+    /** Load of a function generator that its voltages apply to. */
+    load_ohm: number | null;
+  };
   /** What it can do, `Ratings` in `core/src/ratings.rs`. `null`: unknown. */
   ratings: {
     min_volt: number | null;
@@ -57,15 +88,20 @@ export interface Instrument {
     unswitchable: boolean;
     /** Names of the other outputs that only switch together with this one. */
     switched_with: string[];
+    /** Of a function generator. Its other values are not used. */
+    signals: { shapes: Shape[] } | null;
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];
 }
 
-/** Whether it has an output. An oscilloscope only measures. */
 export const isSupply = (instrument: Instrument) =>
   instrument.class === "PowerSupply";
+
+/** Whether it has an output. An oscilloscope only measures. */
+export const hasOutput = (instrument: Instrument) =>
+  instrument.class !== "Oscilloscope";
 
 export interface ServiceInfo {
   version: string;
@@ -241,6 +277,10 @@ export function command(
   const path = `instruments/${encodeURIComponent(name)}/${action}`;
   return post<Instrument>(path, values);
 }
+
+/** Sets the signal of a function generator. */
+export const generate = (name: string, signal: Generate) =>
+  post<Instrument>(`instruments/${encodeURIComponent(name)}/generate`, signal);
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let response: Response;

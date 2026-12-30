@@ -21,6 +21,7 @@ use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend};
 
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
 use crate::setup::{Class, Connection, Simulation};
+use crate::signal::Signal;
 
 /// Address of the service, for the driver.
 pub const ENDPOINT: &str = "DENLAB_DRIVER_ENDPOINT";
@@ -171,7 +172,8 @@ pub trait PowerSupplies: Sized + Send + 'static {
     }
 
     /// Resolution of the set values of an output in volts and amperes. Values
-    /// read back may differ by half of it.
+    /// read back may differ by half of it. For a function generator, the first
+    /// one applies to amplitude and offset.
     fn resolution(&self, output: &str) -> (f64, f64);
 
     /// Opens the connection. This must not change anything on the instrument.
@@ -193,6 +195,16 @@ pub trait PowerSupplies: Sized + Send + 'static {
     ///
     /// @relation(SAF-016, scope=function)
     fn switch_all_off(&mut self) -> Outcome<()>;
+    /// Sets the signal of an output of the class `FunctionGenerator`. `samples` is
+    /// one period of an own waveform. While the output is on, no value on the way
+    /// may be outside of the old and the new signal.
+    ///
+    /// @relation(INS-031, scope=function)
+    fn generate(&mut self, _output: &str, _signal: &pb::Signal, _samples: &[f32]) -> Outcome<()> {
+        Err(Failure::Refused(
+            "the output cannot generate signals".into(),
+        ))
+    }
     fn release(&mut self) -> Outcome<()>;
     /// Resistance at an output from now on, only for simulated instruments.
     fn simulate(&mut self, _output: &str, _load_ohm: Option<f64>) -> Outcome<()> {
@@ -489,6 +501,35 @@ fn compare<T: PowerSupplies>(
     Ok(())
 }
 
+/// Compares a signal with the one read back from the instrument.
+///
+/// @relation(INS-016, INS-031, scope=function)
+fn compare_signal<T: PowerSupplies>(
+    device: &T,
+    states: &[pb::PowerSupplyState],
+    output: &str,
+    wanted: &pb::Signal,
+) -> Outcome<()> {
+    let state = states.iter().find(|state| state.output == output);
+    let actual = state.and_then(|state| state.signal.as_ref());
+    let actual = actual.ok_or_else(|| Failure::Refused("the signal cannot be read back".into()))?;
+    let (volt, _) = device.resolution(output);
+    let near = |a: f64, b: f64, tolerance: f64| (a - b).abs() <= tolerance;
+    let same = actual.shape == wanted.shape
+        && (actual.periods, actual.sample_count) == (wanted.periods, wanted.sample_count)
+        && near(actual.hertz, wanted.hertz, wanted.hertz * 1e-4)
+        && near(actual.peak_volt, wanted.peak_volt, volt * 0.51)
+        && near(actual.offset_volt, wanted.offset_volt, volt * 0.51);
+    match same {
+        true => Ok(()),
+        false => Err(Failure::Refused(format!(
+            "the instrument is set to another signal: {} instead of {}",
+            Signal::from(actual),
+            Signal::from(wanted)
+        ))),
+    }
+}
+
 /// Refuses an output that is coupled with another one: a set value would change
 /// both, and nobody has checked the limits of the other one.
 ///
@@ -522,6 +563,17 @@ fn carry_out<T: PowerSupplies>(
             compare(device, &states, &set.output, set.volt, set.ampere)?;
             return Ok(states);
         }
+        Request::Generate(generate) => {
+            let output = &generate.output;
+            let signal = generate.signal.unwrap_or_default();
+            if T::COUPLING == pb::Coupling::Detected {
+                uncoupled(&device.read()?, output)?;
+            }
+            device.generate(output, &signal, &generate.samples)?;
+            let states = device.read()?;
+            compare_signal(device, &states, output, &signal)?;
+            return Ok(states);
+        }
         // @relation(SAF-003, SAF-017, INS-016, scope=line)
         Request::SwitchOn(on) => {
             let all = || std::iter::once(&on).chain(&on.together);
@@ -538,6 +590,9 @@ fn carry_out<T: PowerSupplies>(
                 uncoupled(&states, &on.output)?;
                 let (volt, ampere) = (Some(on.set_volt), Some(on.set_ampere));
                 compare(device, &states, &on.output, volt, ampere)?;
+                if let Some(signal) = &on.signal {
+                    compare_signal(device, &states, &on.output, signal)?;
+                }
             }
             device.switch(&on.output, true)?;
         }
@@ -635,6 +690,7 @@ impl Job {
             // It would switch on this output again.
             Request::SwitchOn(on) if on.together.iter().any(|on| on.output == output) => true,
             Request::Set(pb::Set { output: own, .. })
+            | Request::Generate(pb::Generate { output: own, .. })
             | Request::SwitchOn(pb::SwitchOn { output: own, .. })
             | Request::SwitchOff(pb::SwitchOff { output: own }) => own == output,
             _ => false,
@@ -749,7 +805,9 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
     main_outputs::<Single<T>>(class, mode)
 }
 
-/// Like [`main`], for an instrument whose outputs have names.
+/// Like [`main`], for an instrument whose outputs have names, and for every
+/// function generator. The latter implements [`PowerSupplies::generate`] instead of
+/// `set`. If it has only one output, its name can be empty.
 pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
     program::<Supplies<T>>(Some(class), mode)
 }

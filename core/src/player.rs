@@ -1271,6 +1271,7 @@ mod tests {
             regulation: None,
             tripped: None,
             controls_locked: false,
+            signal: None,
             time_ns: ms * 1_000_000,
         };
         let evaluated = |states: Vec<State>| {
