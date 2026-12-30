@@ -105,6 +105,7 @@ let sent: [string, any][];
 let queries: string[];
 let problem: string | null;
 let unchecked: string[];
+let synced: object[];
 let simulated: boolean;
 /** Instead of two power supplies. */
 let amplifier: boolean;
@@ -146,6 +147,7 @@ beforeEach(() => {
   queries = [];
   problem = null;
   unchecked = [];
+  synced = [];
   simulated = true;
   amplifier = false;
   vi.stubGlobal(
@@ -191,7 +193,7 @@ beforeEach(() => {
       const body = options.body ? JSON.parse(String(options.body)) : null;
       sent.push([`${method} ${path}`, body]);
       if (address.search) queries.push(address.search);
-      if (path === "test/check") return Response.json({ problem, unchecked });
+      if (path === "test/check") return Response.json({ problem, unchecked, synced });
       if (method === "PUT" && body.version === "old") {
         return Response.json({ error: { message: "changed by somebody" } }, { status: 409 });
       }
@@ -540,6 +542,40 @@ test("real instruments need a consent for every run", async () => {
   await click("Run on real instruments");
   expect(started()).toBe(true);
   expect(queries.at(-1)).toBe("?real=true");
+});
+
+/** @relation(SYN-007, SYN-011, scope=function) */
+test("a signal starts with another one and moves with it", async () => {
+  synced = [
+    {
+      step: 1,
+      started: "signal",
+      name: "coil",
+      signal: "vin",
+      delay: 5e-4,
+      path: null,
+      problem: "DenLab knows no trigger from supply to second",
+      time_error: null,
+    },
+  ];
+  await open();
+  // The check runs a moment after the last change.
+  const path = await screen.findByText(/no trigger path: DenLab knows no trigger/);
+  expect(path.textContent).toBe(
+    "Step 1, signal coil starts 500 us after vin: no trigger path: DenLab knows no trigger from " +
+      "supply to second. Only a simulation runs without it.",
+  );
+  const second = within(screen.getByRole("article", { name: "second" }));
+  await act(async () => fireEvent.click(second.getByRole("button", { name: "Details" })));
+  const starts = screen.getByLabelText<HTMLSelectElement>("Starts");
+  expect([...starts.options].map(({ text }) => text)).toEqual(["at its own time", "with vin"]);
+  await act(async () => fireEvent.change(starts, { target: { value: "with vin" } }));
+  await enter("Delay", "2 s");
+  await enter("Largest time error, empty if any is good", "1 us");
+  expect(screen.getByRole("button", { name: "Go to 2 s" })).toBeTruthy();
+  const { coil } = (await saved()).steps[0]!.signals;
+  expect(coil!.sync).toEqual({ signal: "vin", delay: "2 s", max_time_error: "1 us" });
+  expect(coil!.events).toEqual([{ at: "0 s", voltage: "5 V" }]);
 });
 
 /** @relation(TST-031, TST-034, TST-041, INS-031, scope=function) */

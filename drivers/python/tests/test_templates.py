@@ -76,7 +76,7 @@ def test_values_are_checked_without_setting_them(lab, instrument):
         return lab.check({"name": "Test", "steps": [{"name": "On", "duration": "1 s", "signals": {"vin": signal}}]})
 
     lab.ok("status")
-    assert check(30) == {"problem": None, "unchecked": []}
+    assert check(30) == {"problem": None, "unchecked": [], "synced": []}
     result = check(31)
     assert result["unchecked"] == []
     assert "31 V is more than the 30 V of the instrument" in result["problem"]

@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../schema/test.schema.json
+#
+# Test with triggers for the setup trigger.yaml, in a simulation:
+#   denlab --setup examples/trigger.yaml test run examples/trigger-test.yaml
+name: Level shifter
+steps:
+  - name: Input 500 us after enable
+    duration: 2 s
+    signals:
+      enable:
+        type: waveform
+        hi: dut.EN
+        lo: dut.GND
+        events:
+          # A pulse of 5 V for 5 ms.
+          - {at: 200 ms, shape: square, frequency: 100 Hz, amplitude: 2.5 V, offset: 2.5 V, output: true}
+      input:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        # Its times count from its start.
+        sync: {signal: enable, delay: 500 us, max_time_error: 1 us}
+        events:
+          - {at: 0 s, shape: square, frequency: 100 Hz, amplitude: 1.5 V, offset: 1.5 V, output: true}
+    captures:
+      edge:
+        # The start of "enable" is in the middle of the screen.
+        sync: {signal: enable}
+        time_per_div: 200 us
+        channels:
+          enable:
+            hi: dut.EN
+            lo: dut.GND
+            volt_per_div: 2 V
+            expected:
+              # 0 V until the middle, then 5 V.
+              mean: {min: 2.4 V, max: 2.6 V}
+          output:
+            hi: dut.OUT
+            lo: dut.GND
+            volt_per_div: 2 V
+            expected:
+              minimum: {min: -50 mV, max: 50 mV}
+              maximum: {min: 4.9 V, max: 5.1 V}
+              # 5 V during the last quarter of the screen.
+              mean: {min: 1.2 V, max: 1.3 V}
+    model:
+      output: {type: amplifier, signal: input, hi: dut.OUT, lo: dut.GND, gain: 1.6667}
+    variants:
+      follows enable:
+        must: fail
+        model:
+          output: {type: amplifier, signal: enable, hi: dut.OUT, lo: dut.GND, gain: 1}

@@ -179,6 +179,7 @@ unit!(
     "10 s"
 );
 unit!(
+    #[derive(Default)]
     /// A time that can be much less than a millisecond.
     ShortTime,
     "s",
@@ -188,6 +189,12 @@ unit!(
     parse_short,
     show_short
 );
+
+impl ShortTime {
+    pub(crate) fn is_zero(&self) -> bool {
+        self.0 == 0.0
+    }
+}
 
 #[cfg(test)]
 mod tests {

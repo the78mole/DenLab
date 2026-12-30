@@ -380,6 +380,10 @@ pub trait Oscilloscope: Sized + Send + 'static {
 pub trait Combined: PowerSupplies {
     /// All functions of the model, also those that the setup does not use.
     fn functions(config: &Config) -> Vec<Function>;
+    /// Triggers that are connected inside the instrument.
+    fn triggers(_config: &Config) -> Vec<pb::TriggerConnection> {
+        Vec::new()
+    }
     /// Starts a capture with the function `settings.function` and returns at
     /// once. Refuses settings that the instrument does not have, or not while
     /// another function is used as now.
@@ -409,6 +413,10 @@ trait Device: Sized + Send + 'static {
     }
     /// All functions, if the instrument has several ones.
     fn functions(_config: &Config) -> Vec<Function> {
+        Vec::new()
+    }
+    /// See [`Combined::triggers`].
+    fn triggers(_config: &Config) -> Vec<pb::TriggerConnection> {
         Vec::new()
     }
     /// All outputs of the model, see [`PowerSupplies::outputs`].
@@ -491,6 +499,10 @@ impl<T: Combined> Device for Functions<T> {
 
     fn functions(config: &Config) -> Vec<Function> {
         T::functions(config)
+    }
+
+    fn triggers(config: &Config) -> Vec<pb::TriggerConnection> {
+        T::triggers(config)
     }
 
     fn outputs(config: &Config) -> Vec<pb::Output> {
@@ -811,6 +823,7 @@ fn hello<T: Device>(class: Option<Class>, config: &Config) -> pb::Hello {
         protocol_version: pb::VERSION,
         instrument_class: class.map_or(String::new(), |class| class.to_string()),
         functions: functions.collect(),
+        trigger_connections: T::triggers(config),
         checks_values: T::CHECKS_VALUES,
         coupling: T::COUPLING.into(),
         instrument: Some(T::instrument(config)),

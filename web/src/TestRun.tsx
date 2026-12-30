@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { brief } from "./quantity";
 import {
+  describeSynced,
   measured,
   outcome,
   QUANTITIES,
@@ -94,6 +95,13 @@ export function TestStatus({ run }: { run: TestRun }) {
             </a>
           ))}
         </p>
+      )}
+      {run.synced.length > 0 && (
+        <ul aria-label="Triggers">
+          {run.synced.map((synced, i) => (
+            <li key={i}>{describeSynced(synced)}</li>
+          ))}
+        </ul>
       )}
       {run.waits.length > 0 && (
         <ul aria-label="Wait points">

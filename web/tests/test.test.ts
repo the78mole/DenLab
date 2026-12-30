@@ -8,11 +8,14 @@ import {
   change,
   describeCapture,
   fileName,
+  follows,
   newSignal,
   newStep,
   settingsAt,
   signalOf,
   ticks,
+  timed,
+  untimed,
   loadOf,
   marksOf,
   newTest,
@@ -21,12 +24,14 @@ import {
   withNewStep,
   withNewVariant,
   withSignal,
+  withSync,
   withTransition,
   withoutCapture,
   withoutEvent,
   withoutStep,
   type Capture,
   type Signal,
+  type Step,
 } from "../src/test";
 
 const RAMP: Signal = {
@@ -277,4 +282,79 @@ test("an amplifier is gone with the signal at its input", () => {
   step = withSignal(withNewVariant(step), "main", NAMES, SETUP, none);
   expect(step.model).toEqual({ b: amplifier("spare") });
   expect(step.variants!["fault"]!.model).toEqual({ b: amplifier("spare") });
+});
+
+/** `b` starts 500 us after `a`, and `c` 100 ns after that. */
+const SYNCED: Step = {
+  name: "One",
+  duration: "3 s",
+  signals: {
+    a: { ...signalWith([{ at: "0.2 s", output: true }]) },
+    b: {
+      ...signalWith([{ at: "0 s", output: true }, { at: "1 s", output: false }]),
+      sync: { signal: "a", delay: "500 us" },
+    },
+    c: { ...signalWith([{ at: "0 s", output: true }]), sync: { signal: "b", delay: "100 ns" } },
+  },
+  captures: {
+    edge: { sync: { signal: "b", delay: "1 ms" }, time_per_div: "1 ms", channels: {} },
+  },
+};
+
+function signalWith(events: Signal["events"]): Signal {
+  return { type: "dc_supply", hi: "dut.A", lo: "dut.B", events };
+}
+
+/** @relation(SYN-006, SYN-011, scope=function) */
+test("the timeline shows when a synced signal starts", () => {
+  const times = (step: Step, name: string) => step.signals[name]!.events.map(({ at }) => at);
+  const step = timed(SYNCED);
+  expect(times(step, "b")).toEqual(["0.2005 s", "1.2005 s"]);
+  expect(times(step, "c")).toEqual(["0.2005 s"]);
+  expect(step.captures!.edge!.at).toBe("0.2015 s");
+  const { a, ...others } = SYNCED.signals;
+  const moved = { ...SYNCED, signals: { ...others, a: { ...a!, events: [{ at: "1 s", output: true }] } } };
+  expect(times(timed(moved), "b")).toEqual(["1.0005 s", "2.0005 s"]);
+  // An error that the service explains must not break the timeline.
+  const loop = { ...SYNCED, signals: { ...SYNCED.signals, a: { ...a!, sync: { signal: "c" } } } };
+  expect(times(timed(loop), "b")).toEqual(["0 s", "1 s"]);
+  expect([follows(SYNCED, "c", "a"), follows(SYNCED, "a", "c")]).toEqual([true, false]);
+});
+
+test("a change on the timeline keeps the times of a synced signal", () => {
+  const same = untimed(SYNCED, "c", (signal) => signal);
+  expect(same).toEqual(SYNCED.signals.c);
+  const set = (time: number) =>
+    untimed(SYNCED, "b", (signal) => change(signal, time, { voltage: "5 V" })).events;
+  expect(set(0.7005)).toEqual([
+    { at: "0 s", output: true },
+    { at: "0.5 s", voltage: "5 V" },
+    { at: "1 s", output: false },
+  ]);
+  // Before its start, there is nothing that could change.
+  expect(set(0.1)).toEqual([
+    { at: "0 s", output: true, voltage: "5 V" },
+    { at: "1 s", output: false },
+  ]);
+});
+
+test("a signal can start with another one, and at its own time again", () => {
+  const events = [
+    { at: "0 s", voltage: "5 V", current_limit: "1 A" },
+    { at: "1 s", output: true },
+    { at: "2 s", output: false },
+  ];
+  const { b: _, c: __, ...signals } = SYNCED.signals;
+  const step = { ...SYNCED, signals: { ...signals, b: signalWith(events) } };
+  const synced = withSync(step, "b", { signal: "a" });
+  expect(synced.signals.b).toEqual({
+    ...signalWith([
+      { at: "0 s", voltage: "5 V", current_limit: "1 A", output: true },
+      { at: "1 s", output: false },
+    ]),
+    sync: { signal: "a" },
+  });
+  const own = withSync(synced, "b", null).signals.b!;
+  expect(own.sync).toBeUndefined();
+  expect(own.events.map(({ at }) => at)).toEqual(["0.2 s", "1.2 s"]);
 });

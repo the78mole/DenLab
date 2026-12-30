@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 
 use crate::capture::{self, Waveforms};
 use crate::player::{Check, Mode, Quantity, Verdict};
-use crate::service::{Error, Service};
+use crate::service::{Error, ScopeInput, ScopeInputs, Service};
 use crate::signal::Signal;
 use crate::test_file::{self, Capture, Features, Models, Range, Step};
 
@@ -62,7 +62,7 @@ impl Service {
                             signal: channel.clone(),
                             instrument: instrument.into(),
                             quantity,
-                            from: capture.at.0,
+                            from: capture.start(),
                             to: capture.end(),
                             min,
                             max,
@@ -102,11 +102,11 @@ impl Service {
         capture: &Capture,
         numbers: &[u32],
         model: &Models,
-    ) -> Result<Option<Vec<(u32, Signal)>>, String> {
+    ) -> Result<Option<ScopeInputs>, String> {
         let mut inputs = Vec::new();
         for (channel, number) in capture.channels.values().zip(numbers) {
             let source = step.source(model, &channel.hi, &channel.lo);
-            let (signal, gain) = source.ok_or("the model is not complete")?;
+            let (signal_name, signal, gain) = source.ok_or("the model is not complete")?;
             let name = signal.instrument(&self.setup.setup)?;
             if !self.simulated(name) {
                 return Ok(None);
@@ -126,9 +126,16 @@ impl Service {
                         .ok_or_else(|| format!("the voltage of {name} is unknown"))?,
                 ),
             };
-            inputs.push((*number, seen.scaled(gain)));
+            inputs.push(ScopeInput {
+                channel: *number,
+                signal: seen.scaled(gain),
+                start: step.start_in(capture, signal_name),
+            });
         }
-        Ok(Some(inputs))
+        Ok(Some(ScopeInputs {
+            channels: inputs,
+            triggered: capture.sync.is_some(),
+        }))
     }
 }
 

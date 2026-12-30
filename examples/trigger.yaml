@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../schema/setup.schema.json
+#
+# One simulated instrument with a function generator, which has two outputs, and an
+# oscilloscope. Inside of it, an output can trigger the other functions. Nothing has
+# to be connected.
+instruments:
+  combo:
+    driver: simulated
+    functions:
+      generator:
+        class: FunctionGenerator
+        outputs:
+          ch1: {limits: {voltage: 5 V}}
+          ch2: {limits: {voltage: 5 V}}
+      scope:
+        class: Oscilloscope
+    simulation:
+      functions:
+        generator: {class: FunctionGenerator, outputs: {ch1: {}, ch2: {}}}
+        scope: {class: Oscilloscope}
+dut:
+  name: Level shifter
+connections:
+  enable: [combo.generator.ch1.OUT, combo.scope.CH1, dut.EN]
+  input: [combo.generator.ch2.OUT, combo.scope.CH2, dut.IN]
+  output: [combo.scope.CH3, dut.OUT]
+  ground: [combo.generator.ch1.GND, combo.generator.ch2.GND, combo.scope.GND, dut.GND]

@@ -245,6 +245,10 @@ Oszilloskop in einem Gehäuse. Der Treiber
   wenn es mit `supply.-` verbunden ist.
 - beantwortet eine Anfrage, die wegen einer anderen Funktion nicht möglich ist, mit
   `Failed` und dem Grund.
+- nennt in `trigger_connections` von `Hello`, welcher Ausgang im Inneren des Geräts
+  einen anderen Ausgang oder eine Aufnahme starten kann, mit der Verzögerung und
+  ihrer Schwankung, soweit bekannt. DenLab verwendet das bisher nur in Simulationen,
+  um zu sagen, welchen Trigger ein Test hätte.
 
 Schaltet der Treiber alle Ausgänge ab, gilt das für alle Funktionen. In Rust hat
 die Bibliothek dafür den Trait `Combined`. Die Bibliothek für Python unterstützt

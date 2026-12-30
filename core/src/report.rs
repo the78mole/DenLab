@@ -236,6 +236,15 @@ fn html(run: &TestRun) -> String {
         run.delay * 1e3,
         crate::VERSION,
     );
+    if !run.synced.is_empty() {
+        html.push_str("<h2>Triggers</h2>\n<ul>\n");
+        for synced in &run.synced {
+            let step = step(synced.step, &synced.step_name);
+            let text = format!("Step {step}, {synced}: {}", synced.path());
+            let _ = writeln!(html, "<li>{}</li>", escaped(&text));
+        }
+        html.push_str("</ul>\n");
+    }
     if !run.waits.is_empty() {
         html.push_str(
             "<h2>Wait points</h2>\n<table>\n<thead><tr><th>Step<th>Time<th>Waiting for\
@@ -258,7 +267,10 @@ fn html(run: &TestRun) -> String {
         );
     }
     if !run.waits.is_empty() {
-        html.push_str("</tbody>\n</table>\n<h2>Expected values</h2>\n");
+        html.push_str("</tbody>\n</table>\n");
+    }
+    if !run.waits.is_empty() || !run.synced.is_empty() {
+        html.push_str("<h2>Expected values</h2>\n");
     }
     match run.checks.is_empty() {
         true => html.push_str("<p>No expected value was evaluated.</p>\n"),
@@ -327,6 +339,7 @@ fn class(verdict: Verdict) -> &'static str {
 mod tests {
     use super::*;
     use crate::player::{Mode, Quantity, WaitResult};
+    use crate::sync::{Path, Started, Synced};
     use crate::test_file::Must;
 
     fn run(verdict: Verdict) -> TestRun {
@@ -365,6 +378,41 @@ mod tests {
             }],
             waits: vec![],
             variants: vec![],
+            synced: vec![],
+        }
+    }
+
+    /// @relation(SYN-007, scope=function)
+    #[test]
+    fn report_names_the_trigger_path() {
+        let mut run = run(Verdict::Passed);
+        let synced = Synced {
+            step: 1,
+            step_name: "On".into(),
+            started: Started::Capture,
+            name: "<edge>".into(),
+            signal: "vin".into(),
+            from: "supply".into(),
+            to: "scope".into(),
+            delay: 2e-6,
+            path: Some(Path::Internal),
+            problem: None,
+            time_error: Some(5e-9),
+        };
+        let missing = Synced {
+            path: None,
+            problem: Some("no cable".into()),
+            ..synced.clone()
+        };
+        run.synced = vec![synced, missing];
+        let html = Format::Html.report(&run);
+        let what = "Step 1 On, capture &quot;&lt;edge&gt;&quot; starts 2 us after &quot;vin&quot;:";
+        for part in [
+            "trigger inside of the instrument, time error at most 5 ns",
+            "no trigger path: no cable",
+        ] {
+            let part = format!("{what} {part}");
+            assert!(html.contains(&part), "{part} is missing in {html}");
         }
     }
 

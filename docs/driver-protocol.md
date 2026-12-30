@@ -234,6 +234,10 @@ oscilloscope in one case. The driver then
   if this is connected to `supply.-`.
 - answers a request that is not possible because of another function with `Failed`
   and the reason.
+- names in `trigger_connections` of `Hello` which output can start another output or
+  a capture inside the instrument, with the delay and its variation, if they are
+  known. DenLab only uses this in simulations so far, to say which trigger a test
+  would have.
 
 If the driver switches off all outputs, this applies to all functions. In Rust, the
 library has the trait `Combined` for this. The library for Python does not support

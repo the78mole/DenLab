@@ -1131,9 +1131,25 @@ struct Greeting {
     may_be_coupled: bool,
     /// Ratings of the model for all outputs together.
     rated: InstrumentRatings,
+    triggers: Vec<pb::TriggerConnection>,
 }
 
 type Functions = BTreeMap<String, Class>;
+
+/// What a simulated oscilloscope sees.
+#[derive(Default)]
+pub(crate) struct ScopeInputs {
+    pub channels: Vec<ScopeInput>,
+    /// An event triggers the capture. It is in the middle of the screen.
+    pub triggered: bool,
+}
+
+pub(crate) struct ScopeInput {
+    pub channel: u32,
+    pub signal: Signal,
+    /// How much later than the event it starts, in seconds.
+    pub start: Option<f64>,
+}
 
 /// Ratings by the name of the output. It is empty for the only output of an
 /// instrument whose outputs have no names.
@@ -1204,6 +1220,31 @@ fn stated_functions(hello: &pb::Hello) -> std::result::Result<Functions, String>
         }
     }
     Ok(functions)
+}
+
+/// Checks the triggers that a driver states in its first message.
+///
+/// @relation(ARCH-012, SYN-001, scope=function)
+fn check_triggers(hello: &pb::Hello) -> std::result::Result<(), String> {
+    for trigger in &hello.trigger_connections {
+        let is_time = |time: Option<f64>| time.is_none_or(|t| t.is_finite() && t >= 0.0);
+        let is_output = hello
+            .outputs
+            .iter()
+            .any(|output| output.name == trigger.from);
+        if !is_output
+            || !has_terminals(hello, &trigger.to)
+            || trigger.from == trigger.to
+            || !is_time(trigger.delay_second)
+            || !is_time(trigger.jitter_second)
+        {
+            return Err(format!(
+                "the driver states a trigger from \"{}\" to \"{}\", which is not valid",
+                trigger.from, trigger.to
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Name of the function that an output belongs to.
@@ -2244,12 +2285,14 @@ impl Service {
                     may_be_coupled: outputs.len() > 1
                         && hello.coupling() == pb::Coupling::Unspecified,
                     rated: rated.clone(),
+                    triggers: hello.trigger_connections.clone(),
                 });
                 *instrument.rated.lock().unwrap() = rated;
                 *instrument.ratings.lock().unwrap() = outputs.clone();
             }
             functions?;
             checked?;
+            check_triggers(&hello)?;
             instrument.fits(&outputs).map(|()| outputs)
         });
         let model = match model {
@@ -2930,7 +2973,7 @@ impl Service {
         &self,
         name: &str,
         settings: &Capture,
-        inputs: Option<Vec<(u32, Signal)>>,
+        inputs: Option<ScopeInputs>,
     ) -> Result<Waveforms> {
         let target = self.oscilloscope(name)?;
         self.capture_as(User::Test, target, settings, inputs).await
@@ -2957,7 +3000,7 @@ impl Service {
         user: User,
         target: Target<'_>,
         settings: &Capture,
-        inputs: Option<Vec<(u32, Signal)>>,
+        inputs: Option<ScopeInputs>,
     ) -> Result<Waveforms> {
         let Target { instrument, output } = target;
         settings.check().map_err(rejected)?;
@@ -3531,6 +3574,24 @@ impl Service {
         self.used(name).output.view()
     }
 
+    /// The trigger between two outputs or oscilloscopes that is connected inside
+    /// their instrument.
+    ///
+    /// @relation(SYN-001, SYN-007, scope=function)
+    pub(crate) fn trigger_between(&self, from: &str, to: &str) -> Option<pb::TriggerConnection> {
+        let (from, to) = (self.used(from), self.used(to));
+        if from.instrument.name != to.instrument.name {
+            return None;
+        }
+        let greeting = from.instrument.greeting.lock().unwrap();
+        let mut triggers = greeting.as_ref()?.triggers.iter();
+        let is_between = |trigger: &&pb::TriggerConnection| {
+            trigger.from == from.output.output
+                && (trigger.to == to.output.output || trigger.to == to.output.function)
+        };
+        triggers.find(is_between).cloned()
+    }
+
     /// The measurements of an instrument from now on.
     pub(crate) fn measurements(&self, name: &str) -> broadcast::Receiver<State> {
         self.used(name).output.measured.subscribe()
@@ -3566,13 +3627,15 @@ impl Service {
 
     /// What the channels of a simulated oscilloscope see from now on. Without any,
     /// it has its own signals again.
-    async fn simulate_inputs(&self, target: Target<'_>, inputs: &[(u32, Signal)]) -> Result<()> {
-        let input = |(channel, signal): &(u32, Signal)| pb::SimulatedInput {
-            channel: *channel,
-            signal: Some((*signal).into()),
+    async fn simulate_inputs(&self, target: Target<'_>, inputs: &ScopeInputs) -> Result<()> {
+        let input = |input: &ScopeInput| pb::SimulatedInput {
+            channel: input.channel,
+            signal: Some(input.signal.into()),
+            start_second: input.start,
         };
         let inputs = pb::SimulatedInputs {
-            channels: inputs.iter().map(input).collect(),
+            channels: inputs.channels.iter().map(input).collect(),
+            triggered: inputs.triggered,
         };
         let _command = target.instrument.commands.lock().await;
         let token = self.ready(target.instrument).await?;
@@ -3591,7 +3654,9 @@ impl Service {
         let simulated = tokio::spawn(async move {
             let target = service.oscilloscope(&name)?;
             let _capture = target.instrument.capturing.lock().await;
-            service.simulate_inputs(target, &[]).await
+            service
+                .simulate_inputs(target, &ScopeInputs::default())
+                .await
         });
         match timeout(ANSWER_TIMEOUT, simulated).await {
             Ok(simulated) => simulated.map_err(|e| not_carried_out(e.to_string()))?,

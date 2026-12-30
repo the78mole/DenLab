@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { measured, outcome, range, variantResult, waitResult, type Check, type TestRun, type Wait } from "../src/run";
+import { describeSynced, measured, outcome, range, variantResult, waitResult, type Check, type TestRun, type Wait } from "../src/run";
 
 const CHECK = { quantity: "voltage" } as Check;
 const run = (values: Partial<TestRun>) =>
@@ -42,6 +42,25 @@ test("what a capture has shown in words", () => {
   const none = { ...check, lowest: null, highest: null };
   expect(measured({ ...none, problem: null })).toBe("nothing");
   expect(measured({ ...none, problem: "no trigger" })).toBe("nothing (no trigger)");
+});
+
+/** @relation(SYN-007, scope=function) */
+test("the path of a trigger in words", () => {
+  const synced = {
+    step: 2,
+    started: "capture",
+    name: "edge",
+    signal: "in",
+    delay: 0,
+    path: "internal",
+    problem: null,
+    time_error: 5e-9,
+  } as const;
+  const path = "trigger inside of the instrument, time error";
+  expect(describeSynced(synced)).toBe(`Step 2, capture edge starts with in: ${path} at most 5 ns`);
+  expect(describeSynced({ ...synced, delay: 2.5e-4, time_error: null })).toBe(
+    `Step 2, capture edge starts 250 us after in: ${path} unknown`,
+  );
 });
 
 /** @relation(TST-039, scope=function) */

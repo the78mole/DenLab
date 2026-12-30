@@ -26,28 +26,68 @@ pub struct Simulated {
 
 /// What the channels see.
 #[derive(Default)]
-pub(crate) struct Inputs(BTreeMap<u32, Signal>);
+pub(crate) struct Inputs {
+    channels: BTreeMap<u32, Input>,
+    /// An event at 0 s triggers the captures.
+    triggered: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Input {
+    signal: Signal,
+    /// Before that, there are 0 V.
+    start: Option<f64>,
+}
+
+impl Input {
+    fn volt(&self, second: f64) -> f64 {
+        match self.start {
+            // An edge must not depend on how a time was rounded.
+            Some(start) if second < start - 1e-12 => 0.0,
+            start => self.signal.volt(second - start.unwrap_or_default()),
+        }
+    }
+}
+
+impl From<Signal> for Input {
+    fn from(signal: Signal) -> Self {
+        Self {
+            signal,
+            start: None,
+        }
+    }
+}
 
 impl Inputs {
     /// @relation(TST-041, scope=function)
     pub(crate) fn new(inputs: &pb::SimulatedInputs) -> Self {
-        let signal = |input: &pb::SimulatedInput| {
+        let input = |input: &pb::SimulatedInput| {
+            let channel = input.channel;
             let signal = input.signal.as_ref().map(Signal::from);
-            (input.channel, signal.unwrap_or(Signal::constant(0.0)))
+            let input = Input {
+                signal: signal.unwrap_or(Signal::constant(0.0)),
+                start: input.start_second,
+            };
+            (channel, input)
         };
-        Self(inputs.channels.iter().map(signal).collect())
+        Self {
+            channels: inputs.channels.iter().map(input).collect(),
+            triggered: inputs.triggered,
+        }
     }
 
     /// All signals begin at 0 s, a square wave with its rising edge.
-    fn signal(&self, channel: u32) -> Signal {
-        match self.0.is_empty() {
+    fn input(&self, channel: u32) -> Input {
+        match self.channels.is_empty() {
             true => Signal {
                 shape: Shape::Square,
                 hertz: 1000.0 * f64::from(channel),
                 peak_volt: 1.0,
                 ..Signal::constant(1.0)
-            },
-            false => *self.0.get(&channel).unwrap_or(&Signal::constant(0.0)),
+            }
+            .into(),
+            false => (self.channels.get(&channel).copied())
+                .unwrap_or_else(|| Signal::constant(0.0).into()),
         }
     }
 }
@@ -89,7 +129,7 @@ pub(crate) fn start(
     }
     let mut trigger_time = 0.0;
     if let Some(trigger) = &capture.trigger {
-        let signal = inputs.signal(trigger.channel);
+        let signal = inputs.input(trigger.channel).signal;
         let Some(time) = signal.crossing(trigger.volt, trigger.falling) else {
             let reason = format!("no trigger within {} s", trigger.timeout_second);
             return Ok(Running {
@@ -103,10 +143,10 @@ pub(crate) fn start(
     let middle = SAMPLES / 2;
     let waveforms = capture.channels.iter().map(|channel| {
         let limit = channel.volt_per_div * DIVISIONS;
-        let signal = inputs.signal(channel.number);
+        let input = inputs.input(channel.number);
         let volts = (0..SAMPLES).map(|sample| {
             let second = (f64::from(sample) - f64::from(middle)) * interval;
-            signal.volt(trigger_time + second)
+            input.volt(trigger_time + second)
         });
         pb::Waveform {
             channel: channel.number,
@@ -119,7 +159,7 @@ pub(crate) fn start(
         result: Ok(pb::Waveforms {
             sample_interval_second: interval,
             waveforms: waveforms.collect(),
-            trigger_sample: capture.trigger.is_some().then_some(middle),
+            trigger_sample: (capture.trigger.is_some() || inputs.triggered).then_some(middle),
         }),
     })
 }
@@ -223,9 +263,11 @@ mod tests {
                 }
                 .into(),
             ),
+            start_second: None,
         };
         let inputs = Inputs::new(&pb::SimulatedInputs {
             channels: vec![input],
+            triggered: false,
         });
         let capture = |settings| super::capture(&settings, &inputs, Path::new(""));
         let volt = |channel, volt_per_div, trigger| {
@@ -248,6 +290,35 @@ mod tests {
         assert_eq!((volt(2, 0.7, None).1, volt(2, 0.7, None).3), (-3.5, true));
         assert_eq!(volt(1, 1.0, None), (0.0, 0.0, 0.0, false));
         assert!(capture(settings(1, 1.0, Some((1.0, false)))).is_err());
+    }
+
+    /// @relation(SYN-010, scope=function)
+    #[test]
+    fn start_of_a_signal_triggers() {
+        let input = |channel, start_second| pb::SimulatedInput {
+            channel,
+            signal: Some(Signal::constant(2.0).into()),
+            start_second,
+        };
+        let inputs = Inputs::new(&pb::SimulatedInputs {
+            channels: vec![input(1, Some(0.0)), input(2, Some(2e-4)), input(3, None)],
+            triggered: true,
+        });
+        // Volts at a number of divisions from the middle.
+        for (channel, volts) in [
+            (1, [(-0.004, 0.0), (0.0, 2.0)]),
+            (2, [(1.996, 0.0), (2.0, 2.0)]),
+            (3, [(-5.0, 2.0), (4.9, 2.0)]),
+        ] {
+            let settings = settings(channel, 1.0, None);
+            let result = super::capture(&settings, &inputs, Path::new("")).unwrap();
+            assert_eq!(result.trigger_sample, Some(SAMPLES / 2));
+            for (division, volt) in volts {
+                let sample = f64::from(SAMPLES / 2) + division * SAMPLES_PER_DIV;
+                let shown = result.waveforms[0].volt[sample.round() as usize];
+                assert_eq!(shown, volt, "channel {channel} at {division}");
+            }
+        }
     }
 
     #[test]

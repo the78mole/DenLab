@@ -33,7 +33,7 @@
       "type": "object",
       "properties": {
         "at": {
-          "description": "Time in the step. Events and a wait point at the same time come first.",
+          "description": "Time in the step. Events and a wait point at the same time come first.\nEither this or \"sync\" must be stated.",
           "$ref": "#/$defs/Second"
         },
         "channels": {
@@ -50,6 +50,10 @@
             "string",
             "null"
           ]
+        },
+        "sync": {
+          "description": "The start of a signal triggers the capture. It is in the middle of the\nscreen, a delay moves it to the left.",
+          "$ref": "#/$defs/Sync"
         },
         "time_per_div": {
           "description": "Time per division. The screen has 10 divisions.",
@@ -69,7 +73,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "at",
         "time_per_div",
         "channels"
       ]
@@ -478,6 +481,10 @@
           "description": "Negative terminal, such as \"dut.GND\".",
           "type": "string"
         },
+        "sync": {
+          "description": "Starts this signal together with another one. The times of its events then\ncount from this start, and the first event switches its output on at 0 s.",
+          "$ref": "#/$defs/Sync"
+        },
         "type": {
           "$ref": "#/$defs/Kind"
         }
@@ -563,6 +570,28 @@
         "name",
         "duration",
         "signals"
+      ]
+    },
+    "Sync": {
+      "description": "Starts something together with a signal of the same step, by a trigger between\nthe instruments. DenLab chooses the path of the trigger.\n\n@relation(SYN-006, scope=class)",
+      "type": "object",
+      "properties": {
+        "delay": {
+          "description": "Time from the event to the start.",
+          "$ref": "#/$defs/ShortTime"
+        },
+        "max_time_error": {
+          "description": "Largest error of this time. A path with a larger or an unknown error is\nthen not used.",
+          "$ref": "#/$defs/ShortTime"
+        },
+        "signal": {
+          "description": "Name of the signal. The event is the first time that its output is\nswitched on.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "signal"
       ]
     },
     "Transition": {

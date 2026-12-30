@@ -765,13 +765,59 @@ oscilloscope captures what the device under test makes of it:
   resistor at the input matters as well: the signal is lower or higher if the
   model has another load than the setup states.
 - In a simulation, every signal is as if it had been there for a long time. The
-  capture does not show how an output is switched on.
+  capture only shows how an output is switched on with a
+  [trigger](#triggers-between-instruments).
 - Without a model, there is nothing to capture in a simulation. DenLab skips the
   capture then and says so.
 
 DenLab does not store the curves yet. With real instruments, captures in a test
 have not been tried yet. [`examples/amplifier-test.yaml`](../examples/amplifier-test.yaml)
 is the whole test, for the setup `examples/generator.yaml`.
+
+### Triggers between instruments
+
+With `sync`, a signal or a capture starts together with another signal, exactly
+instead of only at about the same time. That is what a trigger between the
+instruments does:
+
+```yaml
+    signals:
+      enable:
+        # ... switches its output on at 200 ms
+      input:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        sync: {signal: enable, delay: 500 us, max_time_error: 1 us}
+        events:
+          - {at: 0 s, shape: square, frequency: 100 Hz, amplitude: 1.5 V, offset: 1.5 V, output: true}
+    captures:
+      edge:
+        sync: {signal: enable}
+        time_per_div: 200 us
+        channels:
+          output: {hi: dut.OUT, lo: dut.GND, volt_per_div: 2 V, expected: {maximum: {min: 4.9 V}}}
+```
+
+- **The event** is the first time that `signal` is switched on. `delay` is the
+  time from there to the start, 0 s if not stated.
+- **Signal:** the times of its events count from its start, and the first event
+  must switch its output on at `0 s`. If you move the other signal, it moves too.
+- **Capture:** has neither `at` nor `trigger`. Its start is in the **middle** of the
+  screen, so it also shows what was before. A signal that begins with the same
+  trigger has 0 V until its start. Otherwise, no signal of the capture may change
+  while it lasts.
+- The step must not wait for a value between the event and what it starts.
+- **Path:** the test names no trigger line. DenLab looks for one and says in the
+  result and in the web UI which one it is and how large its time error is. So far,
+  it only knows triggers inside an instrument with several functions. If there is
+  none, or if its error is unknown or larger than `max_time_error`, DenLab says so.
+  A **simulation** runs anyway.
+
+So far, this only works in a simulation. DenLab does not start such a test with
+real instruments. Trigger cables, software triggers, levels as events and `gate`
+are still missing. [`examples/trigger-test.yaml`](../examples/trigger-test.yaml) is
+a whole test, for the setup `examples/trigger.yaml`.
 
 ### Running a test
 
@@ -851,7 +897,7 @@ and watts.
 | `POST /api/v1/test/start` | content of a test file as JSON, `?real=true` allows real instruments. Answers when the test has started |
 | `POST /api/v1/test/stop` | like the command, with `?id=…` only this test |
 | `GET /api/v1/test/{id}/html`, `…/junit` | report of the last test, `id` as in its result |
-| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers; the drivers are only asked if nothing else is wrong |
+| `POST /api/v1/test/check` | content of a test file as JSON, says in `problem` why it cannot run and in `unchecked` which instruments have not had their values checked by their drivers, and in `synced` the paths of the triggers; the drivers are only asked if nothing else is wrong |
 | `GET /api/v1/tests` | names of the tests in the folder `tests` next to the setup file |
 | `GET /api/v1/tests/NAME`, `PUT` | reads or writes a test: `{"version": …, "test": …}`. The version of the last answer, `null` for a new file |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | like the commands |

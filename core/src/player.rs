@@ -18,7 +18,10 @@ use crate::driver::Values;
 use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
-use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test, Wait};
+use crate::sync::Synced;
+use crate::test_file::{
+    self, Capture, Expected, Models, Must, Range, Settings, Signal, Step, Test, Wait,
+};
 use crate::units::{Ampere, Hertz, Second, Volt};
 
 /// Time between two set values of a ramp and between two looks at the
@@ -393,6 +396,9 @@ pub struct TestRun {
     pub waits: Vec<WaitResult>,
     #[serde(default)]
     pub variants: Vec<VariantResult>,
+    /// What starts together with a signal, and the paths of these triggers.
+    #[serde(default)]
+    pub synced: Vec<Synced>,
 }
 
 impl fmt::Display for Verdict {
@@ -562,6 +568,8 @@ pub struct TestCheck {
     pub problem: Option<String>,
     /// Instruments whose drivers have not checked the values.
     pub unchecked: Vec<String>,
+    /// What starts together with a signal, and the paths of these triggers.
+    pub synced: Vec<Synced>,
 }
 
 /// A signal while its step is running.
@@ -856,12 +864,17 @@ impl Service {
     /// @relation(TST-034, TST-035, INS-019, scope=function)
     pub async fn check_test(&self, test: &Test) -> TestCheck {
         let setup = &self.setup.setup;
-        if let Err(problem) = test.check(setup) {
-            return TestCheck {
-                problem: Some(problem),
-                unchecked: Vec::new(),
-            };
-        }
+        let timed = test.check(setup).and_then(|()| test.timed());
+        let test = match &timed {
+            Ok(test) => test,
+            Err(problem) => {
+                return TestCheck {
+                    problem: Some(problem.clone()),
+                    unchecked: Vec::new(),
+                    synced: Vec::new(),
+                };
+            }
+        };
         let checks = test
             .values(setup)
             .into_iter()
@@ -900,7 +913,11 @@ impl Service {
         for instrument in setup.instruments.keys() {
             problem = problem.or_else(|| self.too_much_together(test, instrument));
         }
-        TestCheck { problem, unchecked }
+        TestCheck {
+            problem,
+            unchecked,
+            synced: self.synced(test).unwrap_or_default(),
+        }
     }
 
     /// Starts a test and returns while it is running.
@@ -912,6 +929,7 @@ impl Service {
     pub async fn start_test(self: &Arc<Self>, test: Test, real: bool) -> Result<TestRun, Error> {
         let setup = &self.setup.setup;
         test.check(setup).map_err(rejected)?;
+        let test = test.timed().map_err(rejected)?;
         let mut instruments: Vec<String> = Vec::new();
         for signal in test.steps.iter().flat_map(|step| step.signals.values()) {
             let name = signal.instrument(setup).map_err(rejected)?;
@@ -927,6 +945,18 @@ impl Service {
                 return Err(rejected(format!(
                     "{name} is a real instrument, which must be allowed: \"--real\" on the \
                      command line, \"?real=true\" in a request"
+                )));
+            }
+        }
+        // Without a trigger, nobody would know how large the time error is.
+        // @relation(SYN-007, scope=line)
+        for synced in self.synced(&test).map_err(rejected)? {
+            let real = [&synced.from, &synced.to].into_iter();
+            if let Some(name) = real.into_iter().find(|name| !self.simulated(name)) {
+                return Err(rejected(format!(
+                    "step \"{}\": {synced}: DenLab cannot use triggers of real instruments yet, \
+                     and {name} is one",
+                    synced.step_name
                 )));
             }
         }
@@ -959,6 +989,7 @@ impl Service {
                 checks: Vec::new(),
                 waits: Vec::new(),
                 variants: Vec::new(),
+                synced: Vec::new(),
             });
             let abort = watch::Sender::new(None);
             let receiver = abort.subscribe();
@@ -1004,6 +1035,9 @@ impl Service {
                 return Err(error);
             }
         }
+        // Now all drivers have said which triggers they have.
+        let synced = self.synced(&test).unwrap_or_default();
+        run.send_modify(|run| run.synced = synced);
         let view = run.borrow().clone();
         let service = self.clone();
         tokio::spawn(async move {
@@ -1256,7 +1290,7 @@ impl Service {
             .values()
             .flat_map(|signal| signal.events.iter().map(|event| event.at.0))
             .chain(step.wait_until.iter().map(|wait| wait.at.0))
-            .chain(step.captures.values().map(|capture| capture.at.0))
+            .chain(step.captures.values().map(Capture::due))
             .collect();
         events.sort_by(f64::total_cmp);
         events.dedup();
@@ -1374,7 +1408,7 @@ impl Service {
                 }
             }
             for (name, capture) in &step.captures {
-                if event == Some(capture.at.0) {
+                if event == Some(capture.due()) {
                     captures.push(
                         self.begin_capture(step, number, name, capture, model)
                             .await?,

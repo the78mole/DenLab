@@ -878,6 +878,13 @@ fn print_test(run: &TestRun) {
             wait.result(),
         ));
     };
+    for synced in &run.synced {
+        say(format!(
+            "  Step {}, {synced}: {}",
+            synced.step,
+            synced.path()
+        ));
+    }
     run.waits.iter().for_each(|wait| print_wait(wait, ""));
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {

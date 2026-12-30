@@ -728,6 +728,31 @@ impl Combined for Simulated {
         }
     }
 
+    /// A function generator can start the other functions.
+    ///
+    /// @relation(SYN-001, scope=function)
+    fn triggers(config: &Config) -> Vec<pb::TriggerConnection> {
+        let is = |name: &str, class| class_of(config, name) == class;
+        let outputs = Simulated::outputs(config).into_iter();
+        let outputs = Vec::from_iter(outputs.map(|output| output.name));
+        let functions = Simulated::functions(config).into_iter();
+        let scopes = functions.filter(|function| function.class == Class::Oscilloscope);
+        let targets = scopes.map(|function| function.name).chain(outputs.clone());
+        let targets = Vec::from_iter(targets);
+        let generators = outputs.iter();
+        let generators = generators.filter(|name| is(name, Class::FunctionGenerator));
+        let from = |from: &String| {
+            let others = targets.iter().filter(|to| *to != from);
+            Vec::from_iter(others.map(|to| pb::TriggerConnection {
+                from: from.clone(),
+                to: to.clone(),
+                delay_second: Some(50e-9),
+                jitter_second: Some(5e-9),
+            }))
+        };
+        generators.flat_map(from).collect()
+    }
+
     fn start_capture(&mut self, settings: &pb::Capture) -> Result<(), Failure> {
         self.access()?;
         self.capture = Some(mock_scope::start(settings, &self.inputs, &self.fault)?);
