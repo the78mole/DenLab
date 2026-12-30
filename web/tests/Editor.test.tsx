@@ -554,6 +554,7 @@ test("a waveform is changed on the timeline, and its captures are kept", async (
   // The editor could not add the amplifier again.
   const model = screen.getByLabelText<HTMLInputElement>("This step has a model, for all signals");
   expect([model.checked, model.disabled]).toEqual([true, true]);
+  expect(screen.getByText(/amplifier from dut.OUT to dut.GND, 4 times the signal in/)).toBeTruthy();
   const signal = within(screen.getByRole("form", { name: "Signal" }));
   await act(async () => {
     fireEvent.change(signal.getByLabelText("Shape"), { target: { value: "square" } });
@@ -574,6 +575,9 @@ test("a waveform is changed on the timeline, and its captures are kept", async (
   expect(screen.getByText(/at least 1.9 V/)).toBeTruthy();
   await click("Delete capture shape");
   expect((await saved()).steps[0]!.captures).toBeUndefined();
+  await act(async () => fireEvent.click(generator().getByRole("button", { name: "Details" })));
+  await click("Delete amplifier amp");
+  expect((await saved()).steps[0]!.model).toEqual({});
 });
 
 /** @relation(TST-006, scope=function) */

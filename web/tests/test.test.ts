@@ -263,3 +263,18 @@ test("the load at a signal is not mistaken for an amplifier", () => {
   expect(loadOf(models, RAMP)).toBe("5 Ohm");
   expect(withLoad(models, RAMP, null)).toEqual({ load: amplifier });
 });
+
+/** @relation(TST-011, TST-013, TST-041, scope=function) */
+test("an amplifier is gone with the signal at its input", () => {
+  const add = (signal: Signal) => change(signal, 0, { output: false });
+  const none = (signal: Signal) => ({ ...signal, events: [] });
+  const amplifier = (signal: string) =>
+    ({ type: "amplifier", signal, hi: "dut.OUT", lo: "dut.GND", gain: 2 }) as const;
+  let step = withSignal(newStep(), "main", NAMES, SETUP, add);
+  // Also if another signal is at the same terminals.
+  step = withSignal(step, "spare", NAMES, SETUP, add);
+  step.model = { a: amplifier("main"), b: amplifier("spare") };
+  step = withSignal(withNewVariant(step), "main", NAMES, SETUP, none);
+  expect(step.model).toEqual({ b: amplifier("spare") });
+  expect(step.variants!["fault"]!.model).toEqual({ b: amplifier("spare") });
+});

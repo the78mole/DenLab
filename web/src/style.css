@@ -1226,6 +1226,11 @@ dialog input[aria-invalid="true"] {
   align-items: center;
 }
 
+.amplifier {
+  grid-column: 1 / -1;
+  margin-block: 0.5rem;
+}
+
 /* What an oscilloscope captures there. */
 .channels {
   margin-block: 0.5rem 1rem;

@@ -684,10 +684,11 @@ fn checks(
     checks
 }
 
-/// Whether an output gets more power at this time than before. A test need not
-/// state a value that DenLab cannot set. It stays the same then.
+/// Whether an output gets more power at this time than before, or a waveform more
+/// peak voltage. A test need not state a value that DenLab cannot set. It stays
+/// the same then.
 fn rises(old: &Settings, new: &Settings) -> bool {
-    let watt = |settings: &Settings| match settings.output_on {
+    let level = |settings: &Settings| match settings.output_on {
         true if settings.signal.is_some() => {
             let extreme = settings.signal.and_then(|signal| signal.extreme());
             extreme.unwrap_or_default().abs()
@@ -695,7 +696,7 @@ fn rises(old: &Settings, new: &Settings) -> bool {
         true => settings.volt.unwrap_or(1.0) * settings.ampere.unwrap_or(1.0),
         false => 0.0,
     };
-    watt(new) > watt(old)
+    level(new) > level(old)
 }
 
 /// Says which set value of a test an instrument cannot reach.

@@ -218,13 +218,22 @@ fn limits(expected: &Features) -> Vec<Limits> {
         let Range { min, max } = range.as_ref()?;
         Some((quantity, min.map(value), max.map(value)))
     }
+    // Not a single one can be forgotten this way.
+    let Features {
+        minimum,
+        maximum,
+        peak_to_peak,
+        mean,
+        rms,
+        frequency,
+    } = expected;
     let limits = [
-        of(Quantity::Minimum, &expected.minimum, |v| v.0),
-        of(Quantity::Maximum, &expected.maximum, |v| v.0),
-        of(Quantity::PeakToPeak, &expected.peak_to_peak, |v| v.0),
-        of(Quantity::Mean, &expected.mean, |v| v.0),
-        of(Quantity::Rms, &expected.rms, |v| v.0),
-        of(Quantity::Frequency, &expected.frequency, |f| f.0),
+        of(Quantity::Minimum, minimum, |v| v.0),
+        of(Quantity::Maximum, maximum, |v| v.0),
+        of(Quantity::PeakToPeak, peak_to_peak, |v| v.0),
+        of(Quantity::Mean, mean, |v| v.0),
+        of(Quantity::Rms, rms, |v| v.0),
+        of(Quantity::Frequency, frequency, |f| f.0),
     ];
     limits.into_iter().flatten().collect()
 }

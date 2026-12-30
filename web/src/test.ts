@@ -4,7 +4,7 @@
  * frequency and a short time have a prefix.
  */
 import { parse, type Unit } from "./quantity";
-import { split } from "./layout";
+import { INPUTS, split } from "./layout";
 import type { Generate, Setup, Shape, Signal as Waveform } from "./service";
 
 export interface Test {
@@ -291,7 +291,7 @@ export function captures(
     isJoined(terminal, `${scope}.${own}`, names, setup);
   return Object.values(capture.channels).every(
     ({ hi, lo }) =>
-      joined(lo, "GND") && ["CH1", "CH2", "CH3", "CH4"].some((own) => joined(hi, own)),
+      joined(lo, "GND") && INPUTS.some((own) => own !== "GND" && joined(hi, own)),
   );
 }
 
@@ -382,15 +382,20 @@ export function withSignal(
   const shared = Object.values(signals).some(
     ({ hi, lo }) => hi === signal.hi && lo === signal.lo,
   );
-  if (shared) return rest;
+  const without = (models: Models) => {
+    let rest = models;
+    for (const [amplifier, model] of amplifiers(models))
+      if (model.signal === name) rest = withoutModel(rest, amplifier);
+    return shared ? rest : withLoad(rest, signal, null);
+  };
   return {
     ...rest,
-    ...(rest.model && { model: withLoad(rest.model, signal, null) }),
+    ...(rest.model && { model: without(rest.model) }),
     ...(rest.variants && {
       variants: Object.fromEntries(
         Object.entries(rest.variants).map(([name, variant]) => [
           name,
-          { ...variant, model: withLoad(variant.model, signal, null) },
+          { ...variant, model: without(variant.model) },
         ]),
       ),
     }),
@@ -402,6 +407,18 @@ const isLoadAt = (model: Model, { hi, lo }: Terminals) =>
   model.type === "load" && model.hi === hi && model.lo === lo;
 
 export type Models = Record<string, Model>;
+
+type Amplifier = Extract<Model, { type: "amplifier" }>;
+
+export const amplifiers = (models: Models): [string, Amplifier][] =>
+  Object.entries(models).flatMap(([name, model]) =>
+    model.type === "amplifier" ? [[name, model]] : [],
+  );
+
+export function withoutModel(models: Models, name: string): Models {
+  const { [name]: _, ...rest } = models;
+  return rest;
+}
 
 /** The resistance that a model has at a signal, if there is one. */
 export function loadOf(models: Models, signal: Terminals): string | undefined {

@@ -241,7 +241,12 @@ impl Waveform {
         let volts = Vec::from_iter(self.volt.iter().map(|volt| f64::from(*volt)));
         let minimum = volts.iter().copied().fold(f64::INFINITY, f64::min);
         let maximum = volts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let edges = rising_edges(&volts, minimum, maximum);
+        let mut edges = rising_edges(&volts, minimum, maximum);
+        if edges.len() < 2 {
+            // A whole period can also be between two falling edges.
+            let inverted = Vec::from_iter(volts.iter().map(|volt| -volt));
+            edges = rising_edges(&inverted, -maximum, -minimum);
+        }
         let (periods, hertz) = match edges[..] {
             [first, .., last] => {
                 let count = (edges.len() - 1) as f64;
@@ -386,6 +391,11 @@ mod tests {
         assert_eq!((features.minimum, features.maximum), (-1.5, -1.5));
         assert_eq!((features.mean, features.rms), (-1.5, 1.5));
         assert_eq!(features.hertz, None);
+        // 1.5 periods with two falling edges, but only one rising edge.
+        let features = of(&|time| (std::f64::consts::TAU * (time * 0.6 + 0.25)).sin());
+        near(features.mean, 0.0);
+        near(features.rms, 0.5_f64.sqrt());
+        near(features.hertz.unwrap() / 600.0, 1.0);
         // Only one edge, so there is no whole period.
         assert_eq!(of(&|time| if time < 1.0 { 0.0 } else { 1.0 }).hertz, None);
     }

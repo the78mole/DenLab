@@ -121,7 +121,7 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 - Die Zeitleiste zeigt [Aufnahmen](#signalverläufe-und-aufnahmen) eines
   Oszilloskops als grüne Punkte, und ein Doppelklick darauf zeigt, was sie
   erwarten. Aufnahmen und Modelle eines Verstärkers lassen sich nur in der Datei
-  hinzufügen und ändern. Der Editor behält sie bei.
+  hinzufügen und ändern. Der Editor zeigt sie, behält sie bei und kann sie löschen.
 
   ![Aufnahme eines Oszilloskops im Editor](images/capture-in-test.png)
 

@@ -33,6 +33,7 @@ import {
   captures,
   captureTimes,
   change,
+  amplifiers,
   describeCapture,
   describeRange,
   describeWait,
@@ -59,10 +60,12 @@ import {
   withWait,
   withoutCapture,
   withoutEvent,
+  withoutModel,
   withoutStep,
   type Capture,
   type Event,
   type Expected,
+  type Models,
   type Signal,
   type Variant,
   type Step,
@@ -1348,6 +1351,20 @@ function ExpectedValues(props: {
  *
  * @relation(TST-011, TST-013, scope=function)
  */
+/** What a model says about amplifiers, which only the test file can change. */
+function Amplifiers(props: { models: Models; commit: (models: Models) => void }) {
+  const { models, commit } = props;
+  return amplifiers(models).map(([name, { signal, hi, lo, gain }]) => (
+    <p key={name} className="amplifier">
+      <strong>{name}</strong>: amplifier from {hi} to {lo}, {gain} times the signal{" "}
+      {signal}{" "}
+      <button type="button" onClick={() => commit(withoutModel(models, name))}>
+        Delete amplifier {name}
+      </button>
+    </p>
+  ));
+}
+
 function Simulated(props: {
   step: Step;
   signal: Signal;
@@ -1355,7 +1372,7 @@ function Simulated(props: {
 }) {
   const { step, signal, editStep } = props;
   const variants = Object.entries(step.variants ?? {});
-  const amplifies = Object.values(step.model ?? {}).some(({ type }) => type === "amplifier");
+  const amplifies = amplifiers(step.model ?? {}).length > 0;
   return (
     <>
       <h3>Device under test in a simulation</h3>
@@ -1373,7 +1390,6 @@ function Simulated(props: {
         />
         This step has a model, for all signals
       </label>
-      {amplifies && <small>It has an amplifier, which can only be changed in the test file.</small>}
       {step.model ? (
         <Entry
           label="Resistance here, empty if nothing is connected"
@@ -1393,6 +1409,13 @@ function Simulated(props: {
           Without a model, a simulation measures but does not evaluate the
           expected values.
         </p>
+      )}
+      <Amplifiers
+        models={step.model ?? {}}
+        commit={(model) => editStep((step) => ({ ...step, model }))}
+      />
+      {amplifies && (
+        <p className="note">Amplifiers are added and changed in the test file.</p>
       )}
       {/* Also without a model, which is an error that must be visible. */}
       {(step.model || variants.length > 0) && (
@@ -1444,6 +1467,10 @@ function Simulated(props: {
                     }),
                   )
                 }
+              />
+              <Amplifiers
+                models={model}
+                commit={(model) => editStep((step) => withVariant(step, name, { model }))}
               />
               <button
                 type="button"

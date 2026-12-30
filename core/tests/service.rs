@@ -3590,8 +3590,14 @@ fn example_of_the_amplifier_passes() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let lab = Lab::new(&std::fs::read_to_string(examples.join("generator.yaml")).unwrap());
     let test = examples.join("amplifier-test.yaml");
-    let output = lab.run(&["test", "run", test.to_str().unwrap()]);
+    let output = lab.run(&["--json", "test", "run", test.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["checks"][0]["highest"], 1.0, "{run}");
+    // Without the load that the setup states, the voltage is twice as high.
+    assert_eq!(run["variants"][1]["name"], "input not terminated");
+    let volt = run["variants"][1]["checks"][0]["highest"].as_f64().unwrap();
+    assert!((volt - 2.0).abs() < 1e-6, "{volt}");
 }
 
 /// The oscilloscope still waits for its trigger then.

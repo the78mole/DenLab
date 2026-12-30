@@ -114,7 +114,8 @@ makes one of a recording. A test opens as a test bench with a timeline:
 
 - The timeline shows [captures](#waveforms-and-captures) of an oscilloscope as
   green dots, and a double click on it shows what they expect. They and models of
-  an amplifier can only be added and changed in the file. The editor keeps them.
+  an amplifier can only be added and changed in the file. The editor shows and
+  keeps them, and can delete them.
 
   ![Capture of an oscilloscope in the editor](images/capture-in-test.png)
 
