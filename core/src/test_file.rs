@@ -774,9 +774,6 @@ impl Step {
     }
 }
 
-/// Number of divisions that a capture lasts.
-const DIVISIONS: f64 = 10.0;
-
 /// Time that an oscilloscope has to begin a capture and to answer, in seconds.
 const ANSWERING: f64 = 0.5;
 
@@ -817,7 +814,7 @@ impl Capture {
     /// Time in the step at which it is over at the latest.
     pub fn end(&self) -> f64 {
         let timeout = self.trigger.as_ref().map_or(0.0, |t| t.timeout.0);
-        self.at.0 + timeout + DIVISIONS * self.time_per_div.0
+        self.at.0 + timeout + capture::DIVISIONS * self.time_per_div.0
     }
 
     /// The oscilloscope that is connected to all channels, and the numbers that

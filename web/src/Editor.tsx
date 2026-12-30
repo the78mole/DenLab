@@ -1346,11 +1346,6 @@ function ExpectedValues(props: {
   );
 }
 
-/**
- * The device under test at a signal in a simulation, also with faults.
- *
- * @relation(TST-011, TST-013, scope=function)
- */
 /** What a model says about amplifiers, which only the test file can change. */
 function Amplifiers(props: { models: Models; commit: (models: Models) => void }) {
   const { models, commit } = props;
@@ -1365,6 +1360,11 @@ function Amplifiers(props: { models: Models; commit: (models: Models) => void })
   ));
 }
 
+/**
+ * The device under test at a signal in a simulation, also with faults.
+ *
+ * @relation(TST-011, TST-013, scope=function)
+ */
 function Simulated(props: {
   step: Step;
   signal: Signal;

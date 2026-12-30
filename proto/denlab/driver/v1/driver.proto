@@ -444,8 +444,8 @@ message OscilloscopeState {}
 
 // Captures all given channels at the same time (INS-025). The driver refuses
 // settings that the instrument does not have, instead of choosing others. It
-// may take the timeout of the trigger and 6 seconds more to answer. The service
-// does not send Read meanwhile.
+// may take the timeout of the trigger, 10 divisions and 6 seconds more to answer.
+// The service does not send Read meanwhile.
 //
 // An instrument with several functions is different (INS-030): while it waits for
 // the trigger, the service sends Read and all other requests, and the driver

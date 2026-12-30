@@ -53,6 +53,9 @@ pub(crate) fn default_timeout() -> f64 {
     DEFAULT_TIMEOUT
 }
 
+/// Number of divisions that a capture lasts.
+pub(crate) const DIVISIONS: f64 = 10.0;
+
 impl Capture {
     /// Says what no oscilloscope could do. The driver checks the rest.
     pub fn check(&self) -> Result<(), String> {
@@ -96,7 +99,7 @@ impl Capture {
     pub(crate) fn waits(&self) -> Duration {
         let seconds = self.trigger.map_or(0.0, |trigger| trigger.timeout_second);
         // At most an hour, so that no value is too large for a `Duration`.
-        let samples = (10.0 * self.second_per_div).min(3600.0);
+        let samples = (DIVISIONS * self.second_per_div).min(3600.0);
         Duration::from_secs_f64(seconds + samples)
     }
 }

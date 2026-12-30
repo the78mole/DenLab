@@ -2905,7 +2905,9 @@ impl Service {
             User::Client => instrument.capturing.lock().await,
             User::Test => timeout(CAPTURE_DELAY, instrument.capturing.lock())
                 .await
-                .map_err(|_| not_carried_out("the oscilloscope was busy"))?,
+                .map_err(|_| {
+                    not_carried_out("the oscilloscope was busy when the capture should begin")
+                })?,
         };
         self.may_change(output, user)?;
         if let Some(inputs) = inputs {

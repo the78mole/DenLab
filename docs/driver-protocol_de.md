@@ -60,7 +60,9 @@ Der Dienst hängt ein weiteres Argument an:
 
 Die Klasse `Oscilloscope` bekommt nur `Read`, das fragt, ob das Gerät noch
 antwortet, und `Capture`. Eine Aufnahme darf 6 Sekunden länger dauern als die
-Wartezeit auf den Trigger. Hängt ein Treiber während einer Aufnahme, fällt das erst
+Wartezeit auf den Trigger und 10 Skalenteile. Die Aufnahme eines Tests muss
+innerhalb von 0,2 Sekunden beginnen, `Read` sollte also deutlich schneller sein.
+Hängt ein Treiber während einer Aufnahme, fällt das erst
 danach auf. Ein Oszilloskop hat keinen Ausgang: Die Regeln zum
 Abschalten gelten nicht, und der Dienst startet `switch-off` nicht.
 

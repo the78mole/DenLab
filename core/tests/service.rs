@@ -3571,7 +3571,8 @@ fn test_captures_what_an_amplifier_does_with_a_signal() {
         std::thread::sleep(Duration::from_millis(500));
         let late = run(7);
         let problem = &late["checks"][0]["problem"];
-        assert_eq!(problem, "the oscilloscope was busy", "{late}");
+        let problem = problem.as_str().unwrap();
+        assert!(problem.contains("oscilloscope was busy"), "{late}");
         other.wait().unwrap();
 
         // During the test, nobody else can use it.
