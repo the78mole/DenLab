@@ -294,6 +294,7 @@ main > .warning {
 
 .lamps {
   display: flex;
+  flex-wrap: wrap;
   grid-row: 3;
   grid-column: 1 / -1;
   gap: 0.375rem;
@@ -718,13 +719,32 @@ main.bench > .react-flow {
   font-size: 0.875rem;
 }
 
-.case .field input {
+.case .field.mode {
+  grid-column: 1 / -1;
+}
+
+/* Two complete rows, so that the instrument does not become too high. */
+.case .field.mode[data-holds="current"] {
+  grid-column: 1;
+}
+
+.case .field.mode[data-holds="current"] + .field {
+  grid-column: 2 / -1;
+}
+
+.case .field.mode small:empty {
+  display: none;
+}
+
+.case .field input,
+.case .field.mode select {
   color: #ffffff;
   background: #232a29;
   border-color: #6f7a76;
 }
 
-.case .field[data-entered="true"] input {
+.case .field[data-entered="true"] input,
+.case .field[data-entered="true"] select {
   border-color: #ffa65c;
 }
 

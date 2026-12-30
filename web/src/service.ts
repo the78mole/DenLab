@@ -25,9 +25,18 @@ export interface SupplyState {
   signal: Signal | null;
   /** The current that a source measure unit is set to hold, instead of a voltage. Not
    * stated by an older service. */
-  held?: { ampere: number; highest_volt: number; lowest_volt: number } | null;
+  held?: Held | null;
   /** The value that the output does not hold has reached its limit. */
   at_limit?: boolean | null;
+}
+
+/** A set current with the voltages that the output does not leave for it, `Held` in
+ * `core/src/held.rs`. */
+export interface Held {
+  /** Positive if it flows out of `+`. */
+  ampere: number;
+  highest_volt: number;
+  lowest_volt: number;
 }
 
 export type Shape = "sine" | "square" | "triangle" | "ramp" | "samples" | "other";
@@ -110,6 +119,8 @@ export interface Instrument {
     no_external_voltage: boolean;
     unmeasured_volt: boolean;
     unmeasured_when_off: boolean;
+    /** The output can hold a set current. Not stated by an older service. */
+    holds_current?: boolean;
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
@@ -302,6 +313,10 @@ export function command(
   const path = `instruments/${encodeURIComponent(name)}/${action}`;
   return post<Instrument>(path, values);
 }
+
+/** Sets a current that a source measure unit holds. */
+export const hold = (name: string, held: Pick<Held, "ampere"> & Partial<Held>) =>
+  post<Instrument>(`instruments/${encodeURIComponent(name)}/hold`, held);
 
 /** Sets the signal of a function generator. */
 export const generate = (name: string, signal: Generate) =>

@@ -3016,7 +3016,7 @@ fn source_measure_unit_holds_a_current() {
     for part in [
         "holds 1 A between 0 V and 8 V",
         "the voltage has reached its limit",
-        "reaches 8 V if nothing is connected",
+        "If nothing is connected, the voltage reaches 8 V",
     ] {
         assert!(text.contains(part), "{text}");
     }
@@ -3229,6 +3229,10 @@ fn set_current_is_read_back() {
     );
     assert!(error.contains("1 A instead of 0.5 A"), "{error}");
     std::fs::remove_file(mock::fault(&lab.state(), "smu")).unwrap();
+    lab.ok(&["set", "smu", "--voltage", "1 V", "--current", "1 A"]);
+    lab.ok(&["on", "smu"]);
+    let error = lab.fails(4, &hold);
+    assert!(error.contains("must be off to change"), "{error}");
     lab.ok(&["record", "stop"]);
     let output = lab.run(&["record", "export", "--format", "json"]);
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -3237,7 +3241,7 @@ fn set_current_is_read_back() {
         .iter()
         .filter(|event| event["action"] == "hold")
         .collect();
-    assert_eq!(held.len(), 2, "{events:?}");
+    assert_eq!(held.len(), 3, "{events:?}");
     assert_eq!(
         held[0]["held"],
         json!({"ampere": 1.0, "highest_volt": 5.0, "lowest_volt": 0.0})
@@ -3246,6 +3250,7 @@ fn set_current_is_read_back() {
         (&held[0]["result"], &held[1]["result"]),
         (&json!("ok"), &json!("failed"))
     );
+    assert_ne!(held[2]["result"], "ok");
 }
 
 const BATTERIES: &str = "instruments:

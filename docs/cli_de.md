@@ -572,7 +572,7 @@ denlab hold smu --current "-500 mA"   # in + hinein: entlädt einen Akku
   ausgeschaltetem Ausgang.
 - Ein Strom in `+` hinein braucht eine `lowest_voltage`, siehe unten.
 - `denlab status` und die Weboberfläche zeigen, ob der Ausgang eine Grenze erreicht hat.
-  Tests können noch keine Sollströme verwenden, und die Weboberfläche zeigt sie nur an.
+  Tests können noch keine Sollströme verwenden.
 
 **Ein zu tief entladener Akku nimmt Schaden und kann später brennen.** Gib deshalb
 seine niedrigste Spannung `lowest_voltage` an, ohne Vorzeichen. DenLab
@@ -609,7 +609,7 @@ sicher ist:
 | `not_disconnected_when_off` | einzuschalten, obwohl der Ausgang ausgeschaltet nicht getrennt ist |
 | `discharge_without_own_protection` | eine Sollspannung unter `lowest_voltage` oder einen Sollstrom, der eine Quelle zu tief entladen könnte, obwohl bei einem Verbindungsverlust nichts das Entladen beendet |
 
-![Prüfplatz mit einer Source-Measure-Unit, die Leistung aus einem Akku aufnimmt](images/source-measure-unit.png)
+![Prüfplatz mit einer Source-Measure-Unit, die einen Akku mit einem Sollstrom entlädt](images/source-measure-unit.png)
 
 [`examples/smu.yaml`](../examples/smu.yaml) ist ein Aufbau zum Ausprobieren.
 

@@ -554,7 +554,7 @@ denlab hold smu --current "-500 mA"   # into +: discharges a battery
   output is off.
 - A current into `+` needs a `lowest_voltage`, see below.
 - `denlab status` and the web UI show whether the output has reached a limit. Tests cannot
-  use set currents yet, and the web UI only shows them.
+  use set currents yet.
 
 **A battery that is discharged too far is damaged and can catch fire later.** So
 state its `lowest_voltage`, without the sign. DenLab then
@@ -589,7 +589,7 @@ You can allow each of these with `allow` in the `limits`, if you know that it is
 | `not_disconnected_when_off` | switching on although the output is not disconnected while it is off |
 | `discharge_without_own_protection` | a set voltage below `lowest_voltage` or a set current that could discharge a source too far although nothing stops the discharge if the connection is lost |
 
-![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
+![Test bench with a source measure unit that discharges a battery with a set current](images/source-measure-unit.png)
 
 [`examples/smu.yaml`](../examples/smu.yaml) is a setup to try.
 

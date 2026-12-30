@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import { brief, show } from "./quantity";
 import { isUnit, type Instrument } from "./service";
-import { direction, heldText, limitLamp, limitsText, useSupply, type Output } from "./supply";
+import { direction, heldText, limitLamp, limitsText, useSupply, type Output, type Supply } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -22,7 +22,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   const { limits, state } = instrument;
   const title = useId();
   const supply = useSupply(instrument);
-  const { volt, ampere, busy, error, entered, valid } = supply;
+  const { busy, error, entered, valid } = supply;
 
   const lit = [state?.regulation, state?.tripped, direction(instrument), limitLamp(instrument)].filter((lamp) => !!lamp);
   const known = isUnit(instrument) ? [...LAMPS, ...OF_UNITS] : LAMPS;
@@ -64,31 +64,12 @@ export function Panel({ instrument }: { instrument: Instrument }) {
       <Messages instrument={instrument} />
 
       <form onSubmit={supply.set}>
-        <Field
-          label="Voltage"
-          unit="V"
-          entry={volt}
-          current={state?.set_volt}
-          invalid={supply.voltInvalid}
-          fixed={supply.voltFixed}
-          hint={supply.voltHint}
-          onChange={supply.enterVolt}
-        />
-        <Field
-          label="Current"
-          unit="A"
-          entry={ampere}
-          current={state?.set_ampere}
-          invalid={supply.ampereInvalid}
-          fixed={supply.ampereFixed}
-          hint={supply.ampereHint}
-          onChange={supply.enterAmpere}
-        />
+        {heldText(instrument) && <p className="limits">{heldText(instrument)}</p>}
+        <SetFields instrument={instrument} supply={supply} />
         <button disabled={busy || !entered || !state || !valid}>Set</button>
         <button type="button" disabled={!entered} onClick={supply.discard}>
           Discard
         </button>
-        {heldText(instrument) && <p className="limits">{heldText(instrument)}</p>}
         <p className="limits">Limits: {limitsText(limits)}</p>
       </form>
 
@@ -101,6 +82,46 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * What the output is to hold: a voltage with a limit for the current, or a current with
+ * limits for the voltage.
+ *
+ * @relation(INS-018, INS-023, SAF-027, scope=function)
+ */
+export function SetFields({ instrument, supply }: { instrument: Instrument; supply: Supply }) {
+  const isOn = !!instrument.state?.output_on;
+  return (
+    <>
+      {supply.canHold && (
+        <label
+          className="field mode"
+          data-holds={supply.holds ? "current" : "voltage"}
+          data-entered={supply.modeEntered}
+        >
+          Holds
+          <select
+            value={supply.holds ? "current" : "voltage"}
+            disabled={!instrument.state || isOn}
+            onChange={(event) => supply.chooseHolds(event.target.value === "current")}
+          >
+            <option value="voltage">Voltage</option>
+            <option value="current">Current</option>
+          </select>
+          <small>{isOn ? "Only while off" : ""}</small>
+        </label>
+      )}
+      {!supply.holds && <Field label="Voltage" unit="V" {...supply.volt} />}
+      <Field label="Current" unit="A" {...supply.ampere} />
+      {supply.holds && (
+        <>
+          <Field label="Highest voltage" unit="V" {...supply.highest} />
+          <Field label="Lowest voltage" unit="V" {...supply.lowest} />
+        </>
+      )}
+    </>
   );
 }
 

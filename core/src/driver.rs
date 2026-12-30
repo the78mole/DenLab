@@ -1371,6 +1371,62 @@ mod tests {
         }
     }
 
+    /// Instrument that goes on holding a current whatever is set.
+    struct Stuck;
+
+    impl PowerSupply for Stuck {
+        const RESOLUTION: (f64, f64) = (0.0, 0.0);
+        const HOLDS_CURRENT: bool = true;
+
+        fn connect(_config: &Config) -> Outcome<(Self, pb::Connected)> {
+            Ok((Self, pb::Connected::default()))
+        }
+        fn read(&mut self) -> Outcome<pb::PowerSupplyState> {
+            Ok(pb::PowerSupplyState {
+                set_volt: 1.0,
+                set_ampere: 1.0,
+                held: Some(pb::HeldCurrent::default()),
+                ..Default::default()
+            })
+        }
+        fn set(&mut self, _volt: Option<f64>, _ampere: Option<f64>) -> Outcome<()> {
+            Ok(())
+        }
+        fn set_protection(
+            &mut self,
+            _volt: Option<f64>,
+            _ampere: Option<f64>,
+            _watt: Option<f64>,
+        ) -> Outcome<()> {
+            Ok(())
+        }
+        fn switch(&mut self, _on: bool) -> Outcome<()> {
+            Ok(())
+        }
+        fn release(&mut self) -> Outcome<()> {
+            Ok(())
+        }
+    }
+
+    /// @relation(INS-016, INS-023, scope=function)
+    #[test]
+    fn set_voltage_fails_if_the_output_still_holds_a_current() {
+        let mut device = Single {
+            device: Stuck,
+            unswitchable: false,
+        };
+        let voltage = pb::Set {
+            volt: Some(1.0),
+            ampere: Some(1.0),
+            ..Default::default()
+        };
+        let failure = carry_out(&mut device, Request::Set(voltage)).unwrap_err();
+        assert!(
+            format!("{failure:?}").contains("still holds a current"),
+            "{failure:?}"
+        );
+    }
+
     /// Some instruments cannot set exactly 0 V.
     ///
     /// @relation(SAF-027, scope=function)
