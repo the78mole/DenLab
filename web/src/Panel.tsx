@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import { brief, show } from "./quantity";
 import { isUnit, type Instrument } from "./service";
-import { direction, limitsText, useNotes, useSupply, type Output } from "./supply";
+import { direction, limitsText, useSupply, type Output } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -148,7 +148,7 @@ export function Messages({ instrument }: { instrument: Instrument }) {
 
 export function Notes({ instrument }: { instrument: Instrument }) {
   // Shown before the output is switched on.
-  return useNotes(instrument).map((note) => (
+  return instrument.notes.map((note) => (
     <p className="note" key={note}>
       {note}
     </p>

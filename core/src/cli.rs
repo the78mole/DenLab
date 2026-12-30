@@ -1186,8 +1186,8 @@ fn print_limits(view: &InstrumentView) {
             None => println!("  Load:     not stated, all voltages are those without a load"),
         }
     }
-    let ratings = view.ratings.as_ref().map(ToString::to_string);
-    if let Some(ratings) = ratings.filter(|ratings| ratings != "unknown") {
+    let ratings = view.ratings.as_ref();
+    if let Some(ratings) = ratings.filter(|ratings| !ratings.is_unknown()) {
         println!("  Ratings:  {ratings}");
     }
     if let Some(watt) = view.total_watt {
@@ -1196,23 +1196,9 @@ fn print_limits(view: &InstrumentView) {
             Watt(watt)
         );
     }
-    if let Some(note) = view.note_when_off() {
-        println!("  Note:     the output {note}");
-    }
-    // @relation(SAF-026, scope=line)
-    let ratings = view.ratings.as_ref();
-    if ratings.is_some_and(|r| r.no_external_voltage) {
-        let measured = match ratings.is_some_and(|r| !r.sees_external_voltage()) {
-            true => ". The instrument does not measure it, so check this yourself",
-            false => "",
-        };
-        println!(
-            "  Note:     the output must not be switched on while a voltage from outside \
-             is applied to it{measured}"
-        );
-    }
-    if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
-        println!("  Note:     the output stays on if the connection is lost");
+    // @relation(SAF-015, SAF-026, scope=line)
+    for note in &view.notes {
+        println!("  Note:     {note}");
     }
 }
 

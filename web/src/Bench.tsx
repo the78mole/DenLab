@@ -39,7 +39,7 @@ import { show } from "./quantity";
 import { hasOutput, type Instrument, type Setup } from "./service";
 import { describe, describeBriefly, useGenerator } from "./signal";
 import { Curve, SignalFields } from "./SignalPanel";
-import { direction, useNotes, useSupply, type Output } from "./supply";
+import { direction, useSupply, type Output } from "./supply";
 
 type DeviceNode = Node<
   {
@@ -372,7 +372,7 @@ function OutputDevice(props: {
   const { data, output, jacks } = props;
   const { instrument, open, choose } = data;
   const { name, info, state } = instrument;
-  const notes = useNotes(instrument);
+  const { notes } = instrument;
   const [display, form] = props.children;
   const messages = [
     output.error,

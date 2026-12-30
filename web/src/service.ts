@@ -107,6 +107,8 @@ export interface Instrument {
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
   warnings: string[];
+  /** What the user must know, but which is always so. */
+  notes: string[];
 }
 
 /** A power supply that can also have a negative voltage or absorb power. */

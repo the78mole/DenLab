@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import { brief, parse } from "./quantity";
-import { command as toService, isSupply, isUnit, type Instrument } from "./service";
+import { command as toService, isUnit, type Instrument } from "./service";
 
 /** @relation(SAF-025, scope=function) */
 export const limitsText = (limits: Instrument["limits"]) => {
@@ -34,32 +34,6 @@ export const direction = (instrument: Instrument) => {
   if (!isUnit(instrument) || !watt) return null;
   return watt > 0 ? "Delivers" : "Absorbs";
 };
-
-const WHEN_OFF = {
-  unknown: "The output may not be disconnected while it is off.",
-  zero_volt: "The output holds 0 V while it is off, which short-circuits a connected battery.",
-  other: "The output is not disconnected while it is off.",
-};
-
-/**
- * What the user must know about the output, besides the warnings.
- *
- * @relation(SAF-015, SAF-026, scope=function)
- */
-export function useNotes(instrument: Instrument): string[] {
-  // The editor does not operate an instrument.
-  if (useContext(CommandContext) !== toService) return [];
-  const { info, ratings } = instrument;
-  const whenOff = ratings?.when_off ?? "unknown";
-  return [
-    info?.output_stays_on && "The output stays on if the connection is lost.",
-    isSupply(instrument) && !ratings?.unswitchable && whenOff !== "disconnected" && WHEN_OFF[whenOff],
-    ratings?.no_external_voltage &&
-      `Do not switch on while a voltage from outside is applied.${
-        ratings.unmeasured_volt || ratings.unmeasured_when_off ? " The instrument does not measure it." : ""
-      }`,
-  ].filter((note) => !!note) as string[];
-}
 
 /** What the user has entered but not set yet. `null`: nothing. */
 interface Draft {

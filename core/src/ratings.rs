@@ -212,11 +212,45 @@ impl TryFrom<pb::Ratings> for Ratings {
 
 impl Ratings {
     /// Whether the instrument measures a voltage from outside while the output is
-    /// switched off.
+    /// switched off. One that holds 0 V only measures these.
     ///
     /// @relation(SAF-026, scope=function)
     pub fn sees_external_voltage(&self) -> bool {
-        !self.unmeasured_volt && !self.unmeasured_when_off
+        !self.unmeasured_volt && !self.unmeasured_when_off && self.when_off != WhenOff::ZeroVolt
+    }
+
+    /// Whether nothing is known that a user could read.
+    pub fn is_unknown(&self) -> bool {
+        self.signals.is_none() && self.known().is_empty()
+    }
+
+    /// What is known, each as a text.
+    fn known(&self) -> Vec<String> {
+        let voltage = match (self.min_volt, self.max_volt) {
+            _ if !self.volts.is_empty() => Some(self.voltages()),
+            (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
+            (Some(min), None) => Some(format!("from {}", Volt(min))),
+            (None, Some(max)) => Some(format!("up to {}", Volt(max))),
+            (None, None) => None,
+        };
+        let or_unknown = |value: Option<String>, what, fixed| match fixed {
+            true => Some(format!(
+                "{} (fixed)",
+                value.unwrap_or(format!("{what} unknown"))
+            )),
+            false => value,
+        };
+        let voltage = or_unknown(voltage, "voltage", self.fixed_volt);
+        let current = self.max_ampere.map(|max| Ampere(max).to_string());
+        let current = or_unknown(current, "current", self.fixed_ampere);
+        let power = self.max_watt.map(|max| Watt(max).to_string());
+        let absorbed = [
+            self.max_ampere_in
+                .map(|max| format!("{} into +", Ampere(max))),
+            self.max_watt_in.map(|max| format!("absorbs {}", Watt(max))),
+        ];
+        let known = [voltage, current, power].into_iter().chain(absorbed);
+        known.flatten().collect()
     }
 
     /// Ratings of an instrument that has stated these. What it did not state is
@@ -435,31 +469,7 @@ impl fmt::Display for Ratings {
         if let Some(signals) = &self.signals {
             return signals.fmt(f);
         }
-        let voltage = match (self.min_volt, self.max_volt) {
-            _ if !self.volts.is_empty() => Some(self.voltages()),
-            (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
-            (Some(min), None) => Some(format!("from {}", Volt(min))),
-            (None, Some(max)) => Some(format!("up to {}", Volt(max))),
-            (None, None) => None,
-        };
-        let or_unknown = |value: Option<String>, what, fixed| match fixed {
-            true => Some(format!(
-                "{} (fixed)",
-                value.unwrap_or(format!("{what} unknown"))
-            )),
-            false => value,
-        };
-        let voltage = or_unknown(voltage, "voltage", self.fixed_volt);
-        let current = self.max_ampere.map(|max| Ampere(max).to_string());
-        let current = or_unknown(current, "current", self.fixed_ampere);
-        let power = self.max_watt.map(|max| Watt(max).to_string());
-        let absorbed = [
-            self.max_ampere_in
-                .map(|max| format!("{} into +", Ampere(max))),
-            self.max_watt_in.map(|max| format!("absorbs {}", Watt(max))),
-        ];
-        let known = [voltage, current, power].into_iter().chain(absorbed);
-        let known: Vec<_> = known.flatten().collect();
+        let known = self.known();
         match known.is_empty() {
             true => f.write_str("unknown"),
             false => f.write_str(&known.join(", ")),

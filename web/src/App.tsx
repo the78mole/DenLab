@@ -127,9 +127,11 @@ function AllOff({ someOn }: { someOn: boolean }) {
   useEffect(() => {
     if (someOn) setMessage((now) => (now?.startsWith(DONE) || now?.startsWith(OTHERS) ? null : now));
   }, [someOn]);
+  // It would become wrong unnoticed, for example if the connection is lost. What the
+  // outputs do while they are off stays.
   useEffect(() => {
-    if (message !== DONE) return;
-    const timer = setTimeout(() => setMessage(null), 5000);
+    if (!message?.startsWith(DONE)) return;
+    const timer = setTimeout(() => setMessage(message.slice(DONE.length).trim() || null), 5000);
     return () => clearTimeout(timer);
   }, [message]);
   async function off() {

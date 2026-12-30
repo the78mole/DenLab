@@ -5,6 +5,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -59,29 +60,10 @@ function supply(
     ratings: null,
     state: state && { ...STATE, ...state },
     warnings: [],
+    notes: [],
     ...rest,
   };
 }
-
-const UNRATED: NonNullable<Instrument["ratings"]> = {
-  min_volt: null,
-  max_volt: null,
-  max_ampere: null,
-  max_watt: null,
-  max_ampere_in: null,
-  max_watt_in: null,
-  limits_power: false,
-  volts: [],
-  fixed_volt: false,
-  fixed_ampere: false,
-  unswitchable: false,
-  switched_with: [],
-  signals: null,
-  when_off: "disconnected",
-  no_external_voltage: false,
-  unmeasured_volt: false,
-  unmeasured_when_off: false,
-};
 
 /** Requests to change something, and what the service answers to them. */
 let requests: [string, unknown][];
@@ -230,16 +212,9 @@ test("set values are sent and the output is switched", async () => {
 /** @relation(SAF-026, scope=function) */
 test("shows what an output does while it is off", async () => {
   render(<App />);
-  const text = /not be disconnected while it is off/;
-  send(supply());
-  screen.getByText(text);
-  send(supply({}, { ratings: { ...UNRATED, when_off: "zero_volt", no_external_voltage: true } }));
-  screen.getByText(/holds 0 V while it is off/);
-  screen.getByText("Do not switch on while a voltage from outside is applied.");
-  send(supply({}, { ratings: { ...UNRATED, no_external_voltage: true, unmeasured_when_off: true } }));
-  screen.getByText(/from outside is applied. The instrument does not measure it/);
-  send(supply({}, { ratings: UNRATED }));
-  expect(screen.queryByText(text)).toBeNull();
+  const note = "The output holds 0 V while it is off.";
+  send(supply({}, { notes: [note] }));
+  screen.getByText(note);
   const detail = "holds 0 V while it is off";
   answer = () =>
     Response.json({
@@ -248,8 +223,11 @@ test("shows what an output does while it is off", async () => {
       not_disconnected: [{ name: "supply", detail }],
     });
   await click("All Outputs Off");
-  screen.getByText(/supply holds 0 V while it is off\./);
-});
+  const status = screen.getByText(/supply holds 0 V while it is off\./);
+  expect(status.textContent).toContain("All outputs are off.");
+  // Only that is no longer certain after some time.
+  await waitFor(() => expect(status.textContent).toBe("supply holds 0 V while it is off."), { timeout: 6000 });
+}, 10000);
 
 /** @relation(INS-022, SAF-025, scope=function) */
 test("a source measure unit has negative voltages and shows its direction", async () => {
@@ -316,8 +294,7 @@ test("shows before switching on that the output stays on", () => {
   send(supply());
   const note = /stays on if the connection/;
   expect(screen.queryByText(note)).toBeNull();
-  const info = { ...supply().info!, output_stays_on: true };
-  send(supply({ output_on: false }, { info }));
+  send(supply({ output_on: false }, { notes: ["The output stays on if the connection is lost."] }));
   screen.getByText(note);
 });
 
@@ -465,9 +442,9 @@ test("a device on the bench shows that its output stays on", async () => {
   withLayout();
   setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
-  const info = { ...supply().info!, output_stays_on: true };
+  const notes = ["The output stays on if the connection is lost."];
   // Also next to another message.
-  send(supply({}, { info, warnings: ["15 V is above the limit"] }));
+  send(supply({}, { notes, warnings: ["15 V is above the limit"] }));
   await screen.findByText("The output stays on if the connection is lost.");
   screen.getByText("15 V is above the limit");
 });

@@ -2771,7 +2771,7 @@ fn what_an_output_does_while_it_is_off_is_shown() {
   short:
     class: SourceMeasureUnit
     driver: simulated
-    simulation: {load: 2 Ohm, source: 12 V, ratings: {when_off: zero_volt}}
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {when_off: zero_volt, no_external_voltage: true}}
   free:
     class: PowerSupply
     driver: simulated
@@ -2788,6 +2788,12 @@ fn what_an_output_does_while_it_is_off_is_shown() {
       outputs:
         a: {ratings: {switched_with: [b]}}
         b: {load: 2 Ohm, source: 12 V, ratings: {switched_with: [a], no_external_voltage: true}}
+  unnamed:
+    class: PowerSupply
+    driver: simulated
+    outputs: {a: {}}
+    simulation:
+      outputs: {a: {}, b: {ratings: {when_off: zero_volt, no_external_voltage: true}}}
 ",
     );
     let status = |name: &str| String::from_utf8(lab.run(&["status", name]).stdout).unwrap();
@@ -2816,6 +2822,8 @@ fn what_an_output_does_while_it_is_off_is_shown() {
     let state = lab.ok(&["measure", "short"])["state"].take();
     assert_eq!(state["ampere"], -6.0);
     assert!(status("short").contains("holds 0 V while it is off"));
+    // It cannot see the battery then.
+    assert!(status("short").contains("check this yourself"));
     let results = lab.ok(&["all-off"]);
     let named = &results["not_disconnected"];
     let names: Vec<_> = named
@@ -2824,7 +2832,7 @@ fn what_an_output_does_while_it_is_off_is_shown() {
         .iter()
         .map(|n| &n["name"])
         .collect();
-    assert_eq!(names, ["free", "short"], "{results}");
+    assert_eq!(names, ["free", "short", "unnamed.b"], "{results}");
 }
 
 const GENERATORS: &str = "instruments:

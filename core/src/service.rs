@@ -144,6 +144,12 @@ pub struct InstrumentView {
     /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
+    /// What the user must know, but which is always so. For the command line and
+    /// the web UI, so that both say the same.
+    ///
+    /// @relation(SAF-015, SAF-026, scope=line)
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// One output, or a list if the instrument has several ones.
@@ -663,16 +669,37 @@ pub struct NotDisconnected {
     pub detail: String,
 }
 
+/// What the user must know about an output of a power supply while it is off.
+///
+/// @relation(SAF-026, scope=function)
+fn note_when_off(ratings: Option<&Ratings>) -> Option<&'static str> {
+    if ratings.is_some_and(|ratings| ratings.unswitchable) {
+        return None;
+    }
+    ratings.map_or(WhenOff::Unknown, |r| r.when_off).note()
+}
+
 impl InstrumentView {
-    /// What the user must know about this output while it is off.
-    ///
-    /// @relation(SAF-026, scope=function)
-    pub fn note_when_off(&self) -> Option<&'static str> {
+    fn all_notes(&self) -> Vec<String> {
         let ratings = self.ratings.as_ref();
-        if !self.class.is_a(Class::PowerSupply) || ratings.is_some_and(|r| r.unswitchable) {
-            return None;
+        let mut notes = Vec::new();
+        if self.info.as_ref().is_some_and(|info| info.output_stays_on) {
+            notes.push("The output stays on if the connection is lost.".into());
         }
-        ratings.map_or(WhenOff::Unknown, |r| r.when_off).note()
+        if self.class.is_a(Class::PowerSupply) {
+            let note = note_when_off(ratings);
+            notes.extend(note.map(|note| format!("The output {note}.")));
+        }
+        if let Some(ratings) = ratings.filter(|ratings| ratings.no_external_voltage) {
+            let measured = match ratings.sees_external_voltage() {
+                true => "",
+                false => " The instrument does not measure it, so check this yourself.",
+            };
+            notes.push(format!(
+                "Do not switch on while a voltage from outside is applied to the output.{measured}"
+            ));
+        }
+        notes
     }
 }
 
@@ -712,7 +739,9 @@ struct Output {
 
 impl Output {
     fn view(&self) -> InstrumentView {
-        self.view.lock().unwrap().clone()
+        let mut view = self.view.lock().unwrap().clone();
+        view.notes = view.all_notes();
+        view
     }
 
     /// Keeps a measurement and its warnings, and says whether it is a new one.
@@ -1422,6 +1451,33 @@ impl Instrument {
         }
     }
 
+    /// Outputs of power supplies that are perhaps not disconnected while they are
+    /// off, also those that the setup does not name: they are switched off too.
+    ///
+    /// @relation(SAF-026, scope=function)
+    fn not_disconnected(&self) -> Vec<NotDisconnected> {
+        let supplies = self.outputs.iter();
+        let supplies = supplies.filter(|own| own.class.is_a(Class::PowerSupply));
+        let mut all: BTreeMap<_, _> = supplies
+            .map(|own| (own.output.clone(), own.view().ratings))
+            .collect();
+        let is_named = |name: &String| self.outputs.iter().any(|own| own.output == *name);
+        let is_generator = |ratings: &Option<Ratings>| {
+            let mut classes = self.outputs.iter().map(|own| own.class);
+            ratings.as_ref().is_some_and(|r| r.signals.is_some())
+                || (!self.has_functions() && classes.all(|c| c == Class::FunctionGenerator))
+        };
+        let ratings = self.ratings.lock().unwrap().clone().into_iter();
+        all.extend(ratings.filter(|(name, own)| !is_named(name) && !is_generator(own)));
+        let note = |(name, ratings): (String, Option<Ratings>)| {
+            Some(NotDisconnected {
+                detail: note_when_off(ratings.as_ref())?.into(),
+                name: self.address(&name),
+            })
+        };
+        all.into_iter().filter_map(note).collect()
+    }
+
     fn greeting(&self) -> Option<Greeting> {
         self.greeting.lock().unwrap().clone()
     }
@@ -1717,6 +1773,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             total_watt: None,
             state: None,
             warnings: Vec::new(),
+            notes: Vec::new(),
         }),
         others: Mutex::default(),
         switched_off: AtomicU64::new(0),
@@ -2460,13 +2517,8 @@ impl Service {
             let names = instrument.unswitchable().into_iter();
             names.map(|name| instrument.address(&name))
         });
-        let outputs = self.instruments.values().flat_map(|own| &own.outputs);
-        let not_disconnected = outputs.filter_map(|output| {
-            Some(NotDisconnected {
-                detail: output.view().note_when_off()?.into(),
-                name: output.name.clone(),
-            })
-        });
+        let instruments = self.instruments.values();
+        let not_disconnected = instruments.flat_map(|own| own.not_disconnected());
         OffResults {
             outputs: results,
             not_switchable: not_switchable.collect(),

@@ -127,7 +127,7 @@ impl Output {
     /// `source`. Trips OVP, OCP and OPP.
     fn measure(&mut self, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
         if !self.output_on {
-            // The output is disconnected.
+            // What it measures then depends on the instrument.
             return (0.0, 0.0, false);
         }
         let wanted = ohm.map_or(0.0, |ohm| (self.set_volt - source) / ohm);
@@ -288,10 +288,14 @@ impl Channel {
                 output.trip(signal);
                 (f64::NAN, f64::NAN, false)
             }
-            None => match output.measure(self.load, self.source) {
-                _ if !output.output_on => self.measure_off(),
-                on => on,
-            },
+            None => {
+                // A protection may switch it off now.
+                let on = output.measure(self.load, self.source);
+                match output.output_on {
+                    true => on,
+                    false => self.measure_off(),
+                }
+            }
         };
         if output != before {
             output.store(&self.path).map_err(Failure::Lost)?;
