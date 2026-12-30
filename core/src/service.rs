@@ -15,14 +15,14 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
-use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
 use crate::capture::{Capture, Waveforms};
 use crate::driver;
+use crate::messages::{Messages, Sent};
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
 use crate::ratings::{above, same, InstrumentRatings, Ratings};
@@ -1345,8 +1345,7 @@ fn log(name: &str, message: &str) {
 pub struct Service {
     pub setup: SetupFile,
     pub state_dir: PathBuf,
-    endpoint: String,
-    sender: RouterSendHalf,
+    messages: Messages,
     /// Who waits for which answer of which driver. Messages that nobody waits
     /// for, for example from an unknown driver, are dropped.
     waiting: Mutex<HashMap<(String, u64), oneshot::Sender<pb::ToService>>>,
@@ -1444,10 +1443,7 @@ impl Service {
         setup: SetupFile,
         state_dir: PathBuf,
     ) -> std::result::Result<Arc<Self>, Box<dyn std::error::Error>> {
-        let mut socket = RouterSocket::new();
-        // Only this computer (SAF-020).
-        let endpoint = socket.bind("tcp://127.0.0.1:0").await?.to_string();
-        let (sender, receiver) = socket.split();
+        let (messages, incoming) = Messages::bind().await?;
         let clock = Clock::new()?;
         let recorder = Arc::new(Recorder::new(&state_dir, clock));
         let instruments = setup
@@ -1482,8 +1478,7 @@ impl Service {
         let service = Arc::new(Self {
             setup,
             state_dir,
-            endpoint,
-            sender,
+            messages,
             waiting: Mutex::default(),
             next_id: AtomicU64::new(1),
             clock,
@@ -1492,22 +1487,16 @@ impl Service {
             recorder,
             player: Player::default(),
         });
-        tokio::spawn(service.clone().receive(receiver));
+        tokio::spawn(service.clone().receive(incoming));
         for instrument in service.instruments.values() {
             tokio::spawn(service.clone().supervise(instrument.clone()));
         }
         Ok(service)
     }
 
-    async fn receive(self: Arc<Self>, mut receiver: RouterRecvHalf) {
-        loop {
-            let frames = match receiver.recv().await {
-                Ok(frames) => frames.into_vec(),
-                Err(error) => {
-                    log("service", &format!("receiver ended: {error}"));
-                    return;
-                }
-            };
+    async fn receive(self: Arc<Self>, mut incoming: mpsc::Receiver<ZmqMessage>) {
+        while let Some(message) = incoming.recv().await {
+            let frames = message.into_vec();
             let [token, message, ..] = &frames[..] else {
                 continue;
             };
@@ -1528,9 +1517,7 @@ impl Service {
         }
     }
 
-    /// Sends without waiting in the library: while its `send` waits for a full
-    /// queue, it holds a lock that other drivers may need too. So it is only
-    /// polled once and tried again later. A cancelled `send` has sent nothing.
+    /// Tries again for a short time if the queue to the driver is full.
     async fn send(&self, token: &str, id: u64, body: Request) -> std::result::Result<(), String> {
         let deadline = Instant::now() + SEND_TIMEOUT;
         loop {
@@ -1541,11 +1528,11 @@ impl Service {
             };
             let mut frames = ZmqMessage::from(token.as_bytes().to_vec());
             frames.push_back(message.encode_to_vec().into());
-            let mut sender = self.sender.clone();
-            tokio::select! {
-                biased;
-                result = sender.send(frames) => return result.map_err(|e| e.to_string()),
-                _ = std::future::ready(()) => {}
+            match timeout(SEND_TIMEOUT, self.messages.send(frames)).await {
+                Ok(Ok(Sent::Yes)) => return Ok(()),
+                Ok(Ok(Sent::QueueFull)) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) => return Err("the message cannot be sent".into()),
             }
             if Instant::now() > deadline {
                 return Err("the driver does not read its messages".into());
@@ -1709,7 +1696,7 @@ impl Service {
                 .command(instrument, "run")
                 .and_then(|mut command| {
                     command
-                        .env(driver::ENDPOINT, &self.endpoint)
+                        .env(driver::ENDPOINT, &self.messages.endpoint)
                         .env(driver::TOKEN, &token)
                         .spawn()
                 })
