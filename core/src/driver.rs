@@ -20,6 +20,7 @@ use zeromq::util::PeerIdentity;
 use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend};
 
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
+use crate::service::AROUND_ZERO;
 use crate::setup::{Class, Connection, Simulation};
 use crate::signal::Signal;
 
@@ -86,6 +87,7 @@ pub struct Values {
 }
 
 const NO_LOWEST_VOLTAGE: &str = "the driver does not set the protection for the lowest voltage";
+const NO_SET_CURRENT: &str = "the driver cannot hold a set current";
 const NOT_SIMULATED: &str = "the instrument is not simulated";
 const NO_NEGATIVE_PROTECTION: &str =
     "the driver does not set the protections for negative voltages and the current into +";
@@ -110,6 +112,8 @@ pub trait PowerSupply: Sized + Send + 'static {
     const RESOLUTION: (f64, f64);
     /// Whether `check` is implemented. That is recommended (INS-013).
     const CHECKS_VALUES: bool = false;
+    /// Whether `hold` is implemented. Then the ratings can state `holds_current`.
+    const HOLDS_CURRENT: bool = false;
 
     /// Says why the instrument would not accept set values. This works without
     /// the instrument, so it has no access to one.
@@ -152,6 +156,13 @@ pub trait PowerSupply: Sized + Send + 'static {
     fn set_lowest_voltage(&mut self, _volt: f64) -> Outcome<()> {
         Err(Failure::Refused(NO_LOWEST_VOLTAGE.into()))
     }
+    /// From now on, the output holds a current. `set` ends that. The service only asks
+    /// for this if the ratings state `holds_current`.
+    ///
+    /// @relation(INS-023, SAF-027, scope=function)
+    fn hold(&mut self, _held: &pb::HeldCurrent) -> Outcome<()> {
+        Err(Failure::Refused(NO_SET_CURRENT.into()))
+    }
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
     /// Resistance at the output from now on, only for simulated instruments.
@@ -166,6 +177,8 @@ pub trait PowerSupply: Sized + Send + 'static {
 pub trait PowerSupplies: Sized + Send + 'static {
     /// Whether `check` is implemented. That is recommended (INS-013).
     const CHECKS_VALUES: bool = false;
+    /// Whether `hold` is implemented. Then the ratings can state `holds_current`.
+    const HOLDS_CURRENT: bool = false;
     /// Whether the driver notices that outputs are coupled in series, in parallel
     /// or by tracking. If it does, `read` states them in `coupled_with`. If it
     /// does not, DenLab shows a warning.
@@ -232,6 +245,13 @@ pub trait PowerSupplies: Sized + Send + 'static {
     fn set_lowest_voltage(&mut self, _output: &str, _volt: f64) -> Outcome<()> {
         Err(Failure::Refused(NO_LOWEST_VOLTAGE.into()))
     }
+    /// From now on, the output holds a current. `set` ends that. The service only asks
+    /// for this if the ratings state `holds_current`.
+    ///
+    /// @relation(INS-023, SAF-027, scope=function)
+    fn hold(&mut self, _output: &str, _held: &pb::HeldCurrent) -> Outcome<()> {
+        Err(Failure::Refused(NO_SET_CURRENT.into()))
+    }
     /// Switches an output, and with it those that only switch together with it.
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
     /// Switches off all outputs that can be switched, also those that the setup
@@ -264,6 +284,7 @@ struct Single<T> {
 
 impl<T: PowerSupply> PowerSupplies for Single<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const HOLDS_CURRENT: bool = T::HOLDS_CURRENT;
 
     fn check(config: &Config, values: Values) -> Result<(), String> {
         T::check(config, values)
@@ -310,6 +331,9 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
     }
     fn set_lowest_voltage(&mut self, _output: &str, volt: f64) -> Outcome<()> {
         self.device.set_lowest_voltage(volt)
+    }
+    fn hold(&mut self, _output: &str, held: &pb::HeldCurrent) -> Outcome<()> {
+        self.device.hold(held)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
         self.device.switch(on)
@@ -575,6 +599,61 @@ fn compare<T: PowerSupplies>(
     Ok(())
 }
 
+/// Compares a set current with the one read back from the instrument.
+///
+/// @relation(INS-016, SAF-027, scope=function)
+fn compare_held<T: PowerSupplies>(
+    device: &T,
+    states: &[pb::PowerSupplyState],
+    output: &str,
+    wanted: &pb::HeldCurrent,
+) -> Outcome<()> {
+    let state = states.iter().find(|state| state.output == output);
+    let actual = state.and_then(|state| state.held.as_ref());
+    let actual =
+        actual.ok_or_else(|| Failure::Refused("the output is not set to hold a current".into()))?;
+    let (volt, ampere) = device.resolution(output);
+    // Some instruments cannot set exactly 0 V. The service checks what they report.
+    let is_near = wanted.lowest_volt == 0.0 && (-AROUND_ZERO..=0.0).contains(&actual.lowest_volt);
+    let lowest = if is_near { 0.0 } else { actual.lowest_volt };
+    for (wanted, actual, resolution, unit) in [
+        (wanted.ampere, actual.ampere, ampere, "A"),
+        (wanted.highest_volt, actual.highest_volt, volt, "V"),
+        (wanted.lowest_volt, lowest, volt, "V"),
+    ] {
+        if actual.is_nan() || (wanted - actual).abs() > resolution * 0.51 {
+            return Err(Failure::Refused(format!(
+                "the instrument is set to {actual} {unit} instead of {wanted} {unit}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn holds_current(states: &[pb::PowerSupplyState], output: &str) -> bool {
+    let state = states.iter().find(|state| state.output == output);
+    state.is_some_and(|state| state.held.is_some())
+}
+
+/// Refuses to change between a set voltage and a set current while the output is on.
+///
+/// @relation(INS-023, scope=function)
+fn same_mode_or_off(
+    states: &[pb::PowerSupplyState],
+    output: &str,
+    holds_current: bool,
+) -> Outcome<()> {
+    let state = states.iter().find(|state| state.output == output);
+    match state {
+        Some(state) if state.output_on && state.held.is_some() != holds_current => {
+            Err(Failure::Refused(
+                "the output must be off to change between a set voltage and a set current".into(),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Compares a signal with the one read back from the instrument.
 ///
 /// @relation(INS-016, INS-031, scope=function)
@@ -632,8 +711,21 @@ fn carry_out<T: PowerSupplies>(
             if T::COUPLING == pb::Coupling::Detected {
                 uncoupled(&device.read()?, &set.output)?;
             }
+            if let Some(held) = &set.held {
+                same_mode_or_off(&device.read()?, &set.output, true)?;
+                device.hold(&set.output, held)?;
+                let states = device.read()?;
+                compare_held(device, &states, &set.output, held)?;
+                return Ok(states);
+            }
+            if T::HOLDS_CURRENT {
+                same_mode_or_off(&device.read()?, &set.output, false)?;
+            }
             device.set(&set.output, set.volt, set.ampere)?;
             let states = device.read()?;
+            if holds_current(&states, &set.output) {
+                return Err(Failure::Refused("the output still holds a current".into()));
+            }
             compare(device, &states, &set.output, set.volt, set.ampere)?;
             return Ok(states);
         }
@@ -671,6 +763,16 @@ fn carry_out<T: PowerSupplies>(
                 uncoupled(&states, &on.output)?;
                 let (volt, ampere) = (Some(on.set_volt), Some(on.set_ampere));
                 compare(device, &states, &on.output, volt, ampere)?;
+                match &on.held {
+                    Some(held) => compare_held(device, &states, &on.output, held)?,
+                    // Whatever the driver says about its set values.
+                    None if holds_current(&states, &on.output) => {
+                        return Err(Failure::Refused(
+                            "the output is set to hold a current".into(),
+                        ))
+                    }
+                    None => {}
+                }
                 if let Some(signal) = &on.signal {
                     compare_signal(device, &states, &on.output, signal)?;
                 }
@@ -1213,6 +1315,88 @@ mod tests {
         assert!(on(4.0).is_err());
         let states = on(5.0).unwrap();
         assert!(states.iter().all(|state| state.output_on));
+    }
+
+    /// @relation(INS-023, SAF-027, scope=function)
+    #[test]
+    fn mode_does_not_change_while_the_output_is_on() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = serde_json::json!({
+            "name": "smu",
+            "class": "SourceMeasureUnit",
+            "state_dir": directory.path(),
+            "simulation": {},
+        });
+        let config: Config = serde_json::from_value(config).unwrap();
+        let (mut device, _) = crate::mock::Simulated::connect(&config).unwrap();
+        let held = pb::HeldCurrent {
+            ampere: 1.0,
+            highest_volt: 5.0,
+            lowest_volt: 0.0,
+        };
+        let voltage = pb::Set {
+            volt: Some(1.0),
+            ampere: Some(1.0),
+            ..Default::default()
+        };
+        let current = pb::Set {
+            held: Some(held),
+            ..Default::default()
+        };
+        for (first, second) in [(voltage.clone(), current.clone()), (current, voltage)] {
+            carry_out(&mut device, Request::Set(first.clone())).unwrap();
+            let on = pb::SwitchOn {
+                set_volt: first.volt.unwrap_or(f64::NAN),
+                set_ampere: first.ampere.unwrap_or(f64::NAN),
+                held: first.held,
+                ..Default::default()
+            };
+            // The service has checked another mode.
+            let mut other = pb::SwitchOn {
+                held: second.held,
+                ..on.clone()
+            };
+            (other.set_volt, other.set_ampere) = (f64::NAN, f64::NAN);
+            assert!(carry_out(&mut device, Request::SwitchOn(other)).is_err());
+            let states = carry_out(&mut device, Request::SwitchOn(on)).unwrap();
+            assert!(states[0].output_on);
+            let failure = carry_out(&mut device, Request::Set(second.clone())).unwrap_err();
+            assert!(
+                format!("{failure:?}").contains("must be off"),
+                "{failure:?}"
+            );
+            let off = pb::SwitchOff::default();
+            carry_out(&mut device, Request::SwitchOff(off)).unwrap();
+            carry_out(&mut device, Request::Set(second)).unwrap();
+        }
+    }
+
+    /// Some instruments cannot set exactly 0 V.
+    ///
+    /// @relation(SAF-027, scope=function)
+    #[test]
+    fn lowest_voltage_may_differ_a_little_from_zero() {
+        let directory = tempfile::tempdir().unwrap();
+        let config =
+            serde_json::json!({"name": "smu", "state_dir": directory.path(), "simulation": {}});
+        let config: Config = serde_json::from_value(config).unwrap();
+        let (device, _) = crate::mock::Simulated::connect(&config).unwrap();
+        let held = |lowest_volt| pb::HeldCurrent {
+            ampere: 1.0,
+            highest_volt: 5.0,
+            lowest_volt,
+        };
+        let check = |actual, wanted| {
+            let state = pb::PowerSupplyState {
+                held: Some(held(actual)),
+                ..Default::default()
+            };
+            compare_held(&device, &[state], "", &held(wanted)).is_ok()
+        };
+        assert!(check(-0.05, 0.0));
+        assert!(!check(-0.2, 0.0));
+        assert!(!check(f64::NAN, 0.0));
+        assert!(!check(-1.05, -1.0));
     }
 
     /// @relation(ARCH-011, scope=function)

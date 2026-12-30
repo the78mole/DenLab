@@ -124,6 +124,9 @@ class Ratings:
     #: Of a source measure unit: while the output absorbs power, the instrument switches
     #: it off by itself below a voltage that ``set_lowest_voltage`` sets (SAF-028).
     has_uvp: bool = False
+    #: Of a source measure unit: the driver implements ``hold``, and the instrument has
+    #: separate limits for positive and negative voltages then (INS-023, SAF-027).
+    holds_current: bool = False
 
 
 @dataclass
@@ -162,6 +165,21 @@ class Info:
 
 
 @dataclass
+class Held:
+    """A current that an output holds, with limits for the voltage.
+
+    @relation(INS-023, SAF-027, scope=class)
+    """
+
+    #: Positive if the current flows out of ``+``.
+    ampere: float
+    #: The output does not leave these voltages to reach the current. The lowest one is 0
+    #: or negative.
+    highest_volt: float
+    lowest_volt: float
+
+
+@dataclass
 class State:
     """What a power supply reports, in volts and amperes."""
 
@@ -183,6 +201,10 @@ class State:
     #: Names of the outputs that are coupled with this one now, see
     #: ``PowerSupplies.COUPLING``. Each of them names the others.
     coupled_with: list[str] = field(default_factory=list)
+    #: Of a source measure unit that is set to hold a current, also while it is off.
+    #: ``set_volt`` and ``set_ampere`` do not count then. "CV" means that it has reached
+    #: a limit for the voltage.
+    held: Held | None = None
 
 
 @dataclass
@@ -301,6 +323,19 @@ class SourceMeasureUnit(PowerSupply):
         """
         raise NotImplementedError
 
+    def hold(self, held: Held) -> None:
+        """From now on, the output holds a current, and :meth:`read` states it in
+        ``State.held``. :meth:`set` ends that. The service only asks for this if the
+        ratings state ``holds_current``.
+
+        If the lowest voltage is 0 V, it must be as close to it as the instrument allows.
+        While the output is on, no value on the way may be outside of the old and the new
+        ones.
+
+        @relation(INS-023, SAF-027, scope=function)
+        """
+        raise NotImplementedError
+
 
 class PowerSupplies:
     """Driver for a power supply with several outputs. Every output has a name.
@@ -406,6 +441,10 @@ class SourceMeasureUnits(PowerSupplies):
         """See :meth:`SourceMeasureUnit.set_lowest_voltage`."""
         raise NotImplementedError
 
+    def hold(self, output: str, held: Held) -> None:
+        """See :meth:`SourceMeasureUnit.hold`."""
+        raise NotImplementedError
+
 
 class Single(SourceMeasureUnits):
     """An instrument with one output, which has no name."""
@@ -455,6 +494,9 @@ class Single(SourceMeasureUnits):
     def set_lowest_voltage(self, output: str, volt: float) -> None:
         self.driver.set_lowest_voltage(volt)
 
+    def hold(self, output: str, held: Held) -> None:
+        self.driver.hold(held)
+
     def switch(self, output: str, on: bool) -> None:
         self.driver.switch(on)
 
@@ -498,6 +540,32 @@ def compare(
             raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
+#: Largest difference to 0 V that counts as inaccuracy of the instrument.
+AROUND_ZERO = 0.1
+
+
+def compare_held(driver: PowerSupplies, states: dict[str, State], output: str, wanted: Any) -> None:
+    """Compares a set current with the one read back from the instrument.
+
+    @relation(INS-016, SAF-027, scope=function)
+    """
+    actual = states[output].held if output in states else None
+    if actual is None:
+        raise Refused("the output is not set to hold a current")
+    volt_step, ampere_step = driver.resolution(output)
+    for key, resolution, unit in (
+        ("ampere", ampere_step, "A"),
+        ("highest_volt", volt_step, "V"),
+        ("lowest_volt", volt_step, "V"),
+    ):
+        value, found = getattr(wanted, key), getattr(actual, key)
+        # Some instruments cannot set exactly 0 V. The service checks what they report.
+        if key == "lowest_volt" and value == 0 and -AROUND_ZERO <= found <= 0:
+            continue
+        if not abs(value - found) <= resolution * 0.51:
+            raise Refused(f"the instrument is set to {found:g} {unit} instead of {value:g} {unit}")
+
+
 def uncoupled(states: dict[str, State], output: str) -> None:
     """Refuses an output that is coupled with another one: a set value would
     change both, and nobody has checked the limits of the other one.
@@ -523,8 +591,21 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
         volt, ampere = value("volt"), value("ampere")
         if driver.COUPLING == "detected":
             uncoupled(driver.read(), request.output)
+        holds = request.HasField("held")
+        if driver.CLASS == "SourceMeasureUnit":
+            state = driver.read().get(request.output)
+            if state is not None and state.output_on and (state.held is not None) != holds:
+                raise Refused("the output must be off to change between a set voltage and a set current")
+        if holds:
+            held = request.held
+            driver.hold(request.output, Held(held.ampere, held.highest_volt, held.lowest_volt))
+            states = driver.read()
+            compare_held(driver, states, request.output, held)
+            return states
         driver.set(request.output, volt, ampere)
         states = driver.read()
+        if request.output in states and states[request.output].held is not None:
+            raise Refused("the output still holds a current")
         compare(driver, states, request.output, volt, ampere)
         return states
     if name == "switch_on":
@@ -549,6 +630,11 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
         states = driver.read()
         for on in outputs:
             uncoupled(states, on.output)
+            if on.HasField("held"):
+                compare_held(driver, states, on.output, on.held)
+                continue
+            if on.output in states and states[on.output].held is not None:
+                raise Refused("the output is set to hold a current")
             compare(driver, states, on.output, on.set_volt, on.set_ampere)
         driver.switch(request.output, True)
     elif name == "switch_off" and request is not None and request.output:
@@ -702,11 +788,13 @@ class Runner:
             "OTP": pb.PROTECTION_OVER_TEMPERATURE,
             "UVP": pb.PROTECTION_UNDER_VOLTAGE,
         }.get(state.tripped, pb.PROTECTION_OTHER)
+        held = state.held
         return pb.PowerSupplyState(
             output=output,
             output_on=state.output_on,
-            set_volt=known(state.set_volt),
-            set_ampere=known(state.set_ampere),
+            held=None if held is None else pb.HeldCurrent(**asdict(held)),
+            set_volt=known(None if held else state.set_volt),
+            set_ampere=known(None if held else state.set_ampere),
             volt=known(state.volt),
             ampere=known(state.ampere),
             regulation=regulation,

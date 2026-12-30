@@ -37,6 +37,23 @@ export const direction = (instrument: Instrument) => {
   return watt > 0 ? "Delivers" : "Absorbs";
 };
 
+/**
+ * What a source measure unit is set to if it holds a current. `null`: a voltage.
+ *
+ * @relation(INS-023, SAF-027, scope=function)
+ */
+export const heldText = ({ state }: Instrument) => {
+  const held = state?.held;
+  if (!held) return null;
+  const { ampere, highest_volt, lowest_volt } = held;
+  // Otherwise, -0 would be shown.
+  return `Holds ${brief(ampere)} A between ${brief(lowest_volt + 0)} V and ${brief(highest_volt)} V`;
+};
+
+/** @relation(INS-023, scope=function) */
+export const limitLamp = (instrument: Instrument) =>
+  isUnit(instrument) && instrument.state?.at_limit ? "At limit" : null;
+
 /** What the user has entered but not set yet. `null`: nothing. */
 interface Draft {
   volt: string | null;

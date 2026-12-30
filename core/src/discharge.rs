@@ -15,7 +15,9 @@ const INACCURACY_LIMITS: (f64, f64) = (0.0001, 0.01);
 /// Whether an output absorbs power, or delivers a current that only a source can
 /// cause.
 fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
-    let set_ampere = state.set_ampere.unwrap_or(f64::INFINITY);
+    let held = state.held.map(|held| held.ampere);
+    let set_ampere = held.map(f64::abs).or(state.set_ampere);
+    let set_ampere = set_ampere.unwrap_or(f64::INFINITY);
     let (lowest, highest) = INACCURACY_LIMITS;
     if ampere.abs() <= (set_ampere * INACCURACY).clamp(lowest, highest) {
         return false;
@@ -23,7 +25,12 @@ fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
     if volt.abs() > AROUND_ZERO {
         return volt * ampere < 0.0;
     }
-    // The sign of the measured voltage says nothing here. The output drives a
+    // The sign of the measured voltage says nothing here. A set current into "+" may
+    // come from an empty source.
+    if let Some(held) = held {
+        return held < 0.0 && ampere < 0.0;
+    }
+    // The output drives a
     // current in the direction of its set voltage. With 0 V, it drives none.
     match state.set_volt {
         Some(set) => set == 0.0 || set * ampere < 0.0,
@@ -92,25 +99,49 @@ impl Limits {
                     .into(),
             );
         }
-        let Some(lowest) = self.lowest_voltage else {
-            return Ok(());
-        };
-        // A source only becomes empty down to the set voltage.
         let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
         let sign = if is_negative { -1.0 } else { 1.0 };
-        let ends_above = |set: f64| !above(lowest.0, set * sign);
-        if state.set_volt.is_some_and(ends_above) {
+        // @relation(INS-023, scope=line)
+        let held = state.held;
+        let discharges = held.is_some_and(|held| held.ampere < 0.0 || held.ampere * sign < 0.0);
+        let Some(lowest) = self.lowest_voltage else {
+            return match discharges {
+                true => Err(
+                    "the set current can discharge a source, but the setup states no \
+                     \"lowest_voltage\" of it. \"allow: [absorb_without_lowest_voltage]\" in the \
+                     limits allows it for one that this cannot damage"
+                        .into(),
+                ),
+                false => Ok(()),
+            };
+        };
+        // A source only becomes empty down to the set voltage, or down to the voltage
+        // limit that a set current reaches.
+        let end = match held {
+            Some(held) if held.ampere * sign < 0.0 => Some(0.0),
+            Some(held) if is_negative => Some(held.lowest_volt),
+            Some(held) => Some(held.highest_volt),
+            None => state.set_volt,
+        };
+        if end.is_some_and(|end| !above(lowest.0, end * sign)) {
             return Ok(());
         }
         let stops = !stays_on || ratings.is_some_and(|ratings| ratings.has_uvp);
         if stops || self.allows(Permission::DischargeWithoutOwnProtection) {
             return Ok(());
         }
+        let refused = match (held, end) {
+            (Some(_), Some(end)) => format!(
+                "the set current could discharge a source down to {}, which is below the lowest \
+                 voltage of {lowest}",
+                Volt(end)
+            ),
+            _ => format!("the set voltage must be at least the lowest voltage of {lowest}"),
+        };
         Err(format!(
-            "the set voltage must be at least the lowest voltage of {lowest}, because the output \
-             stays on if the connection is lost, and the driver does not state that the \
-             instrument then stops discharging. \"allow: [discharge_without_own_protection]\" in \
-             the limits allows it"
+            "{refused}, because the output stays on if the connection is lost, and the driver \
+             does not state that the instrument then stops discharging. \"allow: \
+             [discharge_without_own_protection]\" in the limits allows it"
         ))
     }
 
@@ -135,6 +166,7 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::held::Held;
 
     fn limits(lowest: Option<f64>) -> Limits {
         Limits {
@@ -209,5 +241,51 @@ mod tests {
         assert!(!check(&with, &low, &blind, true));
         assert!(!check(&with, &on(12.0, 0.0, 0.0), &blind, true));
         assert!(!check(&limits(None), &low, &blind, true));
+    }
+
+    /// @relation(INS-023, scope=function)
+    #[test]
+    fn set_current_must_not_discharge_a_source_unnoticed() {
+        let holds = |ampere, highest_volt, lowest_volt, volt| State {
+            held: Some(Held {
+                ampere,
+                highest_volt,
+                lowest_volt,
+            }),
+            set_volt: None,
+            set_ampere: None,
+            ..on(0.0, volt, 0.0)
+        };
+        for (state, without, with) in [
+            // Into "+".
+            (holds(-1.0, 15.0, 0.0, 12.0), false, false),
+            (holds(-1.0, 15.0, 0.0, 0.0), false, false),
+            (holds(1.0, 15.0, 0.0, 12.0), true, true),
+            (holds(1.0, 10.0, 0.0, 12.0), true, true),
+            // It ends at the highest voltage, which is below that of the source.
+            (holds(1.0, 5.0, 0.0, 12.0), true, false),
+            (holds(0.0, 5.0, 0.0, 12.0), true, false),
+            // The source is connected the other way round.
+            (holds(1.0, 15.0, 0.0, -12.0), false, false),
+            (holds(-1.0, 15.0, -11.0, -12.0), false, true),
+            (holds(-1.0, 15.0, -5.0, -12.0), false, false),
+        ] {
+            for (limits, is_ok) in [(limits(None), without), (limits(Some(10.0)), with)] {
+                let checked = limits.check_discharge(&state, None, true);
+                assert_eq!(checked.is_ok(), is_ok, "{state:?} {checked:?}");
+            }
+            assert!(limits(Some(10.0))
+                .check_discharge(&state, None, false)
+                .is_ok());
+        }
+        // An empty source, and a load with a low resistance.
+        let near_zero = |ampere, volt| State {
+            ampere: Some(ampere),
+            ..holds(ampere, 15.0, 0.0, volt)
+        };
+        assert!(limits(None)
+            .check_absorbing(&near_zero(-1.0, 0.01))
+            .is_err());
+        assert!(limits(None).check_absorbing(&near_zero(1.0, -0.01)).is_ok());
     }
 }

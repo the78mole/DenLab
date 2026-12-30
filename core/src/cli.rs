@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::api::{ServiceInfo, SetValues, Status};
 use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
+use crate::held::{self, Hold};
 use crate::player::{Check, Progress, TestRun, Verdict, WaitResult};
 use crate::recording::{self, Format, Running};
 use crate::report;
@@ -112,6 +113,25 @@ enum Command {
         /// Highest current with unit, such as "100 mA"
         #[arg(long)]
         current: Option<Ampere>,
+    },
+    /// Set a current that a source measure unit holds
+    ///
+    /// The output then changes its voltage to reach the current. If nothing is
+    /// connected, it reaches the highest or lowest voltage. "denlab set" changes back
+    /// to a set voltage. Both are only possible while the output is off.
+    Hold {
+        instrument: String,
+        /// Current with unit, such as "500 mA". It is negative if it flows into +.
+        #[arg(long, allow_hyphen_values = true, value_parser = held::parse_current)]
+        current: f64,
+        /// The voltage does not rise above this. Only needed while the output is off,
+        /// otherwise it stays as it is.
+        #[arg(long)]
+        highest_voltage: Option<Volt>,
+        /// The voltage does not fall below this, such as "-1 V" [default: 0 V while
+        /// the output is off, otherwise it stays as it is]
+        #[arg(long, allow_hyphen_values = true, value_parser = capture::parse_level)]
+        lowest_voltage: Option<f64>,
     },
     /// Set the signal of a function generator
     Generate(GenerateArgs),
@@ -387,6 +407,23 @@ fn run(cli: &Cli) -> Result<()> {
             show_instrument(
                 options,
                 &client.send(&address(instrument, "/set"), &values)?,
+            );
+        }
+        Command::Hold {
+            instrument,
+            current,
+            highest_voltage,
+            lowest_voltage,
+        } => {
+            client.ensure(options)?;
+            let wanted = Hold {
+                ampere: *current,
+                highest_volt: highest_voltage.map(|volt| volt.0),
+                lowest_volt: *lowest_voltage,
+            };
+            show_instrument(
+                options,
+                &client.send(&address(instrument, "/hold"), &wanted)?,
             );
         }
         Command::Generate(arguments) => {
@@ -1143,11 +1180,23 @@ fn print_instrument(view: &InstrumentView) {
         if view.class == Class::FunctionGenerator {
             println!("  Signal:   {}", or_unknown("signal", state.signal));
         } else {
-            println!(
-                "  Set:      {}, {}",
-                or_unknown("voltage", state.set_volt.map(Volt)),
-                or_unknown("current", state.set_ampere.map(Ampere))
-            );
+            match &state.held {
+                Some(held) => println!("  Set:      {held}"),
+                None => println!(
+                    "  Set:      {}, {}",
+                    or_unknown("voltage", state.set_volt.map(Volt)),
+                    or_unknown("current", state.set_ampere.map(Ampere))
+                ),
+            }
+            // @relation(INS-023, scope=line)
+            if view.class == Class::SourceMeasureUnit && state.at_limit == Some(true) {
+                let what = if state.held.is_some() {
+                    "voltage"
+                } else {
+                    "current"
+                };
+                println!("  Limited:  the {what} has reached its limit");
+            }
             println!(
                 "  Measured: {}, {}, {}",
                 or_unknown("voltage", state.volt.map(Volt)),

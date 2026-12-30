@@ -2934,6 +2934,320 @@ fn wait_until(mut is_true: impl FnMut() -> bool) {
     }
 }
 
+const HOLDERS: &str = "instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, negative_voltage: 5 V, current: 2 A, current_in: 1 A, power: 15 W,
+             allow: [absorb_without_lowest_voltage]}
+    simulation: {load: 10 Ohm}
+  open:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V}
+  battery:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {undervoltage_protection: true}}
+  unknown:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 1 Ohm, source: 12 V}
+  risky:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V}
+    simulation: {load: 1 Ohm, source: 12 V}
+  watched:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V, allow: [discharge_without_own_protection]}
+    simulation: {load: 1 Ohm, source: 12 V}
+  without:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {ratings: {without_set_current: true}}
+  supply: {class: PowerSupply, driver: simulated}
+";
+
+/// @relation(INS-023, SAF-027, scope=function)
+#[test]
+fn source_measure_unit_holds_a_current() {
+    let lab = Lab::new(HOLDERS);
+    let hold = |name, current, highest, lowest| {
+        let mut arguments = vec!["hold", name, "--current", current];
+        arguments.extend(["--highest-voltage", highest]);
+        arguments.extend(["--lowest-voltage", lowest]);
+        lab.ok(&arguments)["state"].take()
+    };
+    let state = hold("smu", "500 mA", "8 V", "0 V");
+    assert_eq!(
+        (&state["set_volt"], &state["set_ampere"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(state["at_limit"], Value::Null);
+    let state = lab.ok(&["on", "smu"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(5.0), &json!(0.5))
+    );
+    assert_eq!(
+        (&state["regulation"], &state["at_limit"]),
+        (&json!("CC"), &json!(false))
+    );
+    // The voltages stay as they are, and it does not reach 1 A within them.
+    let view = lab.ok(&["hold", "smu", "--current", "1 A"]);
+    let state = &view["state"];
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(8.0), &json!(0.8))
+    );
+    assert_eq!(
+        (&state["regulation"], &state["at_limit"]),
+        (&json!("CV"), &json!(true))
+    );
+    assert_eq!(
+        state["held"],
+        json!({"ampere": 1.0, "highest_volt": 8.0, "lowest_volt": 0.0})
+    );
+    assert_eq!(view["warnings"], json!([]));
+    let text = String::from_utf8(lab.run(&["status", "smu"]).stdout).unwrap();
+    for part in [
+        "holds 1 A between 0 V and 8 V",
+        "the voltage has reached its limit",
+        "reaches 8 V if nothing is connected",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    let state = hold("smu", "-200 mA", "8 V", "-5 V");
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(-2.0), &json!(-0.2))
+    );
+
+    // The mode only changes while the output is off.
+    let voltage = ["set", "smu", "--voltage", "1 V", "--current", "1 A"];
+    let error = lab.fails(4, &voltage);
+    assert!(error.contains("must be off to change"), "{error}");
+    lab.ok(&["off", "smu"]);
+    let error = lab.fails(4, &["set", "smu", "--voltage", "1 V"]);
+    assert!(error.contains("State voltage and current"), "{error}");
+    assert_eq!(lab.ok(&voltage)["state"]["held"], Value::Null);
+    lab.ok(&["on", "smu"]);
+    let error = lab.fails(4, &["hold", "smu", "--current", "1 A"]);
+    assert!(error.contains("must be off to change"), "{error}");
+
+    // If nothing is connected, only the limits hold the voltage.
+    hold("open", "1 mA", "10 V", "0 V");
+    let state = lab.ok(&["on", "open"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["at_limit"]),
+        (&json!(10.0), &json!(true))
+    );
+}
+
+/// @relation(INS-023, SAF-001, SAF-027, SAF-028, scope=function)
+#[test]
+fn set_current_outside_the_limits_is_rejected() {
+    let lab = Lab::new(HOLDERS);
+    for (name, current, highest, lowest, reason) in [
+        ("smu", "1 A", None, "0 V", "needs a highest voltage"),
+        ("smu", "2.1 A", Some("1 V"), "0 V", "above the limit of 2 A"),
+        (
+            "smu",
+            "-1.1 A",
+            Some("1 V"),
+            "0 V",
+            "above the limit of 1 A into +",
+        ),
+        (
+            "smu",
+            "1 A",
+            Some("15.1 V"),
+            "0 V",
+            "above the limit of 15 V",
+        ),
+        (
+            "smu",
+            "1 A",
+            Some("1 V"),
+            "-5.1 V",
+            "below the limit of -5 V",
+        ),
+        ("smu", "2 A", Some("8 V"), "0 V", "above the limit of 15 W"),
+        ("open", "1 A", Some("1 V"), "-0.01 V", "states no limit"),
+        ("without", "1 A", Some("1 V"), "0 V", "separate limits"),
+        (
+            "supply",
+            "1 A",
+            Some("1 V"),
+            "0 V",
+            "is not a SourceMeasureUnit",
+        ),
+    ] {
+        let mut arguments = vec![
+            "hold",
+            name,
+            "--current",
+            current,
+            "--lowest-voltage",
+            lowest,
+        ];
+        arguments.extend(
+            highest
+                .into_iter()
+                .flat_map(|volt| ["--highest-voltage", volt]),
+        );
+        let error = lab.fails(4, &arguments);
+        assert!(error.contains(reason), "{arguments:?}: {error}");
+    }
+
+    // Somebody has set it on the instrument, whose limit for negative voltages is the same.
+    let held = denlab_core::held::Held {
+        ampere: 1.0,
+        highest_volt: 10.0,
+        lowest_volt: -10.0,
+    };
+    let output = mock::Output {
+        held: Some(held),
+        ..Default::default()
+    };
+    lab.prepare("open", &output);
+    let error = lab.fails(4, &["on", "open"]);
+    assert!(error.contains("states no limit"), "{error}");
+    lab.prepare(
+        "open",
+        &mock::Output {
+            output_on: true,
+            ..output
+        },
+    );
+    wait_until(|| {
+        let warnings = lab.ok(&["status", "open"])["warnings"].to_string();
+        warnings.contains("The output is on, but -10 V")
+    });
+
+    // It would discharge the battery.
+    for (name, reason) in [
+        ("unknown", Some("states no \"lowest_voltage")),
+        ("risky", Some("could discharge a source down to 0 V")),
+        ("battery", None),
+        ("watched", None),
+    ] {
+        lab.ok(&[
+            "hold",
+            name,
+            "--current",
+            "-500 mA",
+            "--highest-voltage",
+            "15 V",
+        ]);
+        match reason {
+            Some(reason) => {
+                let error = lab.fails(4, &["on", name]);
+                assert!(error.contains(reason), "{error}");
+                assert!(!lab.instrument(name).output_on);
+                // Charging is possible.
+                let charge = ["hold", name, "--current", "500 mA", "--highest-voltage"];
+                lab.ok(&[&charge[..], &["15 V"]].concat());
+                let state = lab.ok(&["on", name])["state"].take();
+                assert_eq!(
+                    (&state["volt"], &state["ampere"]),
+                    (&json!(12.5), &json!(0.5))
+                );
+                let error = lab.fails(4, &["hold", name, "--current", "-500 mA"]);
+                assert!(error.contains(reason), "{error}");
+            }
+            None => {
+                let state = lab.ok(&["on", name])["state"].take();
+                assert_eq!(
+                    (&state["volt"], &state["ampere"]),
+                    (&json!(11.5), &json!(-0.5))
+                );
+                // With more current, the voltage falls below the lowest one.
+                lab.run(&["hold", name, "--current", "-1.5 A"]);
+                wait_until(|| !lab.instrument(name).output_on);
+                let is_uvp = lab.instrument(name).tripped == Some(mock::Trip::Uvp);
+                assert_eq!(is_uvp, name == "battery");
+            }
+        }
+    }
+    let warnings = lab.ok(&["status", "watched"])["warnings"].to_string();
+    assert!(
+        warnings.contains("DenLab has switched off watched"),
+        "{warnings}"
+    );
+    // The battery would drive a current back until it only has 5 V.
+    let low = [
+        "hold",
+        "risky",
+        "--current",
+        "500 mA",
+        "--highest-voltage",
+        "5 V",
+    ];
+    let error = lab.fails(4, &low);
+    assert!(error.contains("down to 5 V"), "{error}");
+    lab.ok(&["off", "risky"]);
+    lab.ok(&low);
+    let error = lab.fails(4, &["on", "risky"]);
+    assert!(error.contains("down to 5 V"), "{error}");
+}
+
+/// @relation(INS-016, INS-023, scope=function)
+#[test]
+fn set_current_is_read_back() {
+    let lab = Lab::new(HOLDERS);
+    lab.prepare("smu", &mock::Output::default());
+    lab.fault("smu", "ignore-set");
+    let hold = [
+        "hold",
+        "smu",
+        "--current",
+        "1 A",
+        "--highest-voltage",
+        "5 V",
+    ];
+    let error = lab.fails(5, &hold);
+    assert!(error.contains("not set to hold a current"), "{error}");
+    std::fs::remove_file(mock::fault(&lab.state(), "smu")).unwrap();
+
+    lab.ok(&["record", "start"]);
+    lab.ok(&hold);
+    lab.fault("smu", "ignore-set");
+    let error = lab.fails(
+        5,
+        &[
+            "hold",
+            "smu",
+            "--current",
+            "0.5 A",
+            "--highest-voltage",
+            "5 V",
+        ],
+    );
+    assert!(error.contains("1 A instead of 0.5 A"), "{error}");
+    std::fs::remove_file(mock::fault(&lab.state(), "smu")).unwrap();
+    lab.ok(&["record", "stop"]);
+    let output = lab.run(&["record", "export", "--format", "json"]);
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let events = json["events"].as_array().unwrap();
+    let held: Vec<_> = events
+        .iter()
+        .filter(|event| event["action"] == "hold")
+        .collect();
+    assert_eq!(held.len(), 2, "{events:?}");
+    assert_eq!(
+        held[0]["held"],
+        json!({"ampere": 1.0, "highest_volt": 5.0, "lowest_volt": 0.0})
+    );
+    assert_eq!(
+        (&held[0]["result"], &held[1]["result"]),
+        (&json!("ok"), &json!("failed"))
+    );
+}
+
 const BATTERIES: &str = "instruments:
   unknown:
     class: SourceMeasureUnit

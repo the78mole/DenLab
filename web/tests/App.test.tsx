@@ -250,6 +250,12 @@ test("a source measure unit has negative voltages and shows its direction", asyn
   enter("Voltage in V", "-3,3");
   await click("Set");
   expect(requests).toEqual([["POST /api/v1/instruments/supply/set", { volt: -3.3 }]]);
+  // @relation(INS-023, SAF-027, scope=line)
+  const held = { ampere: 1, highest_volt: 8, lowest_volt: -0 };
+  send(unit({ output_on: true, set_volt: null, set_ampere: null, held, at_limit: true, regulation: "CV" }));
+  screen.getByText("Holds 1 A between 0 V and 8 V");
+  expect(field("Voltage in V").value).toBe("");
+  expect(direction()).toContain("At limit");
 });
 
 test("a wrong entry is not sent", () => {

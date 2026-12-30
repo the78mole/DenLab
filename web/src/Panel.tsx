@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import { brief, show } from "./quantity";
 import { isUnit, type Instrument } from "./service";
-import { direction, limitsText, useSupply, type Output } from "./supply";
+import { direction, heldText, limitLamp, limitsText, useSupply, type Output } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -11,12 +11,12 @@ export const CONNECTION = {
   rejected: "Driver rejected",
 };
 const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
-const DIRECTIONS = ["Delivers", "Absorbs"];
+const OF_UNITS = ["Delivers", "Absorbs", "At limit"];
 
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, INS-018, INS-022, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, INS-022, INS-023, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { limits, state } = instrument;
@@ -24,8 +24,8 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   const supply = useSupply(instrument);
   const { volt, ampere, busy, error, entered, valid } = supply;
 
-  const lit = [state?.regulation, state?.tripped, direction(instrument)].filter((lamp) => !!lamp);
-  const known = isUnit(instrument) ? [...LAMPS, ...DIRECTIONS] : LAMPS;
+  const lit = [state?.regulation, state?.tripped, direction(instrument), limitLamp(instrument)].filter((lamp) => !!lamp);
+  const known = isUnit(instrument) ? [...LAMPS, ...OF_UNITS] : LAMPS;
   const lamps = [...known, ...lit.filter((lamp) => !known.includes(lamp!))];
 
   return (
@@ -47,7 +47,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
             <li
               key={lamp}
               className={lit.includes(lamp!) ? "lit" : undefined}
-              data-protection={!["CV", "CC", ...DIRECTIONS].includes(lamp!)}
+              data-protection={!["CV", "CC", ...OF_UNITS].includes(lamp!)}
               aria-hidden={!lit.includes(lamp!)}
             >
               {lamp}
@@ -88,6 +88,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <button type="button" disabled={!entered} onClick={supply.discard}>
           Discard
         </button>
+        {heldText(instrument) && <p className="limits">{heldText(instrument)}</p>}
         <p className="limits">Limits: {limitsText(limits)}</p>
       </form>
 

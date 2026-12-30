@@ -23,6 +23,7 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch};
 
 use crate::capture::{Capture, Waveforms};
+use crate::held::Hold;
 use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
@@ -167,6 +168,12 @@ async fn set(
     Json(values): Json<SetValues>,
 ) -> View {
     complete(async move { app.service.set(&name, values.volt, values.ampere).await })
+        .await
+        .map(Json)
+}
+
+async fn hold(State(app): State<App>, Path(name): Path<String>, Json(wanted): Json<Hold>) -> View {
+    complete(async move { app.service.hold(&name, wanted).await })
         .await
         .map(Json)
 }
@@ -564,6 +571,7 @@ fn router(app: App, web: bool) -> Router {
         .route("/api/v1/instruments/{name}", get(status_of))
         .route("/api/v1/instruments/{name}/read", post(read))
         .route("/api/v1/instruments/{name}/set", post(set))
+        .route("/api/v1/instruments/{name}/hold", post(hold))
         .route("/api/v1/instruments/{name}/on", post(on))
         .route("/api/v1/instruments/{name}/off", post(off))
         .route("/api/v1/instruments/{name}/release", post(release))

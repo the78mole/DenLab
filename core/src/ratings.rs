@@ -82,6 +82,12 @@ pub struct Ratings {
     /// @relation(SAF-028, scope=line)
     #[serde(default)]
     pub has_uvp: bool,
+    /// The output can hold a set current, with separate limits for positive and
+    /// negative voltages.
+    ///
+    /// @relation(INS-023, SAF-027, scope=line)
+    #[serde(default)]
+    pub holds_current: bool,
 }
 
 /// What an output does while it is switched off.
@@ -146,6 +152,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             no_external_voltage,
             unmeasured_when_off,
             has_uvp,
+            holds_current,
             mut min_volt,
             mut max_volt,
             max_ampere,
@@ -214,6 +221,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             no_external_voltage,
             unmeasured_when_off,
             has_uvp,
+            holds_current,
         })
     }
 }
@@ -292,6 +300,7 @@ impl Ratings {
             has_ocp: self.has_ocp,
             has_opp: self.has_opp,
             has_uvp: self.has_uvp,
+            holds_current: self.holds_current,
             unswitchable: self.unswitchable || model.unswitchable,
             switched_with: model.switched_with.clone(),
             signals: match (self.signals, &model.signals) {
@@ -511,6 +520,7 @@ mod tests {
 
     const KNOWN: pb::Ratings = pb::Ratings {
         has_uvp: false,
+        holds_current: false,
         min_volt: Some(2.0),
         max_volt: Some(30.0),
         max_ampere: Some(5.0),

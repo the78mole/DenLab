@@ -23,6 +23,11 @@ export interface SupplyState {
   /** Only of a function generator, which has no other values. `null` if the
    * instrument does not state it. */
   signal: Signal | null;
+  /** The current that a source measure unit is set to hold, instead of a voltage. Not
+   * stated by an older service. */
+  held?: { ampere: number; highest_volt: number; lowest_volt: number } | null;
+  /** The value that the output does not hold has reached its limit. */
+  at_limit?: boolean | null;
 }
 
 export type Shape = "sine" | "square" | "triangle" | "ramp" | "samples" | "other";

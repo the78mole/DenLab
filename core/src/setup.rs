@@ -852,6 +852,8 @@ pub struct SimulatedRatings {
     /// Only for a source measure unit: it switches off by itself below the lowest
     /// voltage while it absorbs power.
     pub undervoltage_protection: bool,
+    /// Only for a source measure unit: it cannot hold a set current.
+    pub without_set_current: bool,
     /// The output is always on, because DenLab cannot switch it.
     pub not_switchable: bool,
     /// What the output does while it is switched off. Disconnected if not stated.
@@ -890,6 +892,7 @@ impl SimulatedRatings {
             (self.not_measured, "not_measured"),
             (self.without_thresholds, "without_thresholds"),
             (self.undervoltage_protection, "undervoltage_protection"),
+            (self.without_set_current, "without_set_current"),
             (self.when_off.is_some(), "when_off"),
             (self.no_external_voltage, "no_external_voltage"),
         ]
@@ -904,6 +907,7 @@ impl SimulatedRatings {
             (self.current_in.is_some(), "current_in"),
             (self.power_in.is_some(), "power_in"),
             (self.undervoltage_protection, "undervoltage_protection"),
+            (self.without_set_current, "without_set_current"),
         ]
         .into_iter()
         .find_map(|(stated, name)| stated.then_some(name))

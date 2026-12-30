@@ -183,6 +183,14 @@ gelten. Dazu kommt:
   Spannung dann in `uvp_volt`, ohne Vorzeichen, wenn der Aufbau eine nennt. Der Treiber
   muss sie einstellen. Gib `has_uvp` nicht an, wenn das nur mit verbundenem Treiber
   funktioniert.
+- Gib `holds_current` an, wenn der Ausgang einen Sollstrom halten kann und das Gerät dabei
+  getrennte Grenzen für positive und negative Spannungen hat. `Set` kann dann `held` statt
+  `volt` und `ampere` enthalten: einen Strom mit Vorzeichen, eine höchste und eine
+  tiefste Spannung. Der Treiber stellt alle drei ein und meldet sie zurückgelesen in
+  `held`, auch bei ausgeschaltetem Ausgang. `set_volt` und `set_ampere` sind dann „keine
+  Zahl“. Ein `Set` ohne `held` wechselt zurück zu einer Sollspannung. Der Treiber lehnt
+  einen solchen Wechsel bei eingeschaltetem Ausgang ab. `SwitchOn` enthält `held` mit den
+  geprüften Werten, die der Treiber vergleicht.
 - Das Gerät muss Spannung und Strom messen. Sonst lehnt der Dienst das Einschalten
   ab. Fehlt ein Wert oder lassen sich die Werte 1 s lang nicht lesen, schaltet er aus,
   weil eine Quelle unbemerkt entladen werden könnte.
