@@ -25,13 +25,17 @@ import {
   ADAPTER_WIDTH,
   DEVICE,
   DUT_WIDTH,
+  INPUTS,
   layout,
   split,
+  type Cable,
+  type Side,
   type Pad,
 } from "./layout";
-import { Field, Panel } from "./Panel";
+import { CONNECTION, Field, Panel } from "./Panel";
 import { show } from "./quantity";
-import type { Instrument, Setup } from "./service";
+import { ScopePanel } from "./ScopePanel";
+import { isSupply, type Instrument, type Setup } from "./service";
 import { useSupply } from "./supply";
 
 type DeviceNode = Node<
@@ -39,21 +43,24 @@ type DeviceNode = Node<
     instrument: Instrument;
     open: (name: string) => void;
     choose?: (name: string) => void;
+    /** Colour of its instrument, if this has several devices on the bench. */
+    group: number | null;
   },
-  "device"
+  "device" | "scope"
 >;
 type DutNode = Node<
-  { name: string; pads: Pad[]; supplies: Instrument[]; planned?: boolean },
+  { name: string; pads: Pad[]; taps: Pad[]; supplies: Instrument[]; planned?: boolean },
   "dut"
 >;
-type AdapterNode = Node<{ name: string; pads: Pad[] }, "adapter">;
-type AroundEdge = Edge<{ left: number; y: number }, "around">;
+type AdapterNode = Node<{ name: string; pads: Pad[]; side: Side }, "adapter">;
+type AroundEdge = Edge<{ left: number; right: number; y: number }, "around">;
 
 /**
  * The setup as a test bench: device under test in the middle, sources on its
- * left, test adapter in between. Shows live values, the basic functions are on the devices.
+ * left, measuring instruments on its right, test adapter in between. Shows live
+ * values, the basic functions are on the devices.
  *
- * @relation(MOD-010, ARCH-007, scope=function)
+ * @relation(MOD-010, ARCH-007, TST-038, scope=function)
  */
 export function Bench(props: {
   instruments: Instrument[];
@@ -68,14 +75,20 @@ export function Bench(props: {
   const { instruments, setup, planned, choose } = props;
   const container = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const names = instruments.map(({ name }) => name).join(" ");
-  // Values change ten times per second, the arrangement does not.
-  const plan = useMemo(
-    () => layout(names.split(" ").filter(Boolean).map((name) => ({ name })), setup),
-    [names, setup],
+  const names = JSON.stringify(
+    instruments.map(({ name, class: kind }) => ({ name, class: kind })),
   );
+  // Values change ten times per second, the arrangement does not.
+  const plan = useMemo(() => layout(JSON.parse(names), setup), [names, setup]);
   const part = (name: string) => instruments.find((i) => i.name === name)!;
 
+  const groups = [...new Set(instruments.map((i) => i.instrument))].filter(
+    (name) => instruments.filter((i) => i.instrument === name).length > 1,
+  );
+  const group = (name: string) => {
+    const index = groups.indexOf(part(name).instrument);
+    return index < 0 ? null : index;
+  };
   const joined = new Set(
     Object.values(setup.connections)
       .filter((net) => net.some((terminal) => terminal.startsWith("dut.")))
@@ -86,29 +99,32 @@ export function Bench(props: {
   const nodes: (DeviceNode | AdapterNode | DutNode)[] = [
     ...plan.devices.map(({ name, x, y }): DeviceNode => ({
       id: name,
-      type: "device",
+      type: isSupply(part(name)) ? "device" : "scope",
       ...fixed,
       position: { x, y },
       width: DEVICE.width,
       height: DEVICE.height,
-      data: { instrument: part(name), open: setOpen, choose },
+      data: { instrument: part(name), open: setOpen, choose, group: group(name) },
     })),
-    ...(plan.adapter
-      ? [
-          {
-            id: "adapter",
-            type: "adapter" as const,
-            ...fixed,
-            position: { x: plan.adapter.x, y: plan.adapter.y },
-            width: ADAPTER_WIDTH,
-            height: plan.adapter.height,
-            data: {
-              name: setup.adapter.name || "Test adapter",
-              pads: plan.adapter.pads,
-            },
+    ...(["left", "right"] as const).flatMap((side): AdapterNode[] => {
+      const board = side === "left" ? plan.adapter : plan.adapterRight;
+      if (!board) return [];
+      return [
+        {
+          id: nodeOf("adapter", side),
+          type: "adapter",
+          ...fixed,
+          position: { x: board.x, y: board.y },
+          width: ADAPTER_WIDTH,
+          height: board.height,
+          data: {
+            name: setup.adapter.name || "Test adapter",
+            pads: board.pads,
+            side,
           },
-        ]
-      : []),
+        },
+      ];
+    }),
     {
       id: "dut",
       type: "dut",
@@ -119,26 +135,22 @@ export function Bench(props: {
       data: {
         name: setup.dut.name || "Device under test",
         pads: plan.dut.pads,
-        supplies: instruments.filter(({ name }) => joined.has(name)),
+        taps: plan.dut.taps,
+        supplies: instruments.filter((i) => isSupply(i) && joined.has(i.name)),
         planned,
       },
     },
   ];
-  const edges: Edge[] = plan.cables.map(({ id, net, from, to, plus, below }) => ({
-    id,
-    ...(below !== undefined &&
-      plan.adapter && {
-        type: "around",
-        data: { left: plan.adapter.x, y: below },
-      }),
-    source: from.part,
-    // The adapter has two contacts for every pad, one on each side.
-    sourceHandle: from.part === "adapter" ? `out ${net}` : from.terminal,
-    target: to.part,
-    targetHandle: to.part === "adapter" ? `in ${net}` : to.terminal,
-    className: plus ? "plus" : "minus",
-    ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
-  }));
+  const edges: Edge[] = plan.cables.map((cable) => {
+    const { id, net, from, to, plus, measured, below } = cable;
+    return {
+      id,
+      ...(below && { type: "around", data: below }),
+      ...ends(cable),
+      className: measured ? "signal" : plus ? "plus" : "minus",
+      ariaLabel: `${net}: ${from.part}.${from.terminal} to ${to.part}.${to.terminal}`,
+    };
+  });
   const details = instruments.find(({ name }) => name === open);
 
   return (
@@ -152,7 +164,7 @@ export function Bench(props: {
       <ReactFlow
         ref={container}
         // Fits everything into the window again when a part is added.
-        key={`${names} ${plan.adapter?.height} ${plan.dut.height}`}
+        key={`${names} ${plan.adapter?.height} ${plan.adapterRight?.height} ${plan.dut.height}`}
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
@@ -179,14 +191,42 @@ export function Bench(props: {
           name={details.name}
           close={() => setOpen(null)}
         >
-          {props.details?.(details) ?? <Panel instrument={details} />}
+          {props.details?.(details) ??
+            (isSupply(details) ? (
+              <Panel instrument={details} />
+            ) : (
+              <ScopePanel instrument={details} />
+            ))}
         </Details>
       )}
     </>
   );
 }
 
-const FIT = { padding: 0.06, maxZoom: 1 };
+/** The test adapter has one board on each side that it is needed on. */
+const nodeOf = (part: string, side: Side) =>
+  part === "adapter" && side === "right" ? "adapter right" : part;
+
+/** Where a cable begins and ends. The device under test has contacts on both
+ * edges, and the adapter has two for every net. */
+function ends({ net, from, to, side, below }: Cable) {
+  // Such a cable comes from the right to a board on the left.
+  const across = side === "right" && to.part === "adapter" && !!below;
+  const handle = ({ part, terminal }: Cable["to"], contact: "in" | "out") =>
+    part === "adapter"
+      ? `${contact} ${net}`
+      : part === "dut" && side === "right"
+        ? `right ${terminal}`
+        : terminal;
+  return {
+    source: nodeOf(from.part, side),
+    sourceHandle: handle(from, "out"),
+    target: across ? to.part : nodeOf(to.part, side),
+    targetHandle: handle(to, across ? "out" : "in"),
+  };
+}
+
+const FIT = { padding: "3%", maxZoom: 1 } as const;
 
 /** Shows the whole bench again when it gets more or less space, for example
  * because the result of a test appears above it. */
@@ -238,6 +278,81 @@ const JACKS = [
   { terminal: "-", top: 170 },
 ];
 
+/** Joins the devices of one instrument, which may be far apart.
+ *
+ * @relation(TST-038, scope=function)
+ */
+function Group({ data }: { data: DeviceNode["data"] }) {
+  const { group, instrument } = data;
+  if (group === null) return null;
+  return (
+    <p className="group" data-colour={group % 4}>
+      Part of {instrument.instrument}
+      <span>{CONNECTION[instrument.connection]}</span>
+    </p>
+  );
+}
+
+/** Stylised oscilloscope. It only says whether the instrument is there. */
+function Scope({ data }: NodeProps<DeviceNode>) {
+  const { instrument, open } = data;
+  const { name, info, connection } = instrument;
+  const messages = [instrument.error, ...instrument.warnings].filter(Boolean);
+  return (
+    <article
+      className="device scope"
+      aria-label={name}
+      onDoubleClick={(event) => {
+        if (!(event.target as HTMLElement).closest("button")) open(name);
+      }}
+    >
+      <Group data={data} />
+      <header>
+        <h2>{name}</h2>
+        <span>{info?.model}</span>
+        <button type="button" className="link nodrag" onClick={() => open(name)}>
+          Details
+        </button>
+      </header>
+      <div className="case">
+        <ul aria-hidden="true">
+          {INPUTS.map((terminal, i) => (
+            <li key={terminal} style={{ top: INPUT_TOP + i * INPUT_STEP }}>
+              {terminal}
+            </li>
+          ))}
+        </ul>
+        <div className="screen">
+          <strong data-tripped={connection !== "connected"}>
+            {CONNECTION[connection]}
+          </strong>
+          <small>
+            Captures with <code>denlab capture</code>
+          </small>
+        </div>
+      </div>
+      {messages.length > 0 && (
+        <p className="message" role="alert">
+          {messages.join(" ")}
+        </p>
+      )}
+      {INPUTS.map((terminal, i) => (
+        <Handle
+          key={terminal}
+          id={terminal}
+          type="source"
+          position={Position.Left}
+          className={terminal === "GND" ? "jack minus" : "jack signal"}
+          style={{ top: INPUT_TOP + i * INPUT_STEP }}
+        />
+      ))}
+    </article>
+  );
+}
+
+const INPUT_TOP = 80;
+const INPUT_STEP = 40;
+
 /** Stylised power supply with its basic functions. */
 function Device({ data }: NodeProps<DeviceNode>) {
   const { instrument, open, choose } = data;
@@ -267,6 +382,7 @@ function Device({ data }: NodeProps<DeviceNode>) {
         if (!target.closest("button, input")) open(name);
       }}
     >
+      <Group data={data} />
       <header>
         <h2>{name}</h2>
         <span>{info?.model}</span>
@@ -284,31 +400,36 @@ function Device({ data }: NodeProps<DeviceNode>) {
           </p>
           <strong data-tripped={!state || !!state.tripped}>{status}</strong>
         </div>
-        <div className="switch" role="group" aria-label="Output">
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === true}
-            disabled={!supply.canSwitchOn && !state?.output_on}
-            title={
-              supply.entered
-                ? "Set or discard the entered values first"
-                : undefined
-            }
-            // Pressing the lit button again must not do anything.
-            onClick={() => supply.canSwitchOn && supply.on()}
-          >
-            On
-          </button>
-          <button
-            type="button"
-            className="nodrag"
-            aria-pressed={state?.output_on === false}
-            onClick={supply.off}
-          >
-            Off
-          </button>
-        </div>
+        {supply.switchable ? (
+          <div className="switch" role="group" aria-label="Output">
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === true}
+              disabled={!supply.canSwitchOn && !state?.output_on}
+              title={
+                supply.entered
+                  ? "Set or discard the entered values first"
+                  : undefined
+              }
+              // Pressing the lit button again must not do anything.
+              onClick={() => supply.canSwitchOn && supply.on()}
+            >
+              On
+            </button>
+            <button
+              type="button"
+              className="nodrag"
+              aria-pressed={state?.output_on === false}
+              onClick={supply.off}
+            >
+              Off
+            </button>
+            {supply.together && <small>Together with {supply.together}</small>}
+          </div>
+        ) : (
+          <p className="always">May be on, cannot be switched</p>
+        )}
         <form className="nodrag" onSubmit={supply.set}>
           <Field
             label="Voltage"
@@ -368,7 +489,10 @@ function Dut({ data }: NodeProps<DutNode>) {
   const on = data.supplies.some((supply) => supply.state?.output_on);
   const unknown = data.supplies.some((supply) => !supply.state);
   return (
-    <article className="dut" aria-label="Device under test">
+    <article
+      className={data.taps.length > 0 ? "dut tapped" : "dut"}
+      aria-label="Device under test"
+    >
       <h2>{data.name}</h2>
       <div className="chip" aria-hidden="true" />
       <ul>
@@ -400,6 +524,20 @@ function Dut({ data }: NodeProps<DutNode>) {
           />
         </div>
       ))}
+      {data.taps.map(({ terminal, top }) => (
+        <div key={terminal}>
+          <span className="pad right" style={{ top }}>
+            {terminal}
+          </span>
+          <Handle
+            id={`right ${terminal}`}
+            type="source"
+            position={Position.Right}
+            className="gold"
+            style={{ top }}
+          />
+        </div>
+      ))}
     </article>
   );
 }
@@ -417,14 +555,14 @@ function Adapter({ data }: NodeProps<AdapterNode>) {
           <Handle
             id={`in ${id}`}
             type="source"
-            position={Position.Left}
+            position={data.side === "left" ? Position.Left : Position.Right}
             className="gold"
             style={{ top }}
           />
           <Handle
             id={`out ${id}`}
             type="source"
-            position={Position.Right}
+            position={data.side === "left" ? Position.Right : Position.Left}
             className="gold"
             style={{ top }}
           />
@@ -434,24 +572,25 @@ function Adapter({ data }: NodeProps<AdapterNode>) {
   );
 }
 
-/** Cable that does not use the test adapter and runs below it. */
+/** Cable that does not use the boards in between and runs below them. */
 function Around(props: EdgeProps<AroundEdge>) {
   const { sourceX, sourceY, targetX, targetY, data } = props;
-  const { left, y } = data!;
-  const right = left + ADAPTER_WIDTH;
+  const { left, right, y } = data!;
   const bend = 100;
+  // From the left to the right, or the other way round.
+  const [near, far, way] = sourceX < targetX ? [left, right, bend] : [right, left, -bend];
   return (
     <BaseEdge
       id={props.id}
       path={
         `M ${sourceX},${sourceY} ` +
-        `C ${sourceX + bend},${sourceY} ${left - bend},${y} ${left},${y} ` +
-        `L ${right},${y} ` +
-        `C ${right + bend},${y} ${targetX - bend},${targetY} ${targetX},${targetY}`
+        `C ${sourceX + way},${sourceY} ${near - way},${y} ${near},${y} ` +
+        `L ${far},${y} ` +
+        `C ${far + way},${y} ${targetX - way},${targetY} ${targetX},${targetY}`
       }
     />
   );
 }
 
-const NODE_TYPES = { device: Device, adapter: Adapter, dut: Dut };
+const NODE_TYPES = { device: Device, scope: Scope, adapter: Adapter, dut: Dut };
 const EDGE_TYPES = { around: Around };

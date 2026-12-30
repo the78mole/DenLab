@@ -4,6 +4,7 @@
 """
 
 import contextlib
+import math
 import time
 from types import SimpleNamespace
 
@@ -82,6 +83,32 @@ def test_only_values_that_the_supply_allows_are_set(instrument):
         driver.set(20.1, None)
     time.sleep(0.05)
     assert not instrument.session
+
+
+@pytest.mark.parametrize(
+    ("supply", "volt"), [(20.0, 19.8), (19.995, 19.7), (20.24, 20.0), (30.5, None), (0.2, None), (math.nan, None)]
+)
+def test_reachable_voltage_is_stated_when_connecting(instrument, supply, volt):
+    """@relation(INS-019, scope=function)"""
+    instrument.supply = supply
+    ratings = connect(instrument).info.ratings
+    assert (ratings and ratings.max_volt) == volt
+
+
+def test_switching_off_does_not_wait_for_the_reachable_voltage(instrument, monkeypatch):
+    """@relation(INS-019, scope=function)"""
+    driver = Dps150(Config("supply", {"port": instrument.port}, switch_off=True))
+    monkeypatch.setattr(driver, "_read", lambda: pytest.fail("reads the full status"))
+    assert driver.connect().ratings is None
+
+
+def test_nothing_is_set_if_the_reachable_voltage_is_not_a_number(instrument):
+    """@relation(INS-016, scope=function)"""
+    instrument.supply = math.nan
+    driver = connect(instrument)
+    with pytest.raises(Refused):
+        driver.set(5.0, None)
+    assert not [entry for entry in instrument.received if entry[0] == SET]
 
 
 def test_protection_stays_within_the_instrument(instrument):

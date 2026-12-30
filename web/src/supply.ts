@@ -98,6 +98,9 @@ export function useSupply({ name, state, ratings }: Instrument) {
   return {
     volt,
     ampere,
+    switchable: !ratings?.unswitchable,
+    /** Names of the outputs that switch with this one, such as "ch2, ch3". */
+    together: ratings?.switched_with.join(", ") ?? "",
     voltFixed: live && !!ratings?.fixed_volt,
     ampereFixed: live && !!ratings?.fixed_ampere,
     /** What can be entered, if not every value is possible. */
@@ -117,7 +120,7 @@ export function useSupply({ name, state, ratings }: Instrument) {
     busy,
     error,
     // Otherwise the output would come on with the old set values.
-    canSwitchOn: !busy && !!state && !state.output_on && !entered,
+    canSwitchOn: !ratings?.unswitchable && !busy && !!state && !state.output_on && !entered,
     set,
     discard,
     on: () => runAlone(() => command(name, "on")),

@@ -3,7 +3,7 @@
 //!
 //! @relation(INS-002, INS-003, ARCH-009, SAF-010, scope=file)
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -25,7 +25,7 @@ use crate::capture::{Capture, Waveforms};
 use crate::driver;
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::ratings::{above, same, Ratings};
+use crate::ratings::{above, same, InstrumentRatings, Ratings};
 use crate::recording::{Action, Clock, Recorder, Running};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::units::{Ampere, Volt, Watt};
@@ -109,13 +109,19 @@ pub enum Connection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstrumentView {
     /// Address of the output: the name of the instrument, or for one with
-    /// several outputs a name such as `supply.ch1`.
+    /// several outputs a name such as `supply.ch1`. With several functions, it
+    /// is a name such as `combo.scope` or `combo.supply.ch1`.
     ///
-    /// @relation(INS-017, scope=line)
+    /// @relation(INS-017, MOD-015, scope=line)
     pub name: String,
     /// The instrument that the output belongs to.
     #[serde(default)]
     pub instrument: String,
+    /// The function that the output belongs to. Empty if the setup names none.
+    ///
+    /// @relation(INS-028, scope=line)
+    #[serde(default)]
+    pub function: String,
     pub class: Class,
     /// Whether DenLab simulates it. Tests with other ones need `real=true`.
     #[serde(default)]
@@ -130,6 +136,10 @@ pub struct InstrumentView {
     /// @relation(INS-019, scope=line)
     #[serde(default)]
     pub ratings: Option<Ratings>,
+    /// Highest power of all outputs of the instrument together. `null` if it is
+    /// unknown.
+    #[serde(default)]
+    pub total_watt: Option<f64>,
     /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
@@ -217,6 +227,8 @@ impl State {
     fn of(state: &pb::PowerSupplyState, time_ns: u64, ratings: Option<&Ratings>) -> Self {
         let mut state = Self::new(state, time_ns);
         let Some(ratings) = ratings else { return state };
+        // It may always be on.
+        state.output_on |= ratings.unswitchable;
         // A driver might send 0 for what it does not know.
         if ratings.fixed_volt {
             let reported = state.set_volt.filter(|volt| *volt > 0.0);
@@ -363,13 +375,8 @@ impl Limits {
         if ratings.has_opp {
             return Ok(());
         }
-        let threshold = self.current.filter(|_| ratings.has_ocp).map(|l| l.0);
-        let ampere = [ampere, threshold].into_iter().flatten().reduce(f64::min);
-        let allowed = volt.zip(ampere).map(|(volt, ampere)| volt * ampere);
-        // Otherwise, the output may deliver more than it is made for.
-        let rated = ratings.max_watt.filter(|_| ratings.limits_power);
-        let watt = [allowed, rated].into_iter().flatten();
-        let watt = watt.reduce(f64::min).ok_or_else(unknown)?;
+        let watt = self.highest_power(volt, ampere, Some(ratings));
+        let watt = watt.ok_or_else(unknown)?;
         match above(watt, limit.0) {
             true => Err(format!(
                 "the output can deliver {}, which is above the limit of {limit}",
@@ -377,6 +384,53 @@ impl Limits {
             )),
             false => Ok(()),
         }
+    }
+
+    /// The highest power that an output can have with these set values, as far
+    /// as it is known. `ratings` must only have the thresholds that DenLab sets.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn highest_power(
+        &self,
+        volt: Option<f64>,
+        ampere: Option<f64>,
+        ratings: Option<&Ratings>,
+    ) -> Option<f64> {
+        let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
+        let threshold = self.current.filter(|_| is(|r| r.fixed_ampere && r.has_ocp));
+        let ampere = ampere.into_iter().chain(threshold.map(|l| l.0));
+        let allowed = volt.zip(ampere.reduce(f64::min)).map(|(v, a)| v * a);
+        // Otherwise, the output may deliver more than it is made for.
+        let rated = ratings.and_then(|r| r.max_watt.filter(|_| r.limits_power));
+        let threshold = self.power.filter(|_| is(|r| r.fixed_ampere && r.has_opp));
+        let watts = [allowed, rated, threshold.map(|l| l.0)];
+        watts.into_iter().flatten().reduce(f64::min)
+    }
+
+    /// Warnings for values that DenLab cannot lower.
+    ///
+    /// @relation(SAF-019, scope=function)
+    fn fixed_warnings(&self, state: &State, ratings: Option<&Ratings>) -> Vec<String> {
+        let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
+        let (fixed_volt, fixed_ampere) = (is(|r| r.fixed_volt), is(|r| r.fixed_ampere));
+        let is_on = match is(|r| r.unswitchable) {
+            true => "DenLab cannot switch the output, which may be on",
+            false => "The output is on",
+        };
+        let (volt, ampere) = highest(state, ratings);
+        let mut warnings = Vec::new();
+        for (is_fixed, check) in [
+            (fixed_volt, self.check_voltage(state, ratings)),
+            (fixed_ampere, self.check_current(state, ratings)),
+            (
+                fixed_volt || fixed_ampere,
+                self.check_power(volt, ampere, ratings),
+            ),
+        ] {
+            let reason = check.err().filter(|_| is_fixed);
+            warnings.extend(reason.map(|reason| format!("{is_on}, but {reason}")));
+        }
+        warnings
     }
 
     /// Warnings for an output that is already on. Measurements are inaccurate,
@@ -391,19 +445,7 @@ impl Limits {
         let mut warnings = Vec::new();
         let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
         let (fixed_volt, fixed_ampere) = (is(|r| r.fixed_volt), is(|r| r.fixed_ampere));
-        // DenLab cannot lower these values.
-        let (volt, ampere) = highest(state, ratings);
-        for (is_fixed, check) in [
-            (fixed_volt, self.check_voltage(state, ratings)),
-            (fixed_ampere, self.check_current(state, ratings)),
-            (
-                fixed_volt || fixed_ampere,
-                self.check_power(volt, ampere, ratings),
-            ),
-        ] {
-            let reason = check.err().filter(|_| is_fixed);
-            warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
-        }
+        warnings.extend(self.fixed_warnings(state, ratings));
         let (no_volt, no_ampere) = (is(|r| r.unmeasured_volt), is(|r| r.unmeasured_ampere));
         let (volts, amperes) = (Some(self.voltage.0), self.current.map(|l| l.0));
         for (what, value, scale, limit, left_out) in [
@@ -429,6 +471,16 @@ impl Limits {
         }
         warnings
     }
+}
+
+/// The ratings before DenLab has switched on. Nobody knows then what the
+/// thresholds are set to.
+fn without_thresholds(ratings: Option<&Ratings>) -> Option<Ratings> {
+    ratings.cloned().map(|ratings| Ratings {
+        has_ocp: false,
+        has_opp: false,
+        ..ratings
+    })
 }
 
 /// The highest set values that an output can have now, as far as they are known.
@@ -462,6 +514,17 @@ fn settable<T: std::fmt::Display>(
     }
 }
 
+/// Result of switching off everything.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct OffResults {
+    pub outputs: Vec<OffResult>,
+    /// Addresses of the outputs that DenLab cannot switch. They may still be on.
+    ///
+    /// @relation(SAF-018, scope=line)
+    #[serde(default)]
+    pub not_switchable: Vec<String>,
+}
+
 /// Result of switching off one instrument.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OffResult {
@@ -471,12 +534,16 @@ pub struct OffResult {
     pub detail: String,
 }
 
-/// An output of an instrument, as far as the setup uses it.
+/// An output of an instrument, as far as the setup uses it. A function without
+/// one, such as an oscilloscope, counts as one too.
 struct Output {
     /// Its address, such as `supply` or `supply.ch1`.
     name: String,
     /// Name of the output in the messages of the driver. Empty if it has none.
     output: String,
+    /// Empty if the setup names none.
+    function: String,
+    class: Class,
     limits: Limits,
     view: Mutex<InstrumentView>,
     /// Counts how often the output was switched off, so that a command that
@@ -494,7 +561,62 @@ impl Output {
     }
 
     fn contradiction(&self, ratings: Option<&Ratings>) -> Option<String> {
-        ratings?.contradiction(&self.limits)
+        // Otherwise, there is a clearer warning.
+        let ratings = ratings.filter(|ratings| !(ratings.unswitchable && ratings.fixed_volt))?;
+        ratings.contradiction(&self.limits)
+    }
+
+    /// The request to switch on this output, if the set values on the instrument
+    /// are within the limits and the ratings.
+    ///
+    /// @relation(SAF-001, SAF-003, INS-016, INS-019, scope=function)
+    fn checked_on(&self, state: &State) -> std::result::Result<pb::SwitchOn, String> {
+        let ratings = self.view().ratings;
+        let limits = &self.limits;
+        limits.check_on(state, ratings.as_ref())?;
+        let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
+        let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        if let Some(ratings) = &ratings {
+            let settable = state.set_ampere.filter(|_| !fixed_ampere);
+            ratings.check(state.set_volt, None)?;
+            ratings.check(None, settable)?;
+            if let (Some(volt), Some(ampere)) = (state.set_volt, state.set_ampere) {
+                ratings.check_power(volt, ampere)?;
+            }
+        }
+        // The driver cannot compare what only the ratings say.
+        let volts = ratings.as_ref().map_or(0, |ratings| ratings.volts.len());
+        let checked = |value: Option<f64>, is_reported: bool| match value {
+            Some(value) if is_reported => value,
+            _ => f64::NAN,
+        };
+        Ok(pb::SwitchOn {
+            set_volt: checked(state.set_volt, !fixed_volt || volts != 1),
+            set_ampere: checked(state.set_ampere, !fixed_ampere),
+            ovp_volt: Some(limits.voltage.0),
+            ocp_ampere: limits.current.map(|limit| limit.0),
+            opp_watt: limits.power.map(|limit| limit.0),
+            output: self.output.clone(),
+            together: Vec::new(),
+        })
+    }
+
+    /// Warnings that do not need the state of the output.
+    ///
+    /// @relation(SAF-019, scope=function)
+    fn lasting_warnings(&self, ratings: Option<&Ratings>) -> Vec<String> {
+        let mut warnings = Vec::from_iter(self.contradiction(ratings));
+        if ratings.is_some_and(|ratings| ratings.unswitchable) {
+            let unknown = pb::PowerSupplyState {
+                set_volt: f64::NAN,
+                set_ampere: f64::NAN,
+                ..Default::default()
+            };
+            let ratings = without_thresholds(ratings);
+            let state = State::of(&unknown, 0, ratings.as_ref());
+            warnings.extend(self.limits.fixed_warnings(&state, ratings.as_ref()));
+        }
+        warnings
     }
 }
 
@@ -521,6 +643,18 @@ struct Instrument {
     recorder: Arc<Recorder>,
     /// `None` until the driver has introduced itself.
     greeting: Mutex<Option<Greeting>>,
+    /// Held during a capture. Others wait for it only if the driver does nothing
+    /// else meanwhile.
+    ///
+    /// @relation(INS-030, scope=line)
+    capturing: tokio::sync::Mutex<()>,
+    /// What applies to all outputs together. Of the model while the instrument is
+    /// not connected.
+    rated: Mutex<InstrumentRatings>,
+    /// The same for each output, also for those that the setup does not name.
+    ratings: Mutex<OutputRatings>,
+    /// The nets of the setup by the terminals of this instrument, such as `ch1.-`.
+    nets: BTreeMap<String, String>,
     /// Held while it does, so that there is only one more process.
     checking: tokio::sync::Mutex<()>,
     /// Token of a driver that failed during a capture, and why.
@@ -531,9 +665,17 @@ struct Instrument {
 #[derive(Clone)]
 struct Greeting {
     checks_values: bool,
+    /// The driver has named functions, perhaps other than the setup.
+    has_functions: bool,
     /// All outputs of the model with their ratings.
     outputs: OutputRatings,
+    /// The driver neither notices coupled outputs nor excludes them.
+    may_be_coupled: bool,
+    /// Ratings of the model for all outputs together.
+    rated: InstrumentRatings,
 }
+
+type Functions = BTreeMap<String, Class>;
 
 /// Ratings by the name of the output. It is empty for the only output of an
 /// instrument whose outputs have no names.
@@ -552,19 +694,93 @@ fn output_ratings(outputs: Vec<pb::Output>) -> std::result::Result<OutputRatings
     Ok(all)
 }
 
+/// The functions that a driver states in its first message. Its outputs belong
+/// to them.
+///
+/// @relation(ARCH-012, INS-028, scope=function)
+fn stated_functions(hello: &pb::Hello) -> std::result::Result<Functions, String> {
+    let mut functions = Functions::new();
+    match (hello.protocol_version, hello.functions.is_empty()) {
+        (pb::VERSION_FUNCTIONS, true) => {
+            return Err("the driver does not state any function".into())
+        }
+        (version, false) if version < pb::VERSION_FUNCTIONS => {
+            return Err(format!(
+                "an instrument with several functions needs version {} of the driver protocol",
+                pb::VERSION_FUNCTIONS
+            ))
+        }
+        _ => {}
+    }
+    for pb::Function {
+        name,
+        instrument_class: class,
+    } in &hello.functions
+    {
+        if !setup::is_name(name) {
+            return Err(format!(
+                "the driver states a function \"{name}\", which is not valid"
+            ));
+        }
+        // Nobody would know how to switch it off.
+        let class = Class::named(class).ok_or_else(|| {
+            format!("the service does not know the class \"{class}\" of the function \"{name}\"")
+        })?;
+        if functions.insert(name.clone(), class).is_some() {
+            return Err(format!("the driver states the function \"{name}\" twice"));
+        }
+    }
+    for (name, class) in &functions {
+        let of_function = |output: &&pb::Output| function_of(&output.name) == name;
+        let outputs = Vec::from_iter(hello.outputs.iter().filter(of_function));
+        let fits = match class.has_output() {
+            // Either one without a name of its own or several with one.
+            true => outputs.len() == 1 || outputs.iter().all(|output| output.name != *name),
+            false => outputs.is_empty(),
+        };
+        if !fits || (class.has_output() && outputs.is_empty()) {
+            return Err(format!(
+                "the outputs that the driver states do not fit to the class {class} of the \
+                 function \"{name}\""
+            ));
+        }
+    }
+    Ok(functions)
+}
+
+/// Name of the function that an output belongs to.
+fn function_of(output: &str) -> &str {
+    output
+        .split_once('.')
+        .map_or(output, |(function, _)| function)
+}
+
+/// Whether an output or an oscilloscope of the instrument has this name.
+fn has_terminals(hello: &pb::Hello, name: &str) -> bool {
+    let is_oscilloscope = |function: &pb::Function| {
+        function.name == name && function.instrument_class == Class::Oscilloscope.to_string()
+    };
+    hello.outputs.iter().any(|output| output.name == name)
+        || hello.functions.iter().any(is_oscilloscope)
+}
+
 /// The outputs that a driver states in its first message.
 ///
 /// @relation(ARCH-012, INS-017, scope=function)
 fn stated_outputs(hello: &pb::Hello) -> std::result::Result<OutputRatings, String> {
-    match hello.protocol_version {
+    let outputs = match hello.protocol_version {
+        pb::VERSION_SWITCHING if hello.outputs.is_empty() => output_ratings(vec![pb::Output {
+            name: String::new(),
+            ratings: hello.ratings.clone(),
+        }]),
         pb::VERSION => output_ratings(vec![pb::Output {
             name: String::new(),
             ratings: hello.ratings.clone(),
         }]),
-        pb::VERSION_OUTPUTS if hello.outputs.is_empty() => {
+        pb::VERSION_OUTPUTS | pb::VERSION_TOGETHER if hello.outputs.is_empty() => {
             Err("the driver does not state any output".into())
         }
-        pb::VERSION_OUTPUTS => {
+        pb::VERSION_OUTPUTS | pb::VERSION_SWITCHING | pb::VERSION_TOGETHER => {
             let mut names = hello.outputs.iter().map(|output| &output.name);
             // The setup could not name such an output.
             if let Some(name) = names.find(|name| !setup::is_name(name)) {
@@ -574,11 +790,84 @@ fn stated_outputs(hello: &pb::Hello) -> std::result::Result<OutputRatings, Strin
             }
             output_ratings(hello.outputs.clone())
         }
+        pb::VERSION_FUNCTIONS => {
+            let functions = stated_functions(hello)?;
+            // The first name is that of its function, so a setup could not name
+            // an output with more or other ones.
+            let is_valid = |name: &str| match name.split_once('.') {
+                Some((function, output)) => {
+                    functions.contains_key(function) && setup::is_name(output)
+                }
+                None => functions.contains_key(name),
+            };
+            let mut names = hello.outputs.iter().map(|output| &output.name);
+            if let Some(name) = names.find(|name| !is_valid(name)) {
+                return Err(format!(
+                    "the driver states an output \"{name}\", which belongs to none of its functions"
+                ));
+            }
+            output_ratings(hello.outputs.clone())
+        }
         version => Err(format!(
             "the service has version {} of the driver protocol, the driver has version {version}",
-            pb::VERSION_OUTPUTS
+            pb::VERSION_FUNCTIONS
         )),
+    }?;
+    // Otherwise, an older service would accept the driver too.
+    if hello.protocol_version < pb::VERSION_SWITCHING && !unswitchable(&outputs).is_empty() {
+        let version = pb::VERSION_SWITCHING;
+        return Err(format!(
+            "an output that cannot be switched needs version {version} of the driver protocol"
+        ));
     }
+    check_groups(hello.protocol_version, &outputs)?;
+    Ok(outputs)
+}
+
+/// Checks what a driver says about outputs that only switch together. Each of
+/// them must state all others, so that none is forgotten.
+///
+/// @relation(ARCH-012, SAF-017, scope=function)
+fn check_groups(version: u32, outputs: &OutputRatings) -> std::result::Result<(), String> {
+    let group = |name: &String| -> BTreeSet<String> {
+        let ratings = outputs.get(name).and_then(Option::as_ref);
+        let others = ratings.map_or(Vec::new(), |ratings| ratings.switched_with.clone());
+        others.into_iter().chain([name.clone()]).collect()
+    };
+    let unswitchable = unswitchable(outputs);
+    for (name, ratings) in outputs {
+        let others = ratings.iter().flat_map(|ratings| &ratings.switched_with);
+        for other in others {
+            if version < pb::VERSION_TOGETHER {
+                return Err(format!(
+                    "outputs that only switch together need version {} of the driver protocol",
+                    pb::VERSION_TOGETHER
+                ));
+            }
+            if other == name || !outputs.contains_key(other) || group(other) != group(name) {
+                return Err(format!(
+                    "the driver states that the output \"{name}\" switches together with \
+                     \"{other}\", but each output of such a group must state all others"
+                ));
+            }
+            if unswitchable.contains(&&name[..]) {
+                return Err(format!(
+                    "the driver states that the output \"{name}\" cannot be switched and that \
+                     it switches together with \"{other}\""
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Names of the outputs that DenLab cannot switch.
+///
+/// @relation(SAF-018, scope=function)
+fn unswitchable(outputs: &OutputRatings) -> Vec<&str> {
+    let is_one = |ratings: &Option<Ratings>| ratings.as_ref().is_some_and(|r| r.unswitchable);
+    let names = outputs.iter().filter(|(_, ratings)| is_one(ratings));
+    names.map(|(name, _)| &name[..]).collect()
 }
 
 #[derive(Default)]
@@ -590,12 +879,81 @@ struct Process {
 }
 
 impl Instrument {
+    /// Whether something may have to be switched off, also in a function that the
+    /// setup does not name.
     fn has_output(&self) -> bool {
-        self.config.class.has_output()
+        match self.greeting() {
+            // Also if the setup names no functions, so that the driver was rejected.
+            Some(greeting) if greeting.has_functions => !greeting.outputs.is_empty(),
+            _ => self.has_functions() || self.outputs[0].class.has_output(),
+        }
+    }
+
+    /// Whether the setup names functions of this instrument.
+    fn has_functions(&self) -> bool {
+        !self.config.functions.is_empty()
+    }
+
+    /// Whether its only output has no name.
+    fn is_single(&self) -> bool {
+        !self.has_functions() && self.config.outputs.is_empty()
+    }
+
+    /// The outputs that can be measured and switched.
+    fn supplies(&self) -> impl Iterator<Item = &Output> {
+        let outputs = self.outputs.iter();
+        outputs.filter(|output| output.class.has_output())
     }
 
     fn token(&self) -> Option<String> {
         self.token.lock().unwrap().clone()
+    }
+
+    /// Whether a driver has the functions and classes that the setup says.
+    ///
+    /// @relation(INS-028, MOD-015, scope=function)
+    fn fits_functions(&self, hello: &pb::Hello) -> std::result::Result<Functions, String> {
+        let functions = stated_functions(hello)?;
+        if functions.is_empty() {
+            return match self.config.class {
+                Some(class) if hello.instrument_class == class.to_string() => Ok(functions),
+                Some(class) => Err(format!(
+                    "the driver is for the class {}, the setup says {class}",
+                    hello.instrument_class
+                )),
+                None => Err(format!(
+                    "the instrument has only one function, so the setup must have \"class: {}\" \
+                     and no \"functions\"",
+                    hello.instrument_class
+                )),
+            };
+        }
+        let all = functions.iter();
+        let names = Vec::from_iter(all.map(|(name, class)| format!("{name} ({class})")));
+        let names = names.join(", ");
+        if !self.has_functions() {
+            return Err(format!(
+                "the instrument has several functions. The setup must name those it uses in \
+                 \"functions\": {names}"
+            ));
+        }
+        for (name, own) in &self.config.functions {
+            match functions.get(name) {
+                None => {
+                    return Err(format!(
+                        "the instrument has no function \"{name}\", only: {names}"
+                    ))
+                }
+                Some(class) if *class != own.class => {
+                    return Err(format!(
+                        "the function \"{name}\" has the class {class}, the setup says {}",
+                        own.class
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(functions)
     }
 
     /// Whether a driver has these outputs. The setup must name those it uses.
@@ -603,9 +961,31 @@ impl Instrument {
     /// @relation(MOD-014, scope=function)
     fn fits(&self, outputs: &OutputRatings) -> std::result::Result<(), String> {
         let missing = |own: &&Output| !outputs.contains_key(&own.output);
-        let Some(missing) = self.outputs.iter().find(missing) else {
+        // A class without outputs has one without a name if it is the only function.
+        let own = self.outputs.iter();
+        let mut own = own.filter(|own| own.class.has_output() || own.function.is_empty());
+        let Some(missing) = own.find(missing) else {
             return Ok(());
         };
+        let function = &missing.function;
+        if !function.is_empty() {
+            let all = outputs.keys().filter(|name| function_of(name) == function);
+            let names = Vec::from_iter(all.filter_map(|name| name.split_once('.')));
+            let names = Vec::from_iter(names.into_iter().map(|(_, name)| name)).join(", ");
+            return Err(match missing.output.split_once('.') {
+                None => format!(
+                    "the outputs of the function \"{function}\" have names. The setup must name \
+                     those it uses in \"outputs\": {names}"
+                ),
+                Some(_) if names.is_empty() => format!(
+                    "the function \"{function}\" has one output without a name, so the setup must \
+                     not have \"outputs\" for it"
+                ),
+                Some((_, output)) => {
+                    format!("the function \"{function}\" has no output \"{output}\", only: {names}")
+                }
+            });
+        }
         let names = Vec::from_iter(outputs.keys().map(String::as_str)).join(", ");
         Err(match (&missing.output[..], &names[..]) {
             ("", _) => format!(
@@ -622,27 +1002,33 @@ impl Instrument {
     /// The outputs in an answer of the driver. Every output of the setup must
     /// be there, otherwise it would never be measured.
     fn states(&self, answer: pb::ToService) -> std::result::Result<Vec<Measured>, Failed> {
-        let supplies = self.has_output();
+        let wrong = || Failed {
+            reason: "the driver gave a wrong answer".into(),
+            lost: true,
+        };
+        let functions = self.has_functions();
+        let supplies = !functions && self.has_output();
         let states = match answer.body {
-            Some(Answer::Oscilloscope(_)) if !supplies => return Ok(Vec::new()),
+            Some(Answer::Oscilloscope(_)) if !functions && !supplies => return Ok(Vec::new()),
             Some(Answer::PowerSupply(state)) if supplies => vec![state],
-            Some(Answer::PowerSupplies(states)) if supplies => states.outputs,
+            Some(Answer::PowerSupplies(states)) if supplies || functions => states.outputs,
             Some(Answer::Failed(failed)) => {
                 return Err(Failed {
                     reason: failed.reason,
                     lost: failed.connection_lost,
                 })
             }
-            _ => Vec::new(),
+            _ => return Err(wrong()),
         };
+        let ratings = self.ratings.lock().unwrap().clone();
         let states: Vec<Measured> = states
             .into_iter()
             .map(|state| {
-                let own = self.outputs.iter().find(|own| own.output == state.output);
-                let ratings = own.and_then(|own| own.view().ratings);
+                let ratings = ratings.get(&state.output).cloned().flatten();
                 Measured {
                     state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
                     output: state.output,
+                    coupled_with: state.coupled_with,
                 }
             })
             .collect();
@@ -650,28 +1036,34 @@ impl Instrument {
         names.sort();
         let unique = names.windows(2).all(|pair| pair[0] != pair[1]);
         let complete = |own: &Output| names.contains(&&own.output);
-        match unique && self.outputs.iter().all(complete) {
+        match unique && self.supplies().all(complete) {
             true => Ok(states),
-            false => Err(Failed {
-                reason: "the driver gave a wrong answer".into(),
-                lost: true,
-            }),
+            false => Err(wrong()),
         }
     }
 
     fn store(&self, states: &[Measured]) {
-        let others: Vec<String> = states
+        let unswitchable = self.unswitchable();
+        let on = states
             .iter()
-            .filter(|other| other.state.output_on)
+            .filter(|other| other.state.output_on && !unswitchable.contains(&other.output))
             .filter(|other| self.outputs.iter().all(|own| own.output != other.output))
             .map(|other| {
                 let output = &other.output;
                 format!("The output {output} is on, but the setup does not name it")
-            })
-            .collect();
+            });
+        let others: Vec<String> = on.chain(self.general_warnings()).collect();
         for output in &self.outputs {
             if let Some(measured) = states.iter().find(|state| state.output == output.output) {
-                self.store_one(output, measured.state.clone(), &others);
+                let coupled = coupled_warning(states, &output.output);
+                let warnings = Vec::from_iter(coupled.into_iter().chain(others.clone()));
+                self.store_one(output, measured.state.clone(), &warnings);
+            } else if self.has_functions() {
+                // Perhaps the setup only names the oscilloscope.
+                let mut view = output.view.lock().unwrap();
+                if view.connection == Connection::Connected {
+                    view.warnings.clone_from(&others);
+                }
             }
         }
     }
@@ -689,13 +1081,10 @@ impl Instrument {
         {
             return;
         }
-        // Before DenLab has switched on, nobody knows what the thresholds are.
-        let has = output.has_thresholds.load(Ordering::SeqCst);
-        let ratings = view.ratings.clone().map(|ratings| Ratings {
-            has_ocp: ratings.has_ocp && has,
-            has_opp: ratings.has_opp && has,
-            ..ratings
-        });
+        let ratings = match output.has_thresholds.load(Ordering::SeqCst) {
+            true => view.ratings.clone(),
+            false => without_thresholds(view.ratings.as_ref()),
+        };
         view.warnings = output.limits.warnings(&state, ratings.as_ref());
         let contradiction = output.contradiction(view.ratings.as_ref());
         view.warnings.extend(contradiction);
@@ -710,6 +1099,10 @@ impl Instrument {
     fn disconnected(&self, connection: Connection, error: String) {
         *self.token.lock().unwrap() = None;
         let greeting = self.greeting();
+        *self.rated.lock().unwrap() = greeting.clone().map(|g| g.rated).unwrap_or_default();
+        *self.ratings.lock().unwrap() = greeting.clone().map(|g| g.outputs).unwrap_or_default();
+        let general = self.general_warnings();
+        let total_watt = self.rated.lock().unwrap().max_watt;
         for (i, output) in self.outputs.iter().enumerate() {
             let mut view = output.view.lock().unwrap();
             if view.error.as_ref() != Some(&error) {
@@ -725,7 +1118,9 @@ impl Instrument {
             // The next instrument may be another one of the same model.
             let model = greeting.as_ref().map(|greeting| &greeting.outputs);
             view.ratings = model.and_then(|model| model.get(&output.output)?.clone());
-            view.warnings = Vec::from_iter(output.contradiction(view.ratings.as_ref()));
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
+            view.warnings = output.lasting_warnings(view.ratings.as_ref());
+            view.warnings.extend(general.clone());
         }
     }
 
@@ -750,6 +1145,131 @@ impl Instrument {
         self.greeting.lock().unwrap().clone()
     }
 
+    /// Names of the outputs that DenLab cannot switch, also those that the setup
+    /// does not name. Empty while the driver has not introduced itself.
+    fn unswitchable(&self) -> Vec<String> {
+        let greeting = self.greeting();
+        let names = greeting.iter().flat_map(|g| unswitchable(&g.outputs));
+        names.map(Into::into).collect()
+    }
+
+    /// Warnings that apply with and without a connection: for coupled outputs that
+    /// the driver would not notice, and for outputs that DenLab cannot switch and
+    /// that nothing else shows, because the setup does not name them.
+    ///
+    /// @relation(SAF-018, INS-021, scope=function)
+    fn general_warnings(&self) -> Vec<String> {
+        let mut names = self.unswitchable();
+        names.retain(|name| self.outputs.iter().all(|own| own.output != *name));
+        let warning = |name| {
+            format!(
+                "The output {name} may be on: DenLab cannot switch it, and the setup does not \
+                 name it"
+            )
+        };
+        let may_be_coupled = self.greeting().is_some_and(|g| g.may_be_coupled);
+        let coupled = may_be_coupled.then(|| {
+            "The driver cannot tell whether outputs are coupled (series, parallel, tracking). \
+             Check this on the instrument before switching on: a set value could also change \
+             another output, without a check of its limits"
+                .to_string()
+        });
+        let mut warnings = Vec::from_iter(names.into_iter().map(warning).chain(coupled));
+        warnings.extend(self.connected_warnings());
+        warnings
+    }
+
+    /// Warnings for terminals that are connected inside the instrument, although
+    /// they are in different nets of the setup.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn connected_warnings(&self) -> Vec<String> {
+        let rated = self.rated.lock().unwrap();
+        let warning = |terminals: &Vec<String>| {
+            let mut used = terminals.iter().filter_map(|terminal| {
+                let net = self.nets.get(terminal)?;
+                Some((terminal, net))
+            });
+            let (one, net) = used.next()?;
+            let (other, other_net) = used.find(|(_, other)| *other != net)?;
+            Some(format!(
+                "{one} and {other} are connected inside the instrument, but the setup has them \
+                 in the different nets {net} and {other_net}. This can be a short circuit"
+            ))
+        };
+        rated.connected.iter().filter_map(warning).collect()
+    }
+
+    /// Checks the power of all outputs together. `switched_on` are those that are
+    /// to be on as well, `changed` has new set values for one output.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn check_total(
+        &self,
+        states: &[Measured],
+        switched_on: &[&Output],
+        changed: Option<(&Output, Option<f64>, Option<f64>)>,
+    ) -> std::result::Result<(), String> {
+        let all_ratings = self.ratings.lock().unwrap().clone();
+        let mut watts = Vec::new();
+        for Measured { output, state, .. } in states {
+            let is_switched_on = switched_on.iter().any(|on| on.output == *output);
+            if !state.output_on && !is_switched_on {
+                continue;
+            }
+            let own = self.outputs.iter().find(|own| own.output == *output);
+            let ratings = all_ratings.get(output).cloned().flatten();
+            let has_thresholds =
+                |own: &Output| is_switched_on || own.has_thresholds.load(Ordering::SeqCst);
+            let ratings = match own.is_some_and(has_thresholds) {
+                true => ratings,
+                false => without_thresholds(ratings.as_ref()),
+            };
+            let (volt, ampere) = match changed.filter(|(own, ..)| own.output == *output) {
+                Some((_, volt, ampere)) => (volt, ampere),
+                None => highest(state, ratings.as_ref()),
+            };
+            let limits = own.map_or_else(Limits::default, |own| own.limits.clone());
+            let watt = limits.highest_power(volt, ampere, ratings.as_ref());
+            watts.push((self.address(output), watt));
+        }
+        self.rated.lock().unwrap().check(&watts)
+    }
+
+    /// The outputs that switch when this one does. It comes first. Also the names
+    /// of those that the setup does not name.
+    ///
+    /// @relation(SAF-017, scope=function)
+    fn together<'a>(&'a self, output: &'a Output) -> (Vec<&'a Output>, Vec<String>) {
+        let greeting = self.greeting();
+        let ratings = greeting.and_then(|greeting| greeting.outputs.get(&output.output)?.clone());
+        let (mut outputs, mut unnamed) = (vec![output], Vec::new());
+        for name in ratings.map_or(Vec::new(), |ratings| ratings.switched_with) {
+            match self.outputs.iter().find(|own| own.output == name) {
+                Some(own) => outputs.push(own),
+                None => unnamed.push(name),
+            }
+        }
+        (outputs, unnamed)
+    }
+
+    /// How often each output of the setup was switched off.
+    fn switched_off(&self) -> Vec<u64> {
+        let count = |output: &Output| output.switched_off.load(Ordering::SeqCst);
+        self.outputs.iter().map(count).collect()
+    }
+
+    /// Whether DenLab can switch at least one output.
+    fn is_switchable(&self) -> bool {
+        let outputs = self.greeting().map_or(0, |greeting| greeting.outputs.len());
+        self.has_output() && (outputs == 0 || self.unswitchable().len() < outputs)
+    }
+
+    /// Address of one of its outputs.
+    fn address(&self, output: &str) -> String {
+        setup::address(&[&self.name, output])
+    }
+
     fn connection(&self) -> Connection {
         self.outputs[0].view.lock().unwrap().connection
     }
@@ -759,6 +1279,45 @@ impl Instrument {
 struct Measured {
     output: String,
     state: State,
+    /// Names of the outputs that are coupled with it now.
+    coupled_with: Vec<String>,
+}
+
+/// Warning if an output is coupled with others.
+///
+/// @relation(INS-021, scope=function)
+fn coupled_warning(states: &[Measured], output: &str) -> Option<String> {
+    let mut others = BTreeSet::new();
+    for state in states {
+        let names = state.coupled_with.iter().map(String::as_str);
+        if state.output == output {
+            // Also one whose state the driver has left out.
+            others.extend(names);
+        } else if names.into_iter().any(|name| name == output) {
+            others.insert(&state.output);
+        }
+    }
+    others.remove(output);
+    if others.is_empty() {
+        return None;
+    }
+    let is_on = |name: &&str| {
+        let mut states = states.iter();
+        states.any(|state| state.output == *name && state.state.output_on)
+    };
+    let on = std::iter::once(output).chain(others.iter().copied());
+    let on = Vec::from_iter(on.filter(is_on)).join(" and ");
+    let others = Vec::from_iter(others).join(" and ");
+    Some(match on.is_empty() {
+        true => format!(
+            "The output is coupled with {others} on the instrument. DenLab neither sets it nor \
+             switches it on"
+        ),
+        false => format!(
+            "The output is coupled with {others} on the instrument while {on} is on. The limits \
+             may not hold: switch off and end the coupling"
+        ),
+    })
 }
 
 /// Why a driver has not carried out a request.
@@ -790,17 +1349,65 @@ pub struct Service {
     pub player: Player,
 }
 
-fn output(address: &str, supply: &setup::Supply, config: &setup::Instrument) -> Output {
+impl Service {
+    /// Checks the power of all outputs of an instrument that are on at the same
+    /// time, with their set values. One that is not known does not count.
+    ///
+    /// @relation(INS-019, scope=function)
+    pub(crate) fn check_together(
+        &self,
+        instrument: &str,
+        on: &[(&str, Option<f64>, Option<f64>)],
+    ) -> std::result::Result<(), String> {
+        let instrument = &self.instruments[instrument];
+        let watts = on.iter().filter_map(|(name, volt, ampere)| {
+            let own = instrument.outputs.iter().find(|own| own.name == *name)?;
+            let view = own.view();
+            // The test need not state what DenLab cannot set.
+            let fixed = view.ratings.as_ref();
+            let selected = view.state.and_then(|state| state.set_volt);
+            let fixed_volt = fixed
+                .filter(|r| r.fixed_volt)
+                .and_then(|r| selected.or(r.max_volt));
+            let fixed_ampere = fixed.filter(|r| r.fixed_ampere).and_then(|r| r.max_ampere);
+            let (volt, ampere) = (volt.or(fixed_volt), ampere.or(fixed_ampere));
+            let watt = own.limits.highest_power(volt, ampere, fixed)?;
+            Some((name.to_string(), Some(watt)))
+        });
+        let watts = Vec::from_iter(watts);
+        instrument.rated.lock().unwrap().check(&watts)
+    }
+}
+
+/// The nets of the setup by the terminals of an instrument, without its name.
+fn nets(setup: &setup::Setup, instrument: &str) -> BTreeMap<String, String> {
+    let mut nets = BTreeMap::new();
+    for (net, terminals) in &setup.connections {
+        for terminal in terminals {
+            if let Some((owner, terminal)) = terminal.split_once('.') {
+                if owner == instrument {
+                    nets.insert(terminal.to_string(), net.clone());
+                }
+            }
+        }
+    }
+    nets
+}
+
+fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
     let limits = &supply.limits;
     Output {
         name: address.into(),
         output: supply.output.clone(),
+        function: supply.function.clone(),
+        class: supply.class,
         limits: limits.clone(),
         view: Mutex::new(InstrumentView {
             name: address.into(),
             instrument: supply.instrument.clone(),
-            class: config.class,
-            simulated: config.driver.is_simulated(),
+            function: supply.function.clone(),
+            class: supply.class,
+            simulated: driver.is_simulated(),
             connection: Connection::Connecting,
             error: None,
             info: None,
@@ -810,6 +1417,7 @@ fn output(address: &str, supply: &setup::Supply, config: &setup::Instrument) -> 
                 watt: limits.power.map(|l| l.0),
             },
             ratings: None,
+            total_watt: None,
             state: None,
             warnings: Vec::new(),
         }),
@@ -842,7 +1450,7 @@ impl Service {
                     config: config.clone(),
                     outputs: outputs
                         .filter(|(_, supply)| supply.instrument == *name)
-                        .map(|(address, supply)| output(address, supply, config))
+                        .map(|(address, supply)| output(address, supply, &config.driver))
                         .collect(),
                     token: Mutex::default(),
                     process: tokio::sync::Mutex::default(),
@@ -850,6 +1458,10 @@ impl Service {
                     switching: tokio::sync::Mutex::default(),
                     recorder: recorder.clone(),
                     greeting: Mutex::default(),
+                    capturing: tokio::sync::Mutex::default(),
+                    rated: Mutex::default(),
+                    ratings: Mutex::default(),
+                    nets: nets(&setup.setup, name),
                     checking: tokio::sync::Mutex::default(),
                     failed: watch::Sender::default(),
                 };
@@ -1040,12 +1652,19 @@ impl Service {
                 command
             }
         };
+        let functions = instrument.config.functions.iter();
+        let functions = functions.map(|(name, function)| driver::Function {
+            name: name.clone(),
+            class: function.class,
+        });
+        let outputs = instrument.supplies().map(|output| output.output.clone());
         let config = driver::Config {
             name: instrument.name.clone(),
             class: instrument.config.class,
+            functions: functions.collect(),
             state_dir: self.state_dir.clone(),
             simulation: instrument.config.simulation.clone(),
-            outputs: instrument.config.outputs.keys().cloned().collect(),
+            outputs: outputs.filter(|output| !output.is_empty()).collect(),
             connection: instrument.config.connection.clone(),
         };
         command
@@ -1096,12 +1715,26 @@ impl Service {
                 .into());
         };
         let model = stated_outputs(&hello).and_then(|outputs| {
-            if hello.instrument_class != instrument.config.class.to_string() {
-                return Err(format!(
-                    "the driver is for the class {}, the setup says {}",
-                    hello.instrument_class, instrument.config.class
-                ));
+            let functions = instrument.fits_functions(&hello);
+            let rated = hello.instrument.clone().unwrap_or_default();
+            let checked = InstrumentRatings::new(rated, |name| has_terminals(&hello, name));
+            let rated = checked.clone().unwrap_or_default();
+            // Also if the setup does not fit: switching off needs to know which
+            // outputs cannot be switched.
+            if functions.is_ok() || !hello.functions.is_empty() {
+                *instrument.greeting.lock().unwrap() = Some(Greeting {
+                    checks_values: hello.checks_values,
+                    has_functions: !hello.functions.is_empty(),
+                    outputs: outputs.clone(),
+                    may_be_coupled: outputs.len() > 1
+                        && hello.coupling() == pb::Coupling::Unspecified,
+                    rated: rated.clone(),
+                });
+                *instrument.rated.lock().unwrap() = rated;
+                *instrument.ratings.lock().unwrap() = outputs.clone();
             }
+            functions?;
+            checked?;
             instrument.fits(&outputs).map(|()| outputs)
         });
         let model = match model {
@@ -1116,13 +1749,15 @@ impl Service {
                 return Err(ConnectError::Rejected(reason));
             }
         };
+        let general = instrument.general_warnings();
+        let total_watt = instrument.rated.lock().unwrap().max_watt;
         for output in &instrument.outputs {
-            output.view.lock().unwrap().ratings = model[&output.output].clone();
+            let mut view = output.view.lock().unwrap();
+            view.ratings = model.get(&output.output).cloned().flatten();
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
+            view.warnings = output.lasting_warnings(view.ratings.as_ref());
+            view.warnings.extend(general.clone());
         }
-        *instrument.greeting.lock().unwrap() = Some(Greeting {
-            checks_values: hello.checks_values,
-            outputs: model.clone(),
-        });
         let welcome = Request::Welcome(pb::Welcome {
             heartbeat_timeout_ms: HEARTBEAT_TIMEOUT.as_millis() as u32,
         });
@@ -1137,8 +1772,9 @@ impl Service {
             _ => return Err("the driver did not answer Connected".to_string().into()),
         };
         // Trying again would not change the driver.
-        let actual = match hello.protocol_version {
-            pb::VERSION => output_ratings(vec![pb::Output {
+        let has_names = !hello.outputs.is_empty() && hello.protocol_version != pb::VERSION;
+        let actual = match has_names || !hello.functions.is_empty() {
+            false => output_ratings(vec![pb::Output {
                 name: String::new(),
                 ratings: info.ratings,
             }]),
@@ -1152,21 +1788,53 @@ impl Service {
             let reason = format!("the driver has not stated the output \"{name}\" before");
             return Err(ConnectError::Rejected(reason));
         }
+        // An older service would not have noticed that.
+        let known = unswitchable(&model);
+        if unswitchable(&actual)
+            .iter()
+            .any(|name| !known.contains(name))
+        {
+            let reason = "the driver has not stated before that an output cannot be switched";
+            return Err(ConnectError::Rejected(reason.into()));
+        }
+        // @relation(SAF-017, scope=line)
+        for (name, actual) in &actual {
+            let others = actual.as_ref().map_or(&[][..], |r| &r.switched_with);
+            let known = model[name].as_ref().map_or(&[][..], |r| &r.switched_with);
+            if !others.is_empty() && others != known {
+                let reason = "the driver has not stated before which outputs switch together";
+                return Err(ConnectError::Rejected(reason.into()));
+            }
+        }
+        if let Some(rated) = info.instrument {
+            let actual = InstrumentRatings::new(rated, |name| has_terminals(&hello, name));
+            let actual = actual.map_err(ConnectError::Rejected)?;
+            let mut rated = instrument.rated.lock().unwrap();
+            let model = std::mem::take(&mut *rated);
+            *rated = actual.or_model(model);
+        }
+        let total_watt = instrument.rated.lock().unwrap().max_watt;
         let info = Info {
             manufacturer: info.manufacturer,
             model: info.model,
             serial_number: info.serial_number,
             output_stays_on: info.output_stays_on,
         };
-        for output in &instrument.outputs {
-            let mut view = output.view.lock().unwrap();
-            let model = model[&output.output].clone();
-            let actual = actual.get(&output.output).cloned().flatten();
-            view.connection = Connection::Connected;
-            view.ratings = match actual {
+        let ratings = model.into_iter().map(|(name, model)| {
+            let actual = actual.get(&name).cloned().flatten();
+            let ratings = match actual {
                 Some(actual) => Some(actual.or_model(model.as_ref())),
                 None => model,
             };
+            (name, ratings)
+        });
+        let ratings = OutputRatings::from_iter(ratings);
+        *instrument.ratings.lock().unwrap() = ratings.clone();
+        for output in &instrument.outputs {
+            let mut view = output.view.lock().unwrap();
+            view.connection = Connection::Connected;
+            view.total_watt = total_watt.filter(|_| output.class.has_output());
+            view.ratings = ratings.get(&output.output).cloned().flatten();
             view.error = None;
             view.info = Some(info.clone());
         }
@@ -1207,10 +1875,12 @@ impl Service {
     async fn measure(&self, instrument: &Instrument, token: &str) -> String {
         loop {
             let started = Instant::now();
-            // A capture can take longer than an answer may take.
-            let capturing = match instrument.has_output() {
+            // A capture can take longer than an answer may take. An instrument
+            // with several functions answers all the same.
+            // @relation(INS-030, scope=line)
+            let capturing = match instrument.has_functions() || instrument.has_output() {
                 true => None,
-                false => Some(instrument.commands.lock().await),
+                false => Some(instrument.capturing.lock().await),
             };
             if let Err(error) = self.read(instrument, token).await {
                 return error;
@@ -1299,20 +1969,27 @@ impl Service {
         self.player.abort(&message);
         let mut others = JoinSet::new();
         for other in self.instruments.values() {
-            if !Arc::ptr_eq(other, instrument) && other.has_output() {
+            if !Arc::ptr_eq(other, instrument) && other.is_switchable() {
                 let (service, other) = (self.clone(), other.clone());
                 others.spawn(async move { service.switch_off(&other, None).await });
             }
         }
-        let result = self.force_off(instrument, Some(token)).await;
-        if instrument.has_output() {
-            let result = match result {
-                Ok(()) => match instrument.config.outputs.is_empty() {
+        let result = match self.force_off(instrument, Some(token)).await {
+            Ok(()) => {
+                let except: Vec<_> = instrument.unswitchable();
+                match instrument.is_single() {
+                    _ if !instrument.is_switchable() => "DenLab cannot switch it off".to_string(),
+                    _ if !except.is_empty() => format!(
+                        "all outputs were switched off except {}, which DenLab cannot switch",
+                        except.join(", ")
+                    ),
                     true => "the output was switched off".to_string(),
                     false => "all outputs were switched off".to_string(),
-                },
-                Err(error) => may_be_on(instrument, &error),
-            };
+                }
+            }
+            Err(error) => may_be_on(instrument, &error),
+        };
+        if instrument.has_output() {
             instrument.disconnected(Connection::Lost, format!("{reason}; {result}"));
         }
         while let Some(result) = others.join_next().await {
@@ -1367,13 +2044,15 @@ impl Service {
     ///
     /// @relation(SAF-010, SAF-012, SAF-016, scope=function)
     async fn switch_off(&self, instrument: &Instrument, only: Option<&Output>) -> OffResult {
-        let outputs = match only {
-            Some(output) => std::slice::from_ref(output),
-            None => &instrument.outputs[..],
+        let mut outputs = match only {
+            Some(output) => instrument.together(output).0,
+            None => instrument.supplies().collect(),
         };
+        let unswitchable = instrument.unswitchable();
+        outputs.retain(|output| !unswitchable.contains(&output.output));
         let recorder = &self.recorder;
-        let begin = |output: &Output| recorder.begin(&output.name, Action::Off, (None, None));
-        let numbers: Vec<_> = outputs.iter().map(begin).collect();
+        let names: Vec<_> = outputs.iter().map(|output| &output.name[..]).collect();
+        let numbers = recorder.begin_all(&names, Action::Off, (None, None));
         for output in outputs {
             output.switched_off.fetch_add(1, Ordering::SeqCst);
         }
@@ -1388,6 +2067,7 @@ impl Service {
     async fn switch_off_now(&self, instrument: &Instrument, only: Option<&Output>) -> OffResult {
         let token = instrument.token();
         let name = only.map_or(&instrument.name, |output| &output.name);
+        let mut reason = "the driver was not connected".to_string();
         if let Some(token) = &token {
             // One after the other: a driver answers a request to switch off
             // with Failed if the next one replaces it.
@@ -1409,16 +2089,40 @@ impl Service {
                     .await
                     .unwrap_or_else(|_| Err("the driver does not answer".into())),
             };
-            if let Ok(Ok(states)) = confirmed.map(|answer| instrument.states(answer)) {
-                let concerned = |state: &&Measured| only.is_none_or(|o| o.output == state.output);
-                if !states.iter().filter(concerned).any(|s| s.state.output_on) {
+            let states = confirmed.map(|answer| instrument.states(answer));
+            match &states {
+                Ok(Ok(_)) => {}
+                Ok(Err(failed)) => {
+                    reason = format!("the driver could not switch off ({})", failed.reason);
+                }
+                Err(error) => reason.clone_from(error),
+            }
+            if let Ok(Ok(states)) = states {
+                // @relation(SAF-017, scope=line)
+                let names = only.map(|only| {
+                    let (outputs, unnamed) = instrument.together(only);
+                    let names = outputs.into_iter().map(|output| output.output.clone());
+                    Vec::from_iter(names.chain(unnamed))
+                });
+                let concerned = |state: &&Measured| {
+                    let names = names.as_ref();
+                    names.is_none_or(|names| names.contains(&state.output))
+                };
+                let unswitchable = instrument.unswitchable();
+                let mut concerned = states
+                    .iter()
+                    .filter(concerned)
+                    .filter(|state| !unswitchable.contains(&state.output));
+                let Some(on) = concerned.find(|state| state.state.output_on) else {
                     instrument.store(&states);
                     return OffResult {
                         name: name.clone(),
                         off: true,
                         detail: "confirmed by the instrument".into(),
                     };
-                }
+                };
+                let on = instrument.address(&on.output);
+                reason = format!("the driver has reported that {on} is still on");
             }
         }
         // This switches off all outputs.
@@ -1427,18 +2131,20 @@ impl Service {
         }
         let result = self.force_off(instrument, token.as_deref()).await;
         if token.is_some() && instrument.token() == token {
-            let reason = "the driver did not respond and was ended".to_string();
-            instrument.disconnected(Connection::Lost, reason);
+            instrument.disconnected(Connection::Lost, format!("{reason}, so it was ended"));
         }
-        let function = "the driver did not respond, its switch-off function was used";
+        let function = format!("{reason}, its switch-off function was used");
         OffResult {
             name: name.clone(),
             off: result.is_ok(),
             detail: match result {
+                Ok(()) if instrument.greeting().is_none() => format!(
+                    "{function}. The driver has not said whether an output cannot be switched"
+                ),
                 Ok(()) if only.is_some_and(|only| !only.output.is_empty()) => {
                     format!("{function}, for all outputs of {}", instrument.name)
                 }
-                Ok(()) => function.into(),
+                Ok(()) => function,
                 Err(error) => may_be_on(instrument, &error),
             },
         }
@@ -1446,14 +2152,13 @@ impl Service {
 
     /// Switches off all outputs of the setup at the same time.
     ///
-    /// @relation(SAF-004, SAF-005, SAF-012, scope=function)
-    pub async fn all_outputs_off(self: &Arc<Self>) -> Vec<OffResult> {
+    /// @relation(SAF-004, SAF-005, SAF-012, SAF-018, scope=function)
+    pub async fn all_outputs_off(self: &Arc<Self>) -> OffResults {
         let reason = "all outputs were switched off";
         self.player.abort(reason);
         let mut results = loop {
             let mut running = JoinSet::new();
-            let outputs = self.instruments.values().filter(|i| i.has_output());
-            for instrument in outputs {
+            for instrument in self.instruments.values().filter(|i| i.is_switchable()) {
                 let (service, instrument) = (self.clone(), instrument.clone());
                 running.spawn(async move { service.switch_off(&instrument, None).await });
             }
@@ -1464,13 +2169,20 @@ impl Service {
             }
         };
         results.sort_by(|a, b| a.name.cmp(&b.name));
-        results
+        let not_switchable = self.instruments.values().flat_map(|instrument| {
+            let names = instrument.unswitchable().into_iter();
+            names.map(|name| instrument.address(&name))
+        });
+        OffResults {
+            outputs: results,
+            not_switchable: not_switchable.collect(),
+        }
     }
 
     /// Switches off all outputs and ends the drivers.
     ///
     /// @relation(SAF-013, scope=function)
-    pub async fn stop(self: &Arc<Self>) -> Vec<OffResult> {
+    pub async fn stop(self: &Arc<Self>) -> OffResults {
         self.stopping.store(true, Ordering::SeqCst);
         let results = self.all_outputs_off().await;
         // It still uses the drivers.
@@ -1548,8 +2260,10 @@ impl Service {
         }
     }
 
-    /// The outputs with this address, or all outputs of the setup that the
-    /// instrument with this name has.
+    /// The output with this address, or all outputs of the setup that the
+    /// function with this address or the instrument with this name has.
+    ///
+    /// @relation(MOD-015, scope=function)
     fn targets(&self, name: &str) -> Result<Vec<Target<'_>>> {
         fn of(instrument: &Arc<Instrument>) -> impl Iterator<Item = Target<'_>> {
             let outputs = instrument.outputs.iter();
@@ -1558,16 +2272,22 @@ impl Service {
         if let Some(instrument) = self.instruments.get(name) {
             return Ok(of(instrument).collect());
         }
-        let mut all = self.instruments.values().flat_map(of);
-        let target = all.find(|target| target.output.name == name);
-        let target = target.ok_or_else(|| Error {
-            kind: ErrorKind::UnknownInstrument,
-            message: format!(
-                "there is no instrument \"{name}\" in the setup, only: {}",
-                Vec::from_iter(self.setup.setup.outputs.keys().cloned()).join(", ")
-            ),
-        })?;
-        Ok(vec![target])
+        let all = self.instruments.values().flat_map(of);
+        let targets = Vec::from_iter(all.filter(|Target { instrument, output }| {
+            let function = &output.function;
+            let is_function = || !function.is_empty() && instrument.address(function) == name;
+            output.name == name || is_function()
+        }));
+        match targets.is_empty() {
+            false => Ok(targets),
+            true => Err(Error {
+                kind: ErrorKind::UnknownInstrument,
+                message: format!(
+                    "there is no instrument \"{name}\" in the setup, only: {}",
+                    Vec::from_iter(self.setup.setup.outputs.keys().cloned()).join(", ")
+                ),
+            }),
+        }
     }
 
     /// Exactly one output that can be set and switched.
@@ -1587,11 +2307,14 @@ impl Service {
 
     /// Like `targets`, for outputs that can be set and switched.
     fn supplies(&self, name: &str) -> Result<Vec<Target<'_>>> {
-        let targets = self.targets(name)?;
-        match targets[0].instrument.config.class {
-            Class::PowerSupply => Ok(targets),
-            Class::Oscilloscope => Err(rejected(format!(
-                "{name} is an oscilloscope, use \"denlab capture {name}\""
+        let mut targets = self.targets(name)?;
+        let first = targets[0].output;
+        targets.retain(|target| target.output.class.has_output());
+        match targets.is_empty() {
+            false => Ok(targets),
+            true => Err(rejected(format!(
+                "{0} is an oscilloscope, use \"denlab capture {0}\"",
+                first.name
             ))),
         }
     }
@@ -1600,14 +2323,26 @@ impl Service {
     ///
     /// @relation(INS-025, scope=function)
     pub async fn capture(&self, name: &str, settings: &Capture) -> Result<Waveforms> {
-        let instrument = self.targets(name)?[0].instrument;
-        if instrument.config.class != Class::Oscilloscope {
-            return Err(rejected(format!("{name} is not an oscilloscope")));
-        }
+        let mut targets = self.targets(name)?;
+        targets.retain(|target| target.output.class == Class::Oscilloscope);
+        let Target { instrument, output } = match targets[..] {
+            [target] => target,
+            [] => return Err(rejected(format!("{name} is not an oscilloscope"))),
+            _ => {
+                let names = targets.iter().map(|t| t.output.name.clone());
+                return Err(rejected(format!(
+                    "{name} has several oscilloscopes, name one of them: {}",
+                    Vec::from_iter(names).join(", ")
+                )));
+            }
+        };
         settings.check().map_err(rejected)?;
-        let _command = instrument.commands.lock().await;
+        let _capture = instrument.capturing.lock().await;
         let token = self.ready(instrument).await?;
-        let request = Request::Capture(settings.into());
+        let request = Request::Capture(pb::Capture {
+            function: output.function.clone(),
+            ..settings.into()
+        });
         let limit = settings.waits() + CAPTURE_TIMEOUT;
         let failed = |reason: String| {
             let failed = Some((token.clone(), reason.clone()));
@@ -1623,7 +2358,7 @@ impl Service {
         let time = time_text(answer.service_time_ns);
         match answer.body {
             Some(Answer::Waveforms(waveforms)) => {
-                Waveforms::new(name, time, settings, waveforms).map_err(not_carried_out)
+                Waveforms::new(&output.name, time, settings, waveforms).map_err(not_carried_out)
             }
             Some(Answer::Failed(answer)) if answer.connection_lost => Err(failed(answer.reason)),
             Some(Answer::Failed(answer)) => Err(not_carried_out(answer.reason)),
@@ -1726,22 +2461,17 @@ impl Service {
 
     /// Reads the instrument now.
     pub async fn read_now(&self, name: &str) -> Result<Views> {
-        self.command_to_all(name, &self.supplies(name)?, Request::Read(pb::Read {}))
+        self.command_to_all(&self.supplies(name)?, Request::Read(pb::Read {}))
             .await
     }
 
     /// A command for the whole instrument. Returns the given outputs of it.
-    async fn command_to_all(
-        &self,
-        name: &str,
-        targets: &[Target<'_>],
-        request: Request,
-    ) -> Result<Views> {
+    async fn command_to_all(&self, targets: &[Target<'_>], request: Request) -> Result<Views> {
         let instrument = targets[0].instrument;
         let token = self.ready(instrument).await?;
         let answer = self.request(&token, request, ANSWER_TIMEOUT).await;
         let mut views = self.views_after(instrument, answer.map_err(not_carried_out)?)?;
-        views.retain(|view| view.name == name || view.instrument == name);
+        views.retain(|view| targets.iter().any(|t| t.output.name == view.name));
         Ok(views.into())
     }
 
@@ -1820,7 +2550,10 @@ impl Service {
             ratings.check(volt, None).map_err(rejected)?;
             ratings.check(None, ampere).map_err(rejected)?;
         }
-        let state = self.current(target, &token).await?;
+        let states = self.current(instrument, &token).await?;
+        let state = states.iter().find(|state| state.output == output.output);
+        let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+        let state = &state.state;
         let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
         let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
         let volt = settable("voltage", volt, fixed_volt, state.set_volt, Volt)?;
@@ -1830,7 +2563,7 @@ impl Service {
                 .command_to(target, &token, Request::Read(pb::Read {}))
                 .await;
         }
-        let (old_volt, old_ampere) = highest(&state, ratings.as_ref());
+        let (old_volt, old_ampere) = highest(state, ratings.as_ref());
         let (new_volt, new_ampere) = (volt.or(old_volt), ampere.or(old_ampere));
         // The value that is not changed may already be above its limit. That
         // must not prevent lowering the other one.
@@ -1842,12 +2575,27 @@ impl Service {
         // A test sets one value after the other while the output is off. The old
         // other one does not matter then: switching on checks both again.
         let matters = user == User::Client || state.output_on;
-        if matters && above(power(new_volt, new_ampere), power(old_volt, old_ampere)) {
+        let old_power = power(old_volt, old_ampere);
+        // An unknown power may have been lower.
+        let rises = old_power.is_nan() || above(power(new_volt, new_ampere), old_power);
+        if matters && rises {
             limits
                 .check_power(new_volt, new_ampere, ratings.as_ref())
                 .map_err(rejected)?;
             if let (Some(ratings), Some(volt), Some(ampere)) = (&ratings, new_volt, new_ampere) {
                 ratings.check_power(volt, ampere).map_err(rejected)?;
+            }
+            // Lowering one value is possible, also if the other one is unknown.
+            let rises = |new: Option<f64>, old: Option<f64>| match (new, old) {
+                (Some(new), Some(old)) => above(new, old),
+                (new, _) => new.is_some(),
+            };
+            let rises = rises(new_volt, old_volt) || rises(new_ampere, old_ampere);
+            if state.output_on && rises {
+                let changed = Some((output, new_volt, new_ampere));
+                instrument
+                    .check_total(&states, &[], changed)
+                    .map_err(rejected)?;
             }
         }
         let set = Request::Set(pb::Set {
@@ -1858,14 +2606,10 @@ impl Service {
         self.command_to(target, &token, set).await
     }
 
-    async fn current(&self, target: Target<'_>, token: &str) -> Result<State> {
-        let states = self.read(target.instrument, token).await;
+    async fn current(&self, instrument: &Instrument, token: &str) -> Result<Vec<Measured>> {
+        let states = self.read(instrument, token).await;
         states
             .map_err(not_carried_out)?
-            .and_then(|states| {
-                let own = |state: &Measured| state.output == target.output.output;
-                states.into_iter().find(own).map(|own| own.state)
-            })
             .ok_or_else(|| not_carried_out("the instrument cannot be read"))
     }
 
@@ -1874,10 +2618,31 @@ impl Service {
     /// @relation(SAF-001, SAF-003, INS-016, INS-019, scope=function)
     pub async fn switch_on(&self, name: &str) -> Result<InstrumentView> {
         let target = self.target(name)?;
-        let switched_off = target.output.switched_off.load(Ordering::SeqCst);
-        let work = self.switch_on_now(target, User::Client, switched_off);
-        self.recorded(target.output, Action::On, (None, None), work)
+        let switched_off = target.instrument.switched_off();
+        if target.instrument.greeting().is_none() {
+            // Otherwise, nobody knows which outputs switch together.
+            self.settle(target.output).await;
+        }
+        self.switch_on_recorded(target, User::Client, &switched_off)
             .await
+    }
+
+    /// Records it for all outputs that are switched on.
+    async fn switch_on_recorded(
+        &self,
+        target: Target<'_>,
+        user: User,
+        switched_off: &[u64],
+    ) -> Result<InstrumentView> {
+        let (outputs, _) = target.instrument.together(target.output);
+        let names: Vec<_> = outputs.iter().map(|output| &output.name[..]).collect();
+        let numbers = self.recorder.begin_all(&names, Action::On, (None, None));
+        let result = self.switch_on_now(target, user, switched_off).await;
+        for number in numbers {
+            let error = result.as_ref().err().map(|e| e.message.clone());
+            self.recorder.end(number, error);
+        }
+        result
     }
 
     /// Like `switch_on`, for the test that uses the instrument. The output
@@ -1885,11 +2650,9 @@ impl Service {
     pub(crate) async fn switch_on_for_test(
         &self,
         name: &str,
-        switched_off: u64,
+        switched_off: &[u64],
     ) -> Result<InstrumentView> {
-        let target = self.target(name)?;
-        let work = self.switch_on_now(target, User::Test, switched_off);
-        self.recorded(target.output, Action::On, (None, None), work)
+        self.switch_on_recorded(self.target(name)?, User::Test, switched_off)
             .await
     }
 
@@ -1897,9 +2660,10 @@ impl Service {
         self.stopping.load(Ordering::SeqCst)
     }
 
-    /// How often the output was switched off.
-    pub(crate) fn switched_off(&self, name: &str) -> u64 {
-        self.used(name).output.switched_off.load(Ordering::SeqCst)
+    /// How often each output of the instrument was switched off that has the
+    /// output with this address.
+    pub(crate) fn switched_off(&self, name: &str) -> Vec<u64> {
+        self.used(name).instrument.switched_off()
     }
 
     /// What is known now, without waiting.
@@ -1955,99 +2719,185 @@ impl Service {
         &self,
         target: Target<'_>,
         user: User,
-        switched_off: u64,
+        switched_off: &[u64],
     ) -> Result<InstrumentView> {
         let Target { instrument, output } = target;
         let _command = instrument.commands.lock().await;
         self.may_change(output, user)?;
         let token = self.ready(instrument).await?;
-        let state = self.current(target, &token).await?;
-        let limits = &output.limits;
+        // @relation(SAF-017, scope=line)
+        let (outputs, unnamed) = instrument.together(output);
+        for other in &outputs {
+            self.may_change(other, user)?;
+        }
+        if let [other, ..] = &unnamed[..] {
+            return Err(rejected(format!(
+                "the output stays off: {} only switches together with the output {other}, which \
+                 the setup does not name",
+                output.name
+            )));
+        }
         let ratings = output.view().ratings;
-        let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
-        let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
-        let possible = || {
-            let Some(ratings) = &ratings else {
-                return Ok(());
-            };
-            let settable = state.set_ampere.filter(|_| !fixed_ampere);
-            ratings.check(state.set_volt, None)?;
-            ratings.check(None, settable)?;
-            match (state.set_volt, state.set_ampere) {
-                (Some(volt), Some(ampere)) => ratings.check_power(volt, ampere),
-                _ => Ok(()),
-            }
-        };
-        limits
-            .check_on(&state, ratings.as_ref())
-            .and_then(|()| possible())
+        // @relation(SAF-018, scope=line)
+        if ratings.as_ref().is_some_and(|ratings| ratings.unswitchable) {
+            return Err(cannot_switch(&output.name));
+        }
+        let states = self.read(instrument, &token).await;
+        let states = states.map_err(not_carried_out)?.unwrap_or_default();
+        let mut requests = Vec::new();
+        for other in &outputs {
+            let state = states.iter().find(|state| state.output == other.output);
+            let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+            let request = other.checked_on(&state.state).map_err(|reason| {
+                let which = match other.name == output.name {
+                    true => String::new(),
+                    false => format!("{}, which switches together with it: ", other.name),
+                };
+                rejected(format!("the output stays off: {which}{reason}"))
+            })?;
+            requests.push(request);
+        }
+        instrument
+            .check_total(&states, &outputs, None)
             .map_err(|reason| rejected(format!("the output stays off: {reason}")))?;
+        let mut on = requests.remove(0);
+        on.together = requests;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let expected = self.expect(&token, id);
         {
             // Nothing can switch off between this check and sending.
             let _switching = instrument.switching.lock().await;
-            if output.switched_off.load(Ordering::SeqCst) != switched_off {
+            let now = instrument.switched_off();
+            let mut counts = instrument.outputs.iter().zip(now.iter().zip(switched_off));
+            let concerned = |own: &Output| outputs.iter().any(|output| output.name == own.name);
+            if counts.any(|(own, (now, before))| concerned(own) && now != before) {
                 return Err(rejected("the output was switched off in the meantime"));
             }
-            // The driver cannot compare what only the ratings say.
-            let volts = ratings.as_ref().map_or(0, |ratings| ratings.volts.len());
-            let checked = |value: Option<f64>, is_reported: bool| match value {
-                Some(value) if is_reported => value,
-                _ => f64::NAN,
-            };
-            let on = Request::SwitchOn(pb::SwitchOn {
-                set_volt: checked(state.set_volt, !fixed_volt || volts != 1),
-                set_ampere: checked(state.set_ampere, !fixed_ampere),
-                ovp_volt: Some(limits.voltage.0),
-                ocp_ampere: limits.current.map(|limit| limit.0),
-                opp_watt: limits.power.map(|limit| limit.0),
-                output: output.output.clone(),
-            });
+            let on = Request::SwitchOn(on);
             self.send(&token, id, on).await.map_err(not_carried_out)?;
         }
-        let answer = expected
-            .wait(ANSWER_TIMEOUT)
-            .await
-            .map_err(not_carried_out)?;
+        // The driver sets the thresholds of each of them.
+        let limit = ANSWER_TIMEOUT * outputs.len() as u32;
+        let answer = expected.wait(limit).await.map_err(not_carried_out)?;
         // Failed can mean that the thresholds were not set.
         if !matches!(answer.body, Some(Answer::Failed(_))) {
-            output.has_thresholds.store(true, Ordering::SeqCst);
+            for output in &outputs {
+                output.has_thresholds.store(true, Ordering::SeqCst);
+            }
         }
-        let view = self.view_after(target, answer)?;
-        match &view.state {
-            Some(state) if state.output_on => Ok(view),
-            Some(State {
-                tripped: Some(tripped),
-                ..
-            }) => Err(not_carried_out(format!(
-                "{tripped} has switched off the output"
-            ))),
-            _ => Err(not_carried_out("the output did not stay on")),
+        let mut views = self.views_after(instrument, answer)?;
+        let state = |output: &Output| {
+            let view = views.iter().find(|view| view.name == output.name);
+            view.and_then(|view| view.state.clone())
+        };
+        let is_on = |output: &&Output| state(output).is_some_and(|state| state.output_on);
+        if let Some(failed) = outputs.iter().copied().find(|output| !is_on(output)) {
+            let which = match failed.name == output.name {
+                true => "the output".to_string(),
+                false => format!("{}, which switches together with it", failed.name),
+            };
+            let mut reason = match state(failed).and_then(|state| state.tripped) {
+                Some(tripped) => format!("{tripped} has switched off {which}"),
+                None => format!("{which} did not stay on"),
+            };
+            // Nobody expects an output to be on after "on" has failed.
+            if outputs.iter().copied().any(|output| is_on(&output)) {
+                let result = self.switch_off(instrument, Some(output)).await;
+                reason += &match result.off {
+                    true => ", so all of them were switched off".to_string(),
+                    false => format!("; switching off the others: {}", result.detail),
+                };
+            }
+            return Err(not_carried_out(reason));
         }
+        views.retain(|view| view.name == output.name);
+        Ok(views.remove(0))
     }
 
-    /// Switches off the output with this address, or the whole instrument with
-    /// this name.
+    /// Switches off the output or the function with this address, or the whole
+    /// instrument with this name.
     ///
-    /// @relation(INS-017, SAF-016, scope=function)
+    /// @relation(INS-017, INS-028, SAF-016, scope=function)
     pub async fn switch_off_one(&self, name: &str) -> Result<Views> {
-        let targets = self.supplies(name)?;
+        let mut targets = self.targets(name)?;
+        let instrument = targets[0].instrument;
+        let whole = name == instrument.name;
+        // The setup may only name the oscilloscope of an instrument that also
+        // has outputs.
+        if !(whole && instrument.has_output()) {
+            targets = self.supplies(name)?;
+        }
+        let unswitchable = instrument.unswitchable();
+        let is_one = |target: &Target| unswitchable.contains(&target.output.output);
+        let stays_on = match whole {
+            true => !instrument.is_switchable(),
+            false => targets.iter().all(is_one),
+        };
+        if stays_on {
+            return Err(cannot_switch(name));
+        }
         let abort = || {
-            if targets.iter().any(|t| self.player.uses(&t.output.name)) {
+            // @relation(SAF-017, scope=line)
+            let is_used = |target: &Target| {
+                let (outputs, _) = target.instrument.together(target.output);
+                outputs.iter().any(|output| self.player.uses(&output.name))
+            };
+            if targets.iter().any(is_used) {
                 self.player.abort(&format!("{name} was switched off"));
             }
         };
         abort();
-        let Target { instrument, output } = targets[0];
-        let only = (name != instrument.name).then_some(output);
-        let result = self.switch_off(instrument, only).await;
+        let switchable = targets.iter().filter(|target| !is_one(target));
+        let parts = match whole {
+            true => vec![None],
+            false => Vec::from_iter(switchable.map(|target| Some(target.output))),
+        };
+        let off = parts
+            .into_iter()
+            .map(|only| self.switch_off(instrument, only));
+        let mut results = futures_util::future::join_all(off).await;
+        let function = &targets[0].output.function;
+        if !whole && !function.is_empty() && instrument.address(function) == name {
+            results.extend(self.switch_off_unnamed(instrument, function).await);
+        }
         // A test may have started in the meantime.
         abort();
-        match result.off {
-            true => Ok(Vec::from_iter(targets.iter().map(|t| t.output.view())).into()),
-            false => Err(not_carried_out(result.detail)),
+        match results.into_iter().find(|result| !result.off) {
+            None => Ok(Vec::from_iter(targets.iter().map(|t| t.output.view())).into()),
+            Some(failed) => Err(not_carried_out(failed.detail)),
         }
+    }
+
+    /// Switches off the outputs of a function that the setup does not name. When
+    /// in doubt, the whole instrument goes off.
+    ///
+    /// @relation(INS-028, SAF-016, scope=function)
+    async fn switch_off_unnamed(
+        &self,
+        instrument: &Instrument,
+        function: &str,
+    ) -> Option<OffResult> {
+        let greeting = instrument.greeting()?;
+        let unswitchable = instrument.unswitchable();
+        let is_named = |name: &String| instrument.outputs.iter().any(|own| own.output == *name);
+        let names = greeting.outputs.into_keys().filter(|name| {
+            function_of(name) == function && !is_named(name) && !unswitchable.contains(name)
+        });
+        for name in names {
+            let off = async {
+                let _switching = instrument.switching.lock().await;
+                let output = name.clone();
+                let off = Request::SwitchOff(pb::SwitchOff { output });
+                let answer = self.request(&instrument.token()?, off, OFF_TIMEOUT).await;
+                let states = instrument.states(answer.ok()?).ok()?;
+                let own = states.into_iter().find(|state| state.output == name)?;
+                Some(!own.state.output_on)
+            };
+            if off.await != Some(true) {
+                return Some(self.switch_off(instrument, None).await);
+            }
+        }
+        None
     }
 
     /// Unlocks the controls on the whole instrument.
@@ -2060,13 +2910,13 @@ impl Service {
             let nothing = (None, None);
             self.recorder.begin(&output.name, Action::Release, nothing)
         };
-        let numbers: Vec<_> = instrument.outputs.iter().map(begin).collect();
+        let numbers: Vec<_> = instrument.supplies().map(begin).collect();
         let work = async {
             let _command = instrument.commands.lock().await;
             for output in &instrument.outputs {
                 self.may_change(output, User::Client)?;
             }
-            self.command_to_all(name, &targets, Request::Release(pb::Release {}))
+            self.command_to_all(&targets, Request::Release(pb::Release {}))
                 .await
         };
         let result = work.await;
@@ -2078,8 +2928,14 @@ impl Service {
     }
 }
 
+fn cannot_switch(name: &str) -> Error {
+    rejected(format!(
+        "DenLab cannot switch the output of {name}, which may always be on"
+    ))
+}
+
 fn may_be_on(instrument: &Instrument, error: &str) -> String {
-    match instrument.config.outputs.is_empty() {
+    match instrument.is_single() {
         true => format!("the output may still be on: {error}"),
         false => format!("the outputs may still be on: {error}"),
     }
@@ -2135,6 +2991,23 @@ mod tests {
             current: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
         }
+    }
+
+    /// @relation(INS-021, scope=function)
+    #[test]
+    fn coupled_output_without_a_state_is_named_too() {
+        let state = pb::PowerSupplyState {
+            output_on: true,
+            ..Default::default()
+        };
+        let states = [Measured {
+            output: "ch1".into(),
+            state: State::of(&state, 0, None),
+            coupled_with: vec!["ch2".into()],
+        }];
+        let warning = coupled_warning(&states, "ch1").unwrap();
+        assert!(warning.contains("with ch2 on the instrument while ch1 is on"));
+        assert!(coupled_warning(&states, "ch3").is_none());
     }
 
     /// @relation(SAF-001, scope=function)
@@ -2280,5 +3153,92 @@ mod tests {
         // 0 V of an output that is not measured is not a measurement.
         let state = State::of(&pb::PowerSupplyState::default(), 0, Some(&fixed()));
         assert_eq!((state.volt, state.ampere, state.watt), (None, None, None));
+    }
+
+    /// @relation(ARCH-012, INS-028, scope=function)
+    #[test]
+    fn outputs_must_belong_to_a_function_with_outputs() {
+        let stated = |version, functions: &[(&str, &str)], outputs: &[&str]| {
+            let functions = functions.iter().map(|(name, class)| pb::Function {
+                name: name.to_string(),
+                instrument_class: class.to_string(),
+            });
+            let outputs = outputs.iter().map(|name| pb::Output {
+                name: name.to_string(),
+                ratings: None,
+            });
+            let hello = pb::Hello {
+                protocol_version: version,
+                functions: functions.collect(),
+                outputs: outputs.collect(),
+                ..Default::default()
+            };
+            stated_functions(&hello).and(stated_outputs(&hello))
+        };
+        let (supply, scope) = (("supply", "PowerSupply"), ("scope", "Oscilloscope"));
+        let now = pb::VERSION_FUNCTIONS;
+        for right in [&["supply"][..], &["supply.ch1"], &["supply.a", "supply.b"]] {
+            assert!(stated(now, &[supply, scope], right).is_ok(), "{right:?}");
+        }
+        assert!(stated(now, &[scope], &[]).is_ok());
+        // An older service would not know it.
+        assert!(stated(pb::VERSION_TOGETHER, &[supply], &["supply"]).is_err());
+        assert!(stated(now, &[], &["supply"]).is_err());
+        // Nobody would know how to switch it off.
+        assert!(stated(now, &[("lamp", "Lamp")], &[]).is_err());
+        assert!(stated(now, &[supply, supply], &["supply"]).is_err());
+        assert!(stated(now, &[("a.b", "PowerSupply")], &["a.b"]).is_err());
+        for wrong in [
+            &[][..],
+            &["ch1"],
+            &["supply", "supply.ch1"],
+            &["supply.ch1.x"],
+            &["supply", "scope"],
+            &["supply", "scope.a"],
+            &["supply", "supply"],
+            &["supply", ""],
+        ] {
+            assert!(stated(now, &[supply, scope], wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    /// @relation(ARCH-012, SAF-017, scope=function)
+    #[test]
+    fn outputs_that_switch_together_must_all_say_so() {
+        let stated = |version, outputs: &[(&str, &[&str], bool)]| {
+            let outputs = outputs
+                .iter()
+                .map(|(name, others, unswitchable)| pb::Output {
+                    name: name.to_string(),
+                    ratings: Some(pb::Ratings {
+                        switched_with: others.iter().map(|other| other.to_string()).collect(),
+                        unswitchable: *unswitchable,
+                        ..Default::default()
+                    }),
+                });
+            stated_outputs(&pb::Hello {
+                protocol_version: version,
+                outputs: outputs.collect(),
+                ..Default::default()
+            })
+            .map(|_| ())
+        };
+        let pair = [("a", &["b"][..], false), ("b", &["a"], false)];
+        assert_eq!(stated(pb::VERSION_TOGETHER, &pair), Ok(()));
+        // An older service would not know it.
+        assert!(stated(pb::VERSION_SWITCHING, &pair).is_err());
+        for wrong in [
+            &[("a", &["b"][..], false), ("b", &[], false)][..],
+            &[("a", &["a"], false)],
+            &[("a", &["c"], false)],
+            &[("a", &["b"], true), ("b", &["a"], false)],
+            &[
+                ("a", &["b"], false),
+                ("b", &["a", "c"], false),
+                ("c", &["b"], false),
+            ],
+        ] {
+            assert!(stated(pb::VERSION_TOGETHER, wrong).is_err(), "{wrong:?}");
+        }
     }
 }

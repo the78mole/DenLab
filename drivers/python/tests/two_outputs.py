@@ -1,18 +1,21 @@
-"""Driver for a made-up power supply, which is a file. It has two outputs and a
-fixed one, whose voltage a switch on the instrument selects.
+"""Driver for a made-up power supply, which is a file. It has two outputs, a
+fixed one, whose voltage a switch on the instrument selects, and one that is
+always on. Two more only switch together.
 
 @relation(INS-017, scope=file)
 """
 
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
-from denlab_drivers.driver import Info, PowerSupplies, Ratings, Refused, State, main
+from denlab_drivers.driver import Info, InstrumentRatings, PowerSupplies, Ratings, Refused, State, main
 
 AUX = Ratings(
     volts=[3.3, 5.0], max_ampere=2.0, fixed_volt=True, fixed_ampere=True, unmeasured_volt=True, unmeasured_ampere=True
 )
+ALWAYS = Ratings(volts=[12.0], max_ampere=1.0, fixed_volt=True, fixed_ampere=True, unswitchable=True)
 OFF = {"output_on": False, "set_volt": 0.0, "set_ampere": 0.0}
 
 
@@ -27,7 +30,9 @@ def again(action):
 
 
 def load(file):
-    return json.loads(again(file.read_text)) if file.exists() else {"ch1": OFF, "ch2": OFF, "aux": OFF}
+    if file.exists():
+        return json.loads(again(file.read_text))
+    return dict.fromkeys(("ch1", "ch2", "aux", "left", "right"), OFF) | {"always": OFF | {"output_on": True}}
 
 
 def store(file, outputs, suffix=".new"):
@@ -51,10 +56,22 @@ class TwoOutputs(PowerSupplies):
             raise Refused(f"{output} only has 3.3 V and 5 V")
 
     def outputs(self):
-        return {"ch1": Ratings(max_volt=30.0), "ch2": None, "aux": AUX}
+        return {
+            "ch1": Ratings(max_volt=30.0),
+            "ch2": None,
+            "aux": AUX,
+            "always": ALWAYS,
+            "left": Ratings(switched_with=["right"]),
+            "right": Ratings(switched_with=["left"]),
+        }
+
+    def instrument(self):
+        return InstrumentRatings(max_watt=50.0, connected=[["ch1.-", "ch2.-"]])
 
     def connect(self):
-        return Info("DenLab", "Two outputs", outputs={"ch2": Ratings(max_ampere=3.0)})
+        always = replace(ALWAYS, max_ampere=2.4)
+        outputs = {"ch2": Ratings(max_ampere=3.0), "always": always}
+        return Info("DenLab", "Two outputs", outputs=outputs, instrument=InstrumentRatings(max_watt=40.0))
 
     def read(self):
         states = {
@@ -74,11 +91,15 @@ class TwoOutputs(PowerSupplies):
         pass
 
     def switch(self, output, on):
-        self.change(output, output_on=on)
+        if output == "always":
+            raise ValueError("DenLab must not do this")
+        for name in ("left", "right") if output in ("left", "right") else (output,):
+            self.change(name, output_on=on)
 
     def switch_all_off(self):
-        for output in ("ch1", "ch2", "aux"):
-            self.switch(output, False)
+        file = Path(self.config.connection["port"])
+        off = {name: output | {"output_on": name == "always"} for name, output in self.load().items()}
+        store(file, off)
 
 
 if __name__ == "__main__":

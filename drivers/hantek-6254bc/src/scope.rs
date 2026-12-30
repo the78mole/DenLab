@@ -274,6 +274,7 @@ mod tests {
             channels: numbers.iter().map(channel).collect(),
             second_per_div,
             trigger: None,
+            function: String::new(),
         }
     }
 

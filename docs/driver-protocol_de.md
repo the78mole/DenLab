@@ -47,7 +47,7 @@ Der Dienst hängt ein weiteres Argument an:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ-Adresse des Dienstes (nur bei `run`) |
 | `DENLAB_DRIVER_TOKEN` | Geheimnis, an dem der Dienst den Treiber erkennt; es muss die Identität des DEALER-Sockets sein (nur bei `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts, `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau, `outputs` mit den Namen der Ausgänge, die der Aufbau verwendet, falls er welche nennt |
+| `DENLAB_DRIVER_CONFIG` | JSON mit `name` und `class` des Geräts (oder `functions`, eine Liste mit `name` und `class` derer, die der Aufbau verwendet), `state_dir` für Dateien des Treibers, `connection` und `simulation` wie im Aufbau, `outputs` mit den Namen der Ausgänge, die der Aufbau verwendet, falls er welche nennt |
 
 ## Ablauf
 
@@ -107,11 +107,78 @@ Die Ausgänge eines Geräts können Namen haben. Der Treiber
 - ersetzt bei `SwitchOff` für einen Ausgang nur wartende `Set` und `SwitchOn` für
   denselben Ausgang.
 
-Ausgänge, die sich nicht aus der Ferne schalten lassen, werden noch nicht
-unterstützt. Lass sie deshalb weg.
-
 Ein Treiber für ein Gerät mit einem Ausgang lässt das alles weg und sendet die
 Version 1. So läuft er auch mit einem älteren Dienst.
+
+## Alle Ausgänge zusammen
+
+Kann das Gerät nicht an allen Ausgängen gleichzeitig die höchste Leistung liefern,
+gib seine höchste Gesamtleistung in `instrument.max_watt` von `Hello` an, und
+`limits_power`, wenn es sie selbst einhält. Sonst lehnt DenLab Sollwerte und das
+Einschalten darüber ab. Nenne in `connected` auch die Klemmen verschiedener
+Ausgänge, die im Gerät verbunden sind, zum Beispiel `ch1.-` und `ch2.-`. DenLab
+warnt, wenn sie im Aufbau in verschiedenen Netzen liegen. `Connected` kann für das
+tatsächliche Gerät andere Werte nennen.
+
+## Nicht schaltbare Ausgänge
+
+Lässt sich ein Ausgang nicht aus der Ferne schalten, gib das als `unswitchable` in
+seinen Nenndaten an, schon in `Hello`, und sende die Version 3 des Protokolls,
+auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dann
+beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
+noch eingeschaltet.
+
+## Ausgänge, die nur gemeinsam schalten
+
+Kann das Gerät mehrere Ausgänge nur gemeinsam schalten, nennen die Nenndaten jedes
+dieser Ausgänge alle anderen in `switched_with`, schon in `Hello`, und der Treiber
+sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
+`together`: Der Treiber setzt die Schwellen aller, vergleicht die Sollwerte aller
+und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
+auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
+
+## Mehrere Funktionen
+
+Ein Gerät kann mehrere Funktionen haben, zum Beispiel ein Netzteil und ein
+Oszilloskop in einem Gehäuse. Der Treiber
+
+- sendet dann die Version 5 des Protokolls und in `functions` von `Hello` alle
+  Funktionen mit Namen und Klasse, auch die, die der Aufbau nicht verwendet.
+  `instrument_class` bleibt leer. Der Dienst weist den Treiber ab, wenn der Aufbau
+  keine, eine andere oder eine andere Klasse nennt.
+- benennt jeden Ausgang nach seiner Funktion: `supply`, wenn die Funktion nur einen
+  hat, sonst `supply.ch1` und so weiter. Dieser Name steht in `outputs` von `Hello`
+  und überall, wo eine Nachricht oder `check` einen Ausgang nennt, auch in `outputs`
+  von `DENLAB_DRIVER_CONFIG`.
+- beantwortet `Read` und alle Anfragen für einen Ausgang mit `PowerSupplyStates`
+  für die Ausgänge aller Funktionen. Gibt es keine, ist die Liste leer.
+- findet den Namen des Oszilloskops in `function` von `Capture`.
+- **beantwortet alle anderen Anfragen, während er auf einen Trigger wartet**, so
+  schnell wie immer. Kann das Gerät dabei nicht abschalten, bricht der Treiber die
+  Aufnahme ab und beantwortet sie mit `Failed`.
+- nennt in `connected` auch die Klemmen des Oszilloskops, zum Beispiel `scope.GND`,
+  wenn es mit `supply.-` verbunden ist.
+- beantwortet eine Anfrage, die wegen einer anderen Funktion nicht möglich ist, mit
+  `Failed` und dem Grund.
+
+Schaltet der Treiber alle Ausgänge ab, gilt das für alle Funktionen. In Rust hat
+die Bibliothek dafür den Trait `Combined`. Die Bibliothek für Python unterstützt
+mehrere Funktionen noch nicht.
+
+## Gekoppelte Ausgänge
+
+Manche Geräte können ihre Ausgänge in Reihe oder parallel verbinden oder einen
+Ausgang einem anderen folgen lassen (Tracking). Ein Sollwert ändert dann auch den
+anderen Ausgang, dessen Grenzen niemand geprüft hat. Gib in `coupling` von `Hello`
+an, ob der Treiber das bemerkt:
+
+- `COUPLING_DETECTED`: Jede Antwort nennt die gekoppelten Ausgänge in
+  `coupled_with`, auch wenn sie aus sind. Unmittelbar vor `Set` und `SwitchOn`
+  liest der Treiber das aus dem Gerät und antwortet mit `Failed`, wenn der Ausgang
+  gekoppelt ist. Abschalten muss er gekoppelte Ausgänge trotzdem.
+- `COUPLING_IMPOSSIBLE`: Das Gerät kann seine Ausgänge nicht koppeln.
+- Sonst zeigt DenLab bei jedem Ausgang eine Warnung, schon bevor etwas
+  eingeschaltet wird.
 
 Zwei Bibliotheken erledigen das alles. [Vorlagen](../drivers/templates/README_de.md)
 zeigen, wie Du damit einen Treiber schreibst:
@@ -127,4 +194,4 @@ zeigen, wie Du damit einen Treiber schreibst:
 Der Treiber `simulated` speichert sein Gerät in `simulated/NAME.json` im
 Ordner für den Zustand, oder jeden Ausgang in `simulated/NAME.AUSGANG.json`. Solange daneben `simulated/NAME.fault` existiert, fällt
 das Gerät aus: Der Inhalt der Datei ist `hang`, `lost`, `crash`,
-`ignore-set` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.
+`ignore-set`, `trip` oder, bei einem Oszilloskop, `lost-capture` oder `crash-capture`.

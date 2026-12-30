@@ -24,7 +24,18 @@ PROTOCOL_VERSION = 1
 #: Version of a driver whose outputs have names. A service that only knows the
 #: first one then rejects the driver.
 PROTOCOL_VERSION_OUTPUTS = 2
+#: Version of a driver with outputs that DenLab cannot switch.
+PROTOCOL_VERSION_SWITCHING = 3
+#: Version of a driver with outputs that only switch together (SAF-017).
+PROTOCOL_VERSION_TOGETHER = 4
 EXIT_REJECTED = 3
+#: Values of :attr:`PowerSupplies.COUPLING` and their names in the protocol. Another
+#: one is an error, so that no typing mistake switches off a check.
+COUPLINGS = {
+    "unspecified": "COUPLING_UNSPECIFIED",
+    "impossible": "COUPLING_IMPOSSIBLE",
+    "detected": "COUPLING_DETECTED",
+}
 
 #: Seconds until the service has answered the greeting.
 WELCOME_TIMEOUT = 10.0
@@ -74,6 +85,30 @@ class Ratings:
     #: ``fixed_ampere`` is stated (SAF-019).
     has_ocp: bool = False
     has_opp: bool = False
+    #: DenLab cannot switch the output, so it may always be on (SAF-018). This
+    #: must be in the ratings of the model. ``switch_all_off`` leaves it out.
+    unswitchable: bool = False
+    #: Names of the other outputs that the instrument only switches together with
+    #: this one (SAF-017). Each of them states all others, in the ratings of the
+    #: model. ``switch`` for one of them switches all.
+    switched_with: list[str] = field(default_factory=list)
+
+
+@dataclass
+class InstrumentRatings:
+    """What applies to all outputs of an instrument together.
+
+    @relation(INS-019, scope=class)
+    """
+
+    #: Highest power of all outputs together in watts. ``None``: unknown.
+    max_watt: float | None = None
+    #: The instrument itself keeps this power below ``max_watt``. Switching off
+    #: because of too much power does not count.
+    limits_power: bool = False
+    #: Terminals of different outputs that are connected inside the instrument,
+    #: such as ``[["ch1.-", "ch2.-"]]``.
+    connected: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -90,6 +125,8 @@ class Info:
     ratings: Ratings | None = None
     #: The same by name for an instrument with several outputs.
     outputs: dict[str, Ratings] = field(default_factory=dict)
+    #: The same for all outputs together. ``limits_power`` applies as stated here.
+    instrument: InstrumentRatings | None = None
 
 
 @dataclass
@@ -111,6 +148,9 @@ class State:
     controls_locked: bool = False
     #: When the instrument was read, on the clock time.monotonic().
     read_at: float = field(default_factory=time.monotonic)
+    #: Names of the outputs that are coupled with this one now, see
+    #: ``PowerSupplies.COUPLING``. Each of them names the others.
+    coupled_with: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -199,6 +239,12 @@ class PowerSupplies:
     @relation(INS-017, scope=class)
     """
 
+    #: Whether the driver notices that outputs are coupled in series, in parallel
+    #: or by tracking (INS-021): "detected" if :meth:`read` states them in
+    #: ``State.coupled_with``, "impossible" if the instrument cannot couple them.
+    #: Otherwise, DenLab shows a warning.
+    COUPLING: str = "unspecified"
+
     def __init__(self, config: Config) -> None:
         self.config = config
         #: See :class:`PowerSupply`. It also counts if only one output is to be
@@ -227,6 +273,15 @@ class PowerSupplies:
         """
         raise NotImplementedError
 
+    def instrument(self) -> InstrumentRatings:
+        """What applies to all outputs of the model together.
+
+        It runs before :meth:`connect` and must not use the instrument.
+
+        @relation(INS-019, scope=function)
+        """
+        return InstrumentRatings()
+
     def resolution(self, output: str) -> tuple[float, float]:
         """Resolution of the set values in volts and amperes."""
         return (0.001, 0.001)
@@ -246,11 +301,12 @@ class PowerSupplies:
         raise NotImplementedError
 
     def switch(self, output: str, on: bool) -> None:
+        """Switches an output, and with it those in ``Ratings.switched_with``."""
         raise NotImplementedError
 
     def switch_all_off(self) -> None:
-        """Switches off all outputs, also those that the setup does not use. If
-        one fails, it must still try the others.
+        """Switches off all outputs that can be switched, also those that the
+        setup does not use. If one fails, it must still try the others.
 
         @relation(SAF-016, scope=function)
         """
@@ -305,7 +361,8 @@ class Single(PowerSupplies):
         self.driver.switch(on)
 
     def switch_all_off(self) -> None:
-        self.driver.switch(False)
+        if not unswitchable(self.outputs()):
+            self.driver.switch(False)
 
     def release(self) -> None:
         self.driver.release()
@@ -343,24 +400,51 @@ def compare(
             raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
+def uncoupled(states: dict[str, State], output: str) -> None:
+    """Refuses an output that is coupled with another one: a set value would
+    change both, and nobody has checked the limits of the other one.
+
+    @relation(INS-021, scope=function)
+    """
+    for one, state in states.items():
+        for other in state.coupled_with:
+            if output in (one, other):
+                raise Refused(
+                    f"the outputs {one} and {other} are coupled on the instrument. DenLab only "
+                    "sets and switches on outputs that are not coupled"
+                )
+
+
 def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State]:
     """Carries out one request and returns the state of all outputs after it."""
 
-    def value(key: str) -> float | None:
+    def value(key: str, request: Any = request) -> float | None:
         return getattr(request, key) if request.HasField(key) else None
 
     if name == "set":
         volt, ampere = value("volt"), value("ampere")
+        if driver.COUPLING == "detected":
+            uncoupled(driver.read(), request.output)
         driver.set(request.output, volt, ampere)
         states = driver.read()
         compare(driver, states, request.output, volt, ampere)
         return states
     if name == "switch_on":
-        # @relation(SAF-003, INS-016, scope=line)
-        output = request.output
-        driver.set_protection(output, value("ovp_volt"), value("ocp_ampere"), value("opp_watt"))
-        compare(driver, driver.read(), output, request.set_volt, request.set_ampere)
-        driver.switch(output, True)
+        # @relation(SAF-003, SAF-017, INS-016, scope=line)
+        outputs = [request, *request.together]
+        if driver.COUPLING == "detected":
+            # The thresholds could change those of the other output too.
+            states = driver.read()
+            for on in outputs:
+                uncoupled(states, on.output)
+        for on in outputs:
+            ovp, ocp, opp = (value(key, on) for key in ("ovp_volt", "ocp_ampere", "opp_watt"))
+            driver.set_protection(on.output, ovp, ocp, opp)
+        states = driver.read()
+        for on in outputs:
+            uncoupled(states, on.output)
+            compare(driver, states, on.output, on.set_volt, on.set_ampere)
+        driver.switch(request.output, True)
     elif name == "switch_off" and request is not None and request.output:
         driver.switch(request.output, False)
     elif name == "switch_off":
@@ -385,8 +469,13 @@ class Job:
     def is_replaced(self, output: str) -> bool:
         """Whether switching off `output` replaces this job. An empty name stands
         for all outputs."""
-        switches = self.name in ("set", "switch_on", "switch_off")
-        return not output or (switches and self.request is not None and self.request.output == output)
+        if not output:
+            return True
+        if self.request is None or self.name not in ("set", "switch_on", "switch_off"):
+            return False
+        # The others would switch on this output again (SAF-017).
+        together = self.request.together if self.name == "switch_on" else []
+        return output in [self.request.output, *(on.output for on in together)]
 
 
 class Queue:
@@ -419,6 +508,14 @@ class Queue:
     def off_is_waiting(self) -> bool:
         with self._changed:
             return any(job.name == "switch_off" for job in self._jobs)
+
+
+def unswitchable(outputs: dict[str, Ratings | None]) -> set[str]:
+    """Names of the outputs that DenLab cannot switch.
+
+    @relation(SAF-018, scope=function)
+    """
+    return {name for name, ratings in outputs.items() if ratings is not None and ratings.unswitchable}
 
 
 def known(value: float | None) -> float:
@@ -508,6 +605,7 @@ class Runner:
             regulation=regulation,
             tripped=tripped,
             controls_locked=state.controls_locked,
+            coupled_with=state.coupled_with,
         )
 
     def outputs(self, outputs: dict[str, Ratings | None]) -> list[Any]:
@@ -515,6 +613,14 @@ class Runner:
 
     def ratings(self, ratings: Ratings | None) -> Any:
         return None if ratings is None else self.pb.Ratings(**asdict(ratings))
+
+    def instrument(self, ratings: InstrumentRatings | None) -> Any:
+        if ratings is None:
+            return None
+        connected = [self.pb.ConnectedTerminals(terminals=terminals) for terminals in ratings.connected]
+        return self.pb.InstrumentRatings(
+            max_watt=ratings.max_watt, limits_power=ratings.limits_power, connected=connected
+        )
 
     def operate(self, welcome_id: int) -> None:
         """Thread of the instrument."""
@@ -533,6 +639,7 @@ class Runner:
             output_stays_on=info.output_stays_on,
             ratings=self.ratings(info.ratings),
             outputs=self.outputs(info.outputs),
+            instrument=self.instrument(info.instrument),
         )
         answers.send(self.message(welcome_id, connected=connected))
         while True:
@@ -562,6 +669,8 @@ class Runner:
             protocol_version=PROTOCOL_VERSION,
             instrument_class="PowerSupply",
             checks_values=self.driver.checks_values(),
+            coupling=COUPLINGS[self.driver.COUPLING],
+            instrument=self.instrument(self.driver.instrument()),
         )
         # @relation(ARCH-012, INS-019, scope=line)
         if list(outputs) == [""]:
@@ -569,6 +678,11 @@ class Runner:
         else:
             hello.protocol_version = PROTOCOL_VERSION_OUTPUTS
             hello.outputs.extend(self.outputs(outputs))
+        if unswitchable(outputs):
+            hello.protocol_version = PROTOCOL_VERSION_SWITCHING
+        # @relation(SAF-017, scope=line)
+        if any(ratings is not None and ratings.switched_with for ratings in outputs.values()):
+            hello.protocol_version = PROTOCOL_VERSION_TOGETHER
         self.service.send(pb.ToService(hello=hello).SerializeToString())
         poller = zmq.Poller()
         poller.register(self.service, zmq.POLLIN)
@@ -633,7 +747,8 @@ def switch_off(driver_class: DriverClass, config: Config) -> str | None:
         driver = create(driver_class, config)
         driver.connect()
         driver.switch_all_off()
-        on = [name for name, state in driver.read().items() if state.output_on]
+        stay_on = unswitchable(driver.outputs())
+        on = [name for name, state in driver.read().items() if state.output_on and name not in stay_on]
         return f"the output {on[0]}".rstrip() + " is still on" if on else None
     except (Refused, Lost) as error:
         return str(error)

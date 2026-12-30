@@ -15,7 +15,7 @@ const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
   const { name, info, limits, state } = instrument;
@@ -23,12 +23,18 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   const supply = useSupply(instrument);
   const { volt, ampere, busy, error, entered, valid } = supply;
 
-  const output = state ? (state.output_on ? "on" : "off") : "unknown";
+  const output = !supply.switchable
+    ? "may be on, DenLab cannot switch it"
+    : state
+      ? state.output_on
+        ? "on"
+        : "off"
+      : "unknown";
   const lit = [state?.regulation, state?.tripped].filter((lamp) => !!lamp);
   const lamps = [...LAMPS, ...lit.filter((lamp) => !LAMPS.includes(lamp!))];
 
   return (
-    <section className="panel" data-output={output} aria-labelledby={title}>
+    <section className="panel" data-output={supply.switchable ? output : "on"} aria-labelledby={title}>
       <header>
         <h2 id={title}>{name}</h2>
         <p>
@@ -123,26 +129,33 @@ export function Panel({ instrument }: { instrument: Instrument }) {
       )}
 
       <div className="output">
-        <p>
+        <p className={supply.switchable ? undefined : "wide"}>
           Output <strong>{output}</strong>
         </p>
-        <button
-          type="button"
-          className="on"
-          disabled={!supply.canSwitchOn}
-          title={entered ? "Set or discard the entered values first" : undefined}
-          onClick={supply.on}
-        >
-          On
-        </button>
-        {/* Always possible, also while another command is still running. */}
-        <button
-          type="button"
-          className="off"
-          onClick={supply.off}
-        >
-          Off
-        </button>
+        {supply.switchable && (
+          <>
+          <button
+            type="button"
+            className="on"
+            disabled={!supply.canSwitchOn}
+            title={entered ? "Set or discard the entered values first" : undefined}
+            onClick={supply.on}
+          >
+            On
+          </button>
+          {/* Always possible, also while another command is still running. */}
+          <button
+            type="button"
+            className="off"
+            onClick={supply.off}
+          >
+            Off
+          </button>
+          {supply.together && (
+            <p className="wide">Only switches together with {supply.together}</p>
+          )}
+          </>
+        )}
       </div>
 
       {state?.controls_locked && (

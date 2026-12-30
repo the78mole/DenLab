@@ -48,7 +48,8 @@ denlab stop
 
 For an instrument with [several outputs](#several-outputs), `NAME` is one of
 them, such as `supply.ch1`. `status`, `measure`, `off` and `release` also accept
-the instrument.
+the instrument. For one with [several functions](#several-functions), it is a name
+such as `combo.scope` or `combo.supply.ch1`.
 
 | Option | Variable | Meaning |
 | --- | --- | --- |
@@ -61,7 +62,8 @@ the instrument.
 
 While the service is running, it offers the web UI at <http://localhost:7370>
 on this computer. **Test bench** shows the device under test, the instruments
-and their connections with live values. The instruments can be operated there, a
+and their connections with live values: power supplies on the left, oscilloscopes
+on the right. The instruments can be operated there, a
 double click opens all settings. **Panels** shows a panel for every instrument:
 
 ![Test bench in the web UI with two simulated power supplies and the device under test](images/test-bench.png)
@@ -195,7 +197,8 @@ instrument. Only your user account can read them. DenLab does not delete recordi
 | 7 | a test has run, but a measured value was not as expected |
 
 After `denlab off`, `all-off` and `stop`, code 0 also means that the
-switch-off function of a driver was used because the driver did not respond.
+switch-off function of a driver was used because the driver did not respond or
+did not confirm that the output is off. The answer names the reason.
 
 ## Setup file
 
@@ -297,6 +300,48 @@ applies to the power. The simulation can do this too:
 
 ![Test bench with a power supply that has an adjustable output, a fixed one that is not measured, and one with two possible voltages](images/fixed-voltage.png)
 
+An output that DenLab cannot switch may always be on, and DenLab shows it like
+that. It cannot be used in a test. `denlab all-off` and `denlab stop` list it
+separately (`not_switchable` in JSON), and the exit code is only about the other
+outputs. If its fixed values can exceed its limits, there is a warning as long as
+the setup is loaded. Provide a switch in hardware for it. In the simulation, it
+is `not_switchable: true` in the ratings.
+
+![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
+Some instruments can only switch several outputs together. DenLab shows which ones
+these are, and `on` and `off` for one of them apply to all. It only switches them
+on if the setup names all of them and the set values of all are within their
+limits. If one does not stay on, `on` switches all of them off again. A test that
+switches on one of them must use all of them and switch them at the same times; it
+sets the values of all before it switches them on. In the simulation, the ratings
+of each one name the others, such as `switched_with: [ch2]`.
+
+![Test bench with two outputs that only switch together](images/switch-together.png)
+
+If the driver states a highest power for all outputs together, DenLab adds up the
+highest power that the set values of all outputs allow that are on, also of those
+that the setup does not name. It rejects `on`, `set` and a test above it. There is
+also a warning if terminals that are connected inside the instrument are in
+different nets of the setup. In the simulation:
+
+```yaml
+    simulation:
+      total_power: 100 W
+      connected_terminals: [[ch1.-, ch2.-]]
+      outputs: {ch1: {}, ch2: {}}
+```
+
+Outputs can also be coupled on the instrument itself: in series, in parallel or by
+tracking. A set value for one then changes another one, too. DenLab neither sets
+nor switches on such outputs, and warns if they become coupled while one of them
+is on. Switching off always works. If a driver cannot tell whether outputs are
+coupled, there is a warning; check it on the instrument then. In the simulation,
+write `"coupled_with":["ch2"]` into the file of an output, see
+[driver protocol](driver-protocol.md#simulate-errors).
+
+![Test bench with two outputs that were coupled while one of them is on](images/coupled.png)
+
 DenLab does not set an output that the setup does not name and does not switch
 it on. If it is on, there is a warning. `denlab off supply.ch1` switches off one
 output. `denlab off supply` and `denlab all-off` switch off all outputs of the
@@ -304,6 +349,54 @@ instrument, also those that the setup does not name. The same happens in
 [every case of doubt](#what-the-service-does-by-itself), for example when a test
 is aborted or the driver does not confirm that a single output is off.
 `release` always unlocks the controls of the whole instrument.
+
+#### Several functions
+
+Some instruments are several ones in one case, for example a power supply and an
+oscilloscope. The setup names the functions that it uses, each with its class and
+its own limits, outputs and terminals:
+
+```yaml
+instruments:
+  combo:                      # one instrument, one driver, one connection
+    driver: simulated
+    functions:                # instead of class, limits and outputs
+      supply:
+        class: PowerSupply
+        outputs:
+          ch1: {limits: {voltage: 12 V, current: 1 A}}
+          ch2: {limits: {voltage: 5 V, current: 1 A}}
+      scope:
+        class: Oscilloscope
+    simulation:               # only for the driver "simulated"
+      functions:              # all functions of the instrument, otherwise those above
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {}}}
+        scope: {class: Oscilloscope}
+connections:
+  vin: [combo.supply.ch1.+, dut.VIN]
+  logic: [combo.supply.ch2.+, combo.scope.CH2, dut.VDD]
+  output: [combo.scope.CH1, dut.OUT]
+  ground: [combo.supply.ch1.-, combo.supply.ch2.-, combo.scope.GND, dut.GND]
+```
+
+![Test bench with a combined instrument: its power supply on the left, its oscilloscope on the right](images/several-functions.png)
+
+Every function works like an instrument of its class and is called, for example,
+`combo.scope`. They share the driver and the connection: if it is lost, this
+applies to all of them. `denlab off combo.supply` switches off one function,
+`denlab off combo` and [every case of doubt](#what-the-service-does-by-itself) all
+outputs of the instrument, also those of a function that the setup does not name.
+
+While the oscilloscope waits for a trigger, the other functions can be operated and
+switched off. The driver determines the names and classes. If the setup does not
+fit, the state of the instrument shows which ones are possible. DenLab does not
+operate a function that the setup does not name.
+
+The highest power of all outputs together applies to all functions. The names in
+`connected_terminals` and `coupled_with` then begin with the function, such as
+`connected_terminals: [[supply.ch1.-, scope.GND]]`.
+
+[`examples/combined.yaml`](../examples/combined.yaml) is a setup to try.
 
 #### Oscilloscope in the setup
 
@@ -467,7 +560,7 @@ and watts.
 | `GET /api/v1/service` | version and setup |
 | `GET /api/v1/status` | all instruments, with one entry for every output that the setup names |
 | `GET /api/v1/setup` | test station, test adapter, device under test and connections |
-| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument with several outputs, also for `/read`, `/off` and `/release` |
+| `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument or a function with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |

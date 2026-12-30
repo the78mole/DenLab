@@ -26,7 +26,7 @@ use crate::capture::{Capture, Waveforms};
 use crate::player::{Progress, TestCheck, TestRun};
 use crate::recording::{self, Entry, Format, Running};
 use crate::report;
-use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResult, Service, Views};
+use crate::service::{rejected, Error, ErrorKind, InstrumentView, OffResults, Service, Views};
 use crate::session;
 use crate::setup::SetupFile;
 use crate::test_file::Test;
@@ -86,11 +86,6 @@ pub struct SetValues {
     pub volt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ampere: Option<f64>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct OffResults {
-    pub outputs: Vec<OffResult>,
 }
 
 #[derive(Clone)]
@@ -205,18 +200,17 @@ async fn capture(
 }
 
 async fn all_off(State(app): State<App>) -> Json<OffResults> {
-    let outputs = complete(async move { app.service.all_outputs_off().await }).await;
-    Json(OffResults { outputs })
+    Json(complete(async move { app.service.all_outputs_off().await }).await)
 }
 
 async fn stop(State(app): State<App>) -> Json<OffResults> {
-    let outputs = complete(async move {
-        let outputs = app.service.stop().await;
+    let results = complete(async move {
+        let results = app.service.stop().await;
         app.stop.send_replace(true);
-        outputs
+        results
     })
     .await;
-    Json(OffResults { outputs })
+    Json(results)
 }
 
 async fn start_recording(State(app): State<App>) -> Result<Json<Running>, Error> {
@@ -655,10 +649,10 @@ pub async fn serve(
             service.stop().await
         }
     };
-    for output in off.iter().filter(|output| !output.off) {
+    for output in off.outputs.iter().filter(|output| !output.off) {
         eprintln!("{}: {}", output.name, output.detail);
     }
     // Answers to requests that are still running.
     let _ = tokio::time::timeout(Duration::from_millis(100), &mut server).await;
-    Ok(off.iter().all(|output| output.off))
+    Ok(off.outputs.iter().all(|output| output.off))
 }

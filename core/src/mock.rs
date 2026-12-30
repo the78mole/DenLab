@@ -1,5 +1,6 @@
 //! Driver "simulated": a simulated power supply with an ohmic load at every output.
-//! [`crate::mock_scope`] is the one for an oscilloscope.
+//! [`crate::mock_scope`] is the one for an oscilloscope. An instrument with
+//! several functions has both in one driver.
 //!
 //! Every simulated output is a file. It keeps its state when the driver
 //! ends, like a real power supply keeps its output on. A second file makes the
@@ -13,16 +14,19 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver::{self, Config, Failure, PowerSupplies};
+use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
-use crate::setup::{Class, SimulatedOutput, SimulatedRatings};
+use crate::setup::{address, Class, SimulatedOutput, SimulatedRatings};
 use crate::units::Ohm;
 
 /// Runs the driver for the class of the instrument.
 pub fn main(mode: &str) -> ExitCode {
     match driver::config() {
-        Ok(config) if config.class == Class::Oscilloscope => {
+        Ok(config) if !Simulated::functions(&config).is_empty() => {
+            driver::combined::<Simulated>(mode)
+        }
+        Ok(config) if config.class == Some(Class::Oscilloscope) => {
             driver::oscilloscope::<mock_scope::Simulated>(mode)
         }
         // It also says what is wrong with the configuration.
@@ -41,6 +45,8 @@ pub struct Output {
     pub opp_watt: Option<f64>,
     pub tripped: Option<Trip>,
     pub controls_locked: bool,
+    /// Somebody has coupled it with these outputs on the instrument (INS-021).
+    pub coupled_with: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -59,7 +65,9 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 /// File that makes the instrument `name` fail while it exists. It contains
 /// `hang` (does not answer), `lost` (connection lost), `ignore-set` (accepts
 /// set values, but does not apply them), `lost-capture` or `crash-capture` (an
-/// oscilloscope only fails when it captures) or `crash` (the driver crashes).
+/// oscilloscope only fails when it captures), `crash` (the driver crashes) or
+/// `trip` (OCP trips at once in those outputs that switch together with another
+/// one).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
 }
@@ -139,6 +147,8 @@ struct Channel {
 pub struct Simulated {
     channels: Vec<Channel>,
     fault: PathBuf,
+    /// Only an instrument with an oscilloscope as one of its functions has one.
+    capture: Option<mock_scope::Running>,
 }
 
 impl Simulated {
@@ -175,6 +185,7 @@ impl Channel {
         if ratings.fixed_current {
             output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
         }
+        output.output_on |= ratings.not_switchable;
         Ok(output)
     }
 
@@ -230,6 +241,7 @@ impl Channel {
             tripped: tripped.into(),
             controls_locked: output.controls_locked,
             output: self.name.clone(),
+            coupled_with: output.coupled_with,
         })
     }
 }
@@ -238,10 +250,32 @@ impl Channel {
 /// simulation nor the setup names any.
 fn simulated(config: &Config) -> Vec<(String, SimulatedOutput)> {
     let simulation = &config.simulation;
+    if !simulation.functions.is_empty() {
+        let functions = simulation.functions.iter();
+        let functions = functions.filter(|(_, function)| function.class.has_output());
+        let outputs = functions.flat_map(|(name, function)| {
+            let mut outputs = function.outputs.clone();
+            if outputs.is_empty() {
+                let is_own = |output: &&String| output.starts_with(&format!("{name}."));
+                let own = config.outputs.iter().filter(is_own);
+                outputs.extend(own.map(|own| {
+                    let output = own[name.len() + 1..].to_string();
+                    (output, SimulatedOutput::default())
+                }));
+            }
+            if outputs.is_empty() {
+                let (load, ratings) = (function.load, function.ratings.clone());
+                outputs.insert(String::new(), SimulatedOutput { load, ratings });
+            }
+            let outputs = outputs.into_iter();
+            outputs.map(move |(output, simulated)| (address(&[name, &output]), simulated))
+        });
+        return outputs.collect();
+    }
     if !simulation.outputs.is_empty() {
         return simulation.outputs.clone().into_iter().collect();
     }
-    if !config.outputs.is_empty() {
+    if !config.outputs.is_empty() || !config.functions.is_empty() {
         let names = config.outputs.iter();
         return names
             .map(|name| (name.clone(), SimulatedOutput::default()))
@@ -265,6 +299,8 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         unmeasured_ampere: ratings.not_measured,
         has_ocp: !ratings.without_thresholds,
         has_opp: !ratings.without_thresholds,
+        unswitchable: ratings.not_switchable,
+        switched_with: ratings.switched_with.clone(),
     }
 }
 
@@ -272,6 +308,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
 impl PowerSupplies for Simulated {
     /// It accepts every value. The service checks the ratings.
     const CHECKS_VALUES: bool = true;
+    const COUPLING: pb::Coupling = pb::Coupling::Detected;
 
     /// @relation(INS-019, scope=function)
     fn outputs(config: &Config) -> Vec<pb::Output> {
@@ -284,6 +321,20 @@ impl PowerSupplies for Simulated {
             .collect()
     }
 
+    /// @relation(INS-019, scope=function)
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        let connected = config.simulation.connected_terminals.iter();
+        pb::InstrumentRatings {
+            max_watt: config.simulation.total_power.map(|watt| watt.0),
+            limits_power: false,
+            connected: connected
+                .map(|terminals| pb::ConnectedTerminals {
+                    terminals: terminals.clone(),
+                })
+                .collect(),
+        }
+    }
+
     fn resolution(&self, _output: &str) -> (f64, f64) {
         (0.001, 0.0001)
     }
@@ -293,10 +344,7 @@ impl PowerSupplies for Simulated {
             channels: simulated(config)
                 .into_iter()
                 .map(|(name, output)| {
-                    let address = match name.is_empty() {
-                        true => config.name.clone(),
-                        false => format!("{}.{name}", config.name),
-                    };
+                    let address = address(&[&config.name, &name]);
                     Channel {
                         path: file(&config.state_dir, &address),
                         load: output.load.map(|Ohm(load)| load),
@@ -306,7 +354,9 @@ impl PowerSupplies for Simulated {
                 })
                 .collect(),
             fault: fault(&config.state_dir, &config.name),
+            capture: None,
         };
+        let info = || info(!Self::functions(config).is_empty());
         // The switch-off function opens a connection of its own, which works
         // although the driver hangs or has crashed.
         let fault = std::fs::read_to_string(&simulated.fault).unwrap_or_default();
@@ -359,12 +409,27 @@ impl PowerSupplies for Simulated {
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {
-        self.change(output, |output| {
-            output.output_on = on;
-            if on {
-                output.tripped = None;
-            }
-        })
+        let ratings = &self.channel(output)?.ratings;
+        if ratings.not_switchable {
+            return Err(Failure::Refused("this output cannot be switched".into()));
+        }
+        // @relation(SAF-017, scope=line)
+        let others = ratings.switched_with.clone();
+        let trips = std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "trip");
+        for (i, output) in [vec![output.to_string()], others]
+            .concat()
+            .iter()
+            .enumerate()
+        {
+            let trips = on && trips && i > 0;
+            self.change(output, |output| {
+                output.output_on = on && !trips;
+                if on {
+                    output.tripped = trips.then_some(Trip::Ocp);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// @relation(SAF-016, scope=function)
@@ -372,7 +437,9 @@ impl PowerSupplies for Simulated {
         self.access()?;
         let off = |channel: &Channel| channel.change(|output| output.output_on = false);
         // Every one, also if another one fails.
-        let results: Vec<_> = self.channels.iter().map(off).collect();
+        let switchable = |channel: &&Channel| !channel.ratings.not_switchable;
+        let channels = self.channels.iter().filter(switchable);
+        let results: Vec<_> = channels.map(off).collect();
         results.into_iter().collect()
     }
 
@@ -389,10 +456,47 @@ impl PowerSupplies for Simulated {
     }
 }
 
-fn info() -> pb::Connected {
+/// The power supply and an oscilloscope in one instrument.
+///
+/// @relation(INS-011, INS-028, INS-030, scope=class)
+impl Combined for Simulated {
+    fn functions(config: &Config) -> Vec<Function> {
+        let simulated = config.simulation.functions.iter();
+        let simulated: Vec<_> = simulated
+            .map(|(name, function)| Function {
+                name: name.clone(),
+                class: function.class,
+            })
+            .collect();
+        match simulated.is_empty() {
+            true => config.functions.clone(),
+            false => simulated,
+        }
+    }
+
+    fn start_capture(&mut self, settings: &pb::Capture) -> Result<(), Failure> {
+        self.access()?;
+        self.capture = Some(mock_scope::start(settings, &self.fault)?);
+        Ok(())
+    }
+
+    fn captured(&mut self) -> Result<Option<pb::Waveforms>, Failure> {
+        let ready = |running: &mut mock_scope::Running| running.remaining().is_zero();
+        let Some(running) = self.capture.take_if(ready) else {
+            return Ok(None);
+        };
+        running.result().map(Some)
+    }
+}
+
+fn info(combined: bool) -> pb::Connected {
+    let model = match combined {
+        true => "Simulated combined instrument",
+        false => "Simulated power supply",
+    };
     pb::Connected {
         manufacturer: "DenLab".into(),
-        model: "Simulated power supply".into(),
+        model: model.into(),
         serial_number: String::new(),
         output_stays_on: true,
         ..Default::default()

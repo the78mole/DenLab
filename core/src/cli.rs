@@ -14,12 +14,12 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::{OffResults, ServiceInfo, SetValues, Status};
+use crate::api::{ServiceInfo, SetValues, Status};
 use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
 use crate::player::{Check, Progress, TestRun, Verdict};
 use crate::recording::{self, Format, Running};
 use crate::report;
-use crate::service::{Connection, Error, ErrorKind, InstrumentView, Views};
+use crate::service::{Connection, Error, ErrorKind, InstrumentView, OffResults, Views};
 use crate::session;
 use crate::setup::{self, SetupFile};
 use crate::test_file::{self, Test};
@@ -344,6 +344,7 @@ fn run(cli: &Cli) -> Result<()> {
             if info.is_some_and(|info| info.output_stays_on) {
                 eprintln!("Note: the output of {instrument} stays on if its connection is lost.");
             }
+            warn(before.as_slice());
             show_instrument(options, &client.post(&address(instrument, "/on"))?);
         }
         Command::Off { instrument } => {
@@ -454,7 +455,7 @@ fn serve(options: &Options, web: bool) -> Result<()> {
 
 fn stop(options: &Options, client: &Client) -> Result<()> {
     if client.info()?.is_none() {
-        show(options, &OffResults { outputs: vec![] }, || {
+        show(options, &OffResults::default(), || {
             println!("The service is not running");
         });
         return Ok(());
@@ -678,6 +679,9 @@ fn run_test(
         let interrupt = tokio::signal::ctrl_c();
         tokio::pin!(interrupt);
         let _ = futures_util::poll!(&mut interrupt);
+        if real {
+            warn(&client.get::<Status>("/api/v1/status")?.instruments);
+        }
         let mut run: TestRun = client.send(&format!("/api/v1/test/start?real={real}"), &test)?;
         let (id, mut shown) = (run.id, None);
         while run.progress == Progress::Running {
@@ -752,6 +756,17 @@ fn print_check(check: &Check) {
 }
 
 /// @relation(TST-015, scope=function)
+/// Shows the warnings before something is switched on.
+///
+/// @relation(INS-021, scope=function)
+fn warn(views: &[InstrumentView]) {
+    for view in views {
+        for warning in &view.warnings {
+            eprintln!("WARNING: {}: {}", view.name, plain(warning));
+        }
+    }
+}
+
 fn print_test(run: &TestRun) {
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {
@@ -1020,12 +1035,26 @@ fn print_instrument(view: &InstrumentView) {
     if let Some(error) = &view.error {
         println!("  {error}");
     }
+    let ratings = view.ratings.as_ref();
+    let unswitchable = ratings.is_some_and(|ratings| ratings.unswitchable);
+    if unswitchable && view.state.is_none() {
+        println!("  Output:   may be on, DenLab cannot switch it");
+    }
+    // @relation(SAF-017, scope=line)
+    let together = ratings.map_or(&[][..], |ratings| &ratings.switched_with);
+    if !together.is_empty() {
+        let address = |output| format!("{}.{output}", view.instrument);
+        let others: Vec<_> = together.iter().map(address).collect();
+        println!("  Switches: only together with {}", others.join(", "));
+    }
     if let Some(state) = &view.state {
         let regulation = state.regulation.as_deref().unwrap_or_default();
-        println!(
-            "  Output:   {} {regulation}",
-            if state.output_on { "on" } else { "off" }
-        );
+        let output = match state.output_on {
+            _ if unswitchable => "may be on, DenLab cannot switch it",
+            true => "on",
+            false => "off",
+        };
+        println!("  Output:   {output} {regulation}");
         if let Some(tripped) = &state.tripped {
             println!("  Tripped:  {tripped}");
         }
@@ -1047,9 +1076,15 @@ fn print_instrument(view: &InstrumentView) {
             );
         }
     }
-    if !view.class.has_output() {
-        return;
+    if view.class.has_output() {
+        print_limits(view);
     }
+    for warning in &view.warnings {
+        println!("  WARNING:  {warning}");
+    }
+}
+
+fn print_limits(view: &InstrumentView) {
     let limits = &view.limits;
     print!("  Limits:   {}", Volt(limits.volt));
     if let Some(ampere) = limits.ampere {
@@ -1062,11 +1097,14 @@ fn print_instrument(view: &InstrumentView) {
     if let Some(ratings) = &view.ratings {
         println!("  Ratings:  {ratings}");
     }
+    if let Some(watt) = view.total_watt {
+        println!(
+            "  Together: {} for all outputs of the instrument",
+            Watt(watt)
+        );
+    }
     if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
         println!("  Note:     the output stays on if the connection is lost");
-    }
-    for warning in &view.warnings {
-        println!("  WARNING:  {warning}");
     }
 }
 
@@ -1094,6 +1132,9 @@ fn off_results(options: &Options, results: OffResults) -> Result<()> {
         for output in &results.outputs {
             let state = if output.off { "off" } else { "NOT CONFIRMED" };
             println!("{}: {state}, {}", output.name, output.detail);
+        }
+        for name in &results.not_switchable {
+            println!("{name}: NOT SWITCHABLE, the output may still be on");
         }
     });
     match results.outputs.iter().all(|output| output.off) {

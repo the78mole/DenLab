@@ -36,10 +36,28 @@ pub mod protocol {
     pub const VERSION: u32 = 1;
 
     /// Version of a driver whose outputs have names. The service understands
-    /// both, and a service that only knows the first one rejects the driver.
+    /// all of them, and a service that only knows the first one rejects the driver.
     ///
     /// @relation(ARCH-012, INS-017, scope=line)
     pub const VERSION_OUTPUTS: u32 = 2;
+
+    /// Version of a driver with outputs that DenLab cannot switch, with or
+    /// without names. An older service would wait for them to go off.
+    ///
+    /// @relation(ARCH-012, SAF-018, scope=line)
+    pub const VERSION_SWITCHING: u32 = 3;
+
+    /// Version of a driver with outputs that only switch together. An older
+    /// service would switch on one of them without checking the others.
+    ///
+    /// @relation(ARCH-012, SAF-017, scope=line)
+    pub const VERSION_TOGETHER: u32 = 4;
+
+    /// Version of a driver for an instrument with several functions. An older
+    /// service would not know their classes.
+    ///
+    /// @relation(ARCH-012, INS-028, scope=line)
+    pub const VERSION_FUNCTIONS: u32 = 5;
 }
 
 /// Version of the core, set at build time (see `build.rs`).

@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -22,6 +23,7 @@ from simulated_dps_150 import SimulatedDps150
 from simulated_ea_ps import SimulatedEaPs
 
 ROOT = Path(__file__).parents[3]
+DRIVER = [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"]
 PROGRAM = Path(os.environ.get("DENLAB") or ROOT / "target" / "debug" / ("denlab.exe" if os.name == "nt" else "denlab"))
 
 
@@ -84,7 +86,8 @@ class Lab:
 
     def ok(self, *arguments):
         result = self.run(*arguments)
-        assert result.returncode == 0, result
+        # The whole answer, because pytest shortens a long value.
+        assert result.returncode == 0, f"{arguments}: {result.stdout}{result.stderr}"
         return json.loads(result.stdout)
 
     def check(self, test):
@@ -119,6 +122,15 @@ def lab(tmp_path, instrument):
     lab.run("stop")
 
 
+@pytest.fixture
+def state():
+    """File of the made-up instrument. In the memory where possible: the disk of a
+    build computer sometimes hangs for longer than switching off may take."""
+    memory = Path("/dev/shm")
+    with tempfile.TemporaryDirectory(dir=memory if os.access(memory, os.W_OK) else None) as folder:
+        yield Path(folder) / "state.json"
+
+
 def time_until_off(instrument, limit=5.0):
     started = time.monotonic()
     while instrument.on:
@@ -130,9 +142,12 @@ def time_until_off(instrument, limit=5.0):
 def test_operated_with_the_command_line(lab, instrument):
     view = lab.ok("status", "supply")
     assert view["connection"] == "connected", view
-    model, highest_power = ("DPS-150", 150) if isinstance(instrument, SimulatedDps150) else ("PS 2084-10B", None)
-    assert view["info"]["model"] == model
-    assert (view["ratings"] or {}).get("max_watt") == highest_power
+    if isinstance(instrument, SimulatedDps150):
+        assert view["info"]["model"] == "DPS-150"
+        # The voltage that it can reach with its supply.
+        assert (view["ratings"]["max_volt"], view["ratings"]["max_watt"]) == (20, 150)
+    else:
+        assert view["info"]["model"] == "PS 2084-10B"
     # The values that were on the instrument before are above the limits.
     assert lab.run("on", "supply").returncode == 4
     lab.switch_on()
@@ -150,8 +165,9 @@ def test_operated_with_the_command_line(lab, instrument):
 @pytest.mark.parametrize("connected", [True, False])
 def test_values_are_checked_without_setting_them(tmp_path, instrument, connected):
     """@relation(INS-013, TST-035, scope=function)"""
-    port = instrument.port if connected else "socket://127.0.0.1:1"
-    lab = Lab(tmp_path, port, [sys.executable, "-m", instrument.MODULE])
+    lab = Lab(tmp_path, instrument.port if connected else "socket://127.0.0.1:1", DRIVER)
+    # The instrument could reach 30 V. Otherwise, less applies while it is connected.
+    instrument.supply = 30.5
     file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
@@ -218,10 +234,10 @@ def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
         lab.run("stop")
 
 
-def test_outputs_of_one_instrument(tmp_path):
+def test_outputs_of_one_instrument(tmp_path, state):
     """@relation(INS-017, SAF-009, SAF-016, MOD-014, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
-    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
     del supply["limits"]
@@ -231,14 +247,28 @@ def test_outputs_of_one_instrument(tmp_path):
     file.write_text(json.dumps(setup))
 
     def on():
-        return [name for name, output in two_outputs.load(state).items() if output["output_on"]]
+        outputs = two_outputs.load(state).items()
+        return [name for name, output in outputs if output["output_on"] and name != "always"]
 
     try:
         service = lab.start("serve")
         lab.wait_for_service()
-        assert lab.ok("status", "supply.ch2")["ratings"]["max_ampere"] == 3
+        view = lab.ok("status", "supply.ch2")
+        # @relation(INS-019, scope=line)
+        assert (view["ratings"]["max_ampere"], view["total_watt"]) == (3, 40)
         lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
         assert lab.ok("on", "supply.ch2")["state"]["volt"] == 5
+        # Only the connected instrument has said that "always" has 28.8 W. The
+        # second time, the old voltage is unknown.
+        # @relation(INS-019, scope=line)
+        for volt in (5.0, None):
+            outputs = two_outputs.load(state)
+            outputs["ch2"]["set_volt"] = volt
+            two_outputs.store(state, outputs, suffix=".changed")
+            result = lab.run("set", "supply.ch2", "--voltage", "5 V", "--current", "3 A")
+            assert result.returncode == 4, result
+            assert "supply.always 28.8 W" in result.stdout + result.stderr
+        lab.ok("set", "supply.ch2", "--voltage", "5 V", "--current", "1 A")
         events = [{"at": "0 s", "voltage": "4 V", "current_limit": "1 A", "output": True}]
         signal = {"type": "dc_supply", "hi": "dut.A", "lo": "dut.GND", "events": events}
         test = {"name": "Test", "steps": [{"name": "On", "duration": "2 s", "signals": {"A": signal}}]}
@@ -247,10 +277,26 @@ def test_outputs_of_one_instrument(tmp_path):
         outputs = two_outputs.load(state)
         outputs["ch1"]["output_on"] = True
         two_outputs.store(state, outputs, suffix=".changed")
-        assert "ch1 is on" in lab.ok("measure", "supply.ch2")["warnings"][0]
+        warnings = lab.ok("measure", "supply.ch2")["warnings"]
+        assert "ch1 is on" in warnings[0]
+        # @relation(SAF-018, scope=line)
+        assert "always may be on: DenLab cannot switch it" in warnings[1]
+        # @relation(INS-021, scope=line)
+        assert "cannot tell whether outputs are coupled" in warnings[2]
         lab.ok("off", "supply.ch2")
         assert on() == ["ch1"]
-        lab.ok("on", "supply.ch2")
+        results = lab.ok("all-off")
+        assert results["not_switchable"] == ["supply.always"]
+        # Otherwise, the driver was ended.
+        assert results["outputs"][0]["detail"] == "confirmed by the instrument"
+        assert on() == []
+        # @relation(INS-021, scope=line)
+        events[0]["voltage"], test["steps"][0]["duration"] = "5 V", "0.2 s"
+        (tmp_path / "test.yaml").write_text(json.dumps(test))
+        for arguments in (["test", "run", "test.yaml", "--real"], ["on", "supply.ch2"]):
+            result = lab.run(*arguments)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert "supply.ch2: The driver cannot tell whether outputs are coupled" in result.stderr
         service.kill()
         service.wait()
         deadline = time.monotonic() + 5
@@ -261,10 +307,10 @@ def test_outputs_of_one_instrument(tmp_path):
         lab.run("stop")
 
 
-def test_output_with_a_fixed_voltage(tmp_path):
+def test_output_with_a_fixed_voltage(tmp_path, state):
     """@relation(INS-018, SAF-019, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
-    file, state = tmp_path / "denlab.yaml", tmp_path / "state.json"
+    file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]
     del supply["limits"]
@@ -281,7 +327,8 @@ def test_output_with_a_fixed_voltage(tmp_path):
         view = lab.ok("on", "supply.aux")
         values = [view["state"][name] for name in ("set_volt", "set_ampere", "volt", "ampere", "watt")]
         assert values == [None, 2, None, None, None]
-        assert view["state"]["output_on"] and view["warnings"] == []
+        assert view["state"]["output_on"]
+        assert ["always may be on" in warning for warning in view["warnings"]] == [True, False]
         assert two_outputs.load(state)["aux"]["output_on"]
         # Nobody knows whether 5 V is selected.
         result = lab.run("set", "supply.aux", "--voltage", "5 V")
@@ -295,6 +342,32 @@ def test_output_with_a_fixed_voltage(tmp_path):
         assert result.returncode == 4
         assert "5 V is above the limit of 4 V" in result.stdout + result.stderr
         assert not two_outputs.load(state)["aux"]["output_on"]
+    finally:
+        lab.run("stop")
+
+
+def test_outputs_that_only_switch_together(tmp_path, state):
+    """@relation(SAF-017, scope=function)"""
+    lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])
+    file = tmp_path / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    supply = setup["instruments"]["supply"]
+    del supply["limits"]
+    supply["connection"] = {"port": str(state)}
+    supply["outputs"] = {"left": {"limits": {"voltage": "20 V"}}, "right": {"limits": {"voltage": "5 V"}}}
+    setup["connections"] = {}
+    file.write_text(json.dumps(setup))
+
+    def on():
+        return [two_outputs.load(state)[name]["output_on"] for name in ("left", "right")]
+
+    try:
+        lab.ok("set", "supply.left", "--voltage", "6 V", "--current", "1 A")
+        lab.ok("set", "supply.right", "--voltage", "5 V", "--current", "1 A")
+        assert lab.ok("on", "supply.right")["state"]["volt"] == 5
+        assert on() == [True, True]
+        lab.ok("off", "supply.left")
+        assert on() == [False, False]
     finally:
         lab.run("stop")
 

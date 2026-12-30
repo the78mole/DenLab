@@ -114,6 +114,7 @@ impl From<&Capture> for pb::Capture {
                 falling: trigger.falling,
                 timeout_second: trigger.timeout_second,
             }),
+            function: String::new(),
         }
     }
 }

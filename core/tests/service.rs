@@ -516,6 +516,12 @@ fn all_outputs_off_in_time() {
             times.push(lab.time_until_off(&names, Duration::from_secs(10)));
             let output = all_off.unwrap().wait_with_output().unwrap();
             assert!(output.status.success(), "{output:?}");
+            // Otherwise, it has switched off before it hangs.
+            if hanging && times.last().unwrap().as_millis() > 200 {
+                let answer = String::from_utf8_lossy(&output.stdout);
+                let detail = "the driver does not answer, its switch-off function was used";
+                assert!(answer.contains(detail), "{answer}");
+            }
             if times.last().unwrap().as_millis() <= limit {
                 break;
             }
@@ -1353,7 +1359,7 @@ fn driver_with_another_protocol_version_is_rejected() {
     assert_eq!(view["connection"], "rejected");
     let error = view["error"].as_str().unwrap();
     assert!(
-        error.contains("version 2") && error.contains("version 99"),
+        error.contains("version 5") && error.contains("version 99"),
         "{error}"
     );
 }
@@ -1855,4 +1861,820 @@ connections:
     let error = lab.fails(4, &["test", "run", &unknown]);
     assert!(error.contains("an unknown voltage"), "{error}");
     assert!(!lab.instrument("supply.logic").output_on);
+}
+
+/// @relation(SAF-018, SAF-019, scope=function)
+#[test]
+fn output_that_cannot_be_switched() {
+    let always = "voltages: [12 V], current: 1 A, fixed_voltage: true, fixed_current: true, \
+        not_switchable: true";
+    let lab = Lab::new(&format!(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+      ch1: {{limits: {{voltage: 5 V}}}}
+      always: {{limits: {{voltage: 12 V}}}}
+    simulation:
+      outputs:
+        ch1: {{}}
+        always: {{ratings: {{{always}}}}}
+        hidden: {{ratings: {{{always}}}}}
+  alone:
+    class: PowerSupply
+    driver: simulated
+    limits: {{voltage: 5 V}}
+    simulation: {{ratings: {{{always}}}}}
+connections:
+  a: [supply.always.+, dut.A]
+  ground: [supply.always.-, dut.GND]
+"
+    ));
+    lab.ok(&["set", "supply.ch1", "--voltage", "5 V", "--current", "1 A"]);
+    let view = lab.ok(&["on", "supply.ch1"]);
+    // The setup does not name this one, so nothing else would show it.
+    let warnings = view["warnings"].to_string();
+    assert!(warnings.contains("hidden may be on"), "{warnings}");
+    let status = lab.ok(&["status", "supply.always"]);
+    assert_eq!(status["state"]["output_on"], true);
+    let text = lab.run(&["status", "supply.always"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(
+        text.contains("may be on, DenLab cannot switch it"),
+        "{text}"
+    );
+    for command in [
+        ["on", "supply.always"],
+        ["off", "supply.always"],
+        ["off", "alone"],
+    ] {
+        let error = lab.fails(4, &command);
+        assert!(error.contains("cannot switch"), "{error}");
+    }
+
+    // Nobody can lower the 12 V of the last one, also if it is not connected.
+    let too_high = |lab: &Lab| {
+        let view = lab.ok(&["status", "alone"]);
+        let warnings = view["warnings"].to_string();
+        assert!(
+            warnings.contains("12 V is above the limit of 5 V"),
+            "{warnings}"
+        );
+        view["connection"].clone()
+    };
+    assert_eq!(too_high(&lab), "connected");
+    lab.fault("alone", "lost");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while too_high(&lab) != "lost" {
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    // Only now, the service switches off the others.
+    while lab.instrument("supply.ch1").output_on {
+        assert!(Instant::now() < deadline, "the other output is still on");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The unnamed one is still shown while its instrument is not connected.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    lab.fault("supply", "lost");
+    loop {
+        let view = lab.ok(&["status", "supply.ch1"]);
+        let warnings = view["warnings"].to_string();
+        assert!(warnings.contains("hidden may be on"), "{view}");
+        if view["connection"] == "lost" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the connection is not lost");
+    }
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lab.ok(&["status", "supply.ch1"])["connection"] != "connected" {
+        assert!(
+            Instant::now() < deadline,
+            "the instrument does not come back"
+        );
+    }
+
+    let events = "{at: 0 s, voltage: 12 V, current_limit: 1 A, output: true}";
+    let file = lab.directory.path().join("always.yaml");
+    let test = format!(
+        "name: a\nsteps:\n- {{name: b, duration: 500 ms, signals: \
+         {{a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{events}]}}}}}}\n"
+    );
+    std::fs::write(&file, test).unwrap();
+    let error = lab.fails(4, &["test", "run", file.to_str().unwrap()]);
+    assert!(error.contains("a test cannot use it"), "{error}");
+
+    // The driver still confirms that the other output is off.
+    lab.ok(&["on", "supply.ch1"]);
+    let results = lab.ok(&["all-off"]);
+    let outputs = results["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 1, "{results}");
+    assert_eq!(outputs[0]["detail"], "confirmed by the instrument");
+    let expected = ["alone", "supply.always", "supply.hidden"];
+    assert_eq!(results["not_switchable"], serde_json::json!(expected));
+    assert!(!lab.instrument("supply.ch1").output_on);
+    // So does the switch-off function.
+    lab.ok(&["on", "supply.ch1"]);
+    lab.fault("supply", "hang");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(results["outputs"][0]["off"], true, "{results}");
+    assert!(!lab.instrument("supply.ch1").output_on);
+}
+
+/// The driver is rejected because the setup is wrong. All the same, an output
+/// that cannot be switched must not be reported as off.
+///
+/// @relation(SAF-018, scope=function)
+#[test]
+fn rejected_driver_has_said_what_cannot_be_switched() {
+    let lab = Lab::new(
+        "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs: {wrong: {}}
+    simulation: {outputs: {ch1: {}, always: {ratings: {not_switchable: true}}}}
+",
+    );
+    assert_eq!(lab.ok(&["status", "supply"])["connection"], "rejected");
+    let results = lab.ok(&["all-off"]);
+    assert_eq!(
+        results["not_switchable"],
+        serde_json::json!(["supply.always"])
+    );
+}
+
+/// @relation(INS-019, scope=function)
+#[test]
+fn power_of_all_outputs_together() {
+    let lab = Lab::new(&OUTPUTS.replace(
+        "    simulation:\n",
+        "    simulation:\n      total_power: 20 W\n      connected_terminals: [[ch1.-, ch2.-]]\n",
+    ));
+    let status = lab.ok(&["status", "supply.ch1"]);
+    assert_eq!(status["total_watt"], 20.0);
+    // Both are connected to the same net.
+    assert_eq!(status["warnings"].to_string(), "[]");
+    lab.ok(&["set", "supply.ch1", "--voltage", "5 V", "--current", "3 A"]);
+    lab.ok(&["set", "supply.ch2", "--voltage", "5 V", "--current", "2 A"]);
+    lab.ok(&["on", "supply.ch1"]);
+    let error = lab.fails(4, &["on", "supply.ch2"]);
+    assert!(error.contains("can deliver 25 W"), "{error}");
+    assert!(
+        error.contains("supply.ch1 15 W, supply.ch2 10 W"),
+        "{error}"
+    );
+    assert!(!lab.instrument("supply.ch2").output_on);
+    lab.ok(&["set", "supply.ch2", "--current", "1 A"]);
+    lab.ok(&["on", "supply.ch2"]);
+    let error = lab.fails(4, &["set", "supply.ch1", "--current", "3.1 A"]);
+    assert!(error.contains("20.5 W"), "{error}");
+    // Nobody can lower the sum in one step, so lowering is always possible.
+    lab.switch_on_third();
+    let mut third = lab.instrument("supply.ch3");
+    third.set_ampere = 1.0;
+    lab.prepare("supply.ch3", &third);
+    lab.ok(&["set", "supply.ch1", "--current", "2.9 A"]);
+    // The output that the setup does not name counts too.
+    lab.ok(&["off", "supply.ch2"]);
+    lab.ok(&["set", "supply.ch2", "--current", "0.7 A"]);
+    let error = lab.fails(4, &["on", "supply.ch2"]);
+    assert!(error.contains("supply.ch3 3.3 W"), "{error}");
+    lab.ok(&["all-off"]);
+
+    // A test says it before it switches anything on.
+    let signal = |hi: &str, at: &str, ampere: u32| {
+        format!(
+            "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: {at}, \
+             voltage: 5 V, current_limit: {ampere} A, output: true}}]}}"
+        )
+    };
+    let file = lab.directory.path().join("test.yaml");
+    let write = |second: u32| {
+        let signals = [signal("A", "0 s", 3), signal("B", "0.2 s", second)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Both, duration: 0.4 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+    };
+    write(2);
+    let run = ["test", "run", "--real", file.to_str().unwrap()];
+    let error = lab.fails(4, &run);
+    assert!(
+        error.contains("step \"Both\": at 0.2 s: all outputs together"),
+        "{error}"
+    );
+    // Nothing was switched on.
+    assert!(lab.outputs_on().is_empty());
+    write(1);
+    lab.ok(&run);
+    // Together, both always have 20 W, so the falling one must be first.
+    let ramp = |hi: &str, from: u32, to: u32| {
+        format!(
+            "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: 0 s, \
+             voltage: 5 V, current_limit: {from} A, output: true}}, {{at: 0.4 s, \
+             current_limit: {to} A, transition: linear}}]}}"
+        )
+    };
+    for (first, second) in [((3, 2), (1, 2)), ((2, 3), (2, 1))] {
+        let signals = [ramp("A", first.0, first.1), ramp("B", second.0, second.1)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Ramps, duration: 0.5 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+        lab.ok(&run);
+    }
+}
+
+/// The sum stays at 20 W, whichever output falls. So it must be first.
+///
+/// @relation(INS-019, SAF-017, scope=function)
+#[test]
+fn power_of_outputs_that_only_switch_together() {
+    let switched = |ch: &str, other| format!("{ch}: {{ratings: {{switched_with: [{other}]}}}}");
+    let mut setup = OUTPUTS.replace(
+        "    simulation:\n",
+        "    simulation:\n      total_power: 20 W\n",
+    );
+    setup = setup.replace("ch1: {load: 10 Ohm}", &switched("ch1", "ch2"));
+    setup = setup.replace("ch2: {ratings: {current: 2 A}}", &switched("ch2", "ch1"));
+    let lab = Lab::new(&setup);
+    let file = lab.directory.path().join("test.yaml");
+    for (a, b) in [((2, 3), (2, 1)), ((2, 1), (2, 3))] {
+        let signal = |hi: &str, (from, to): (u32, u32)| {
+            format!(
+                "{hi}: {{type: dc_supply, hi: dut.{hi}, lo: dut.GND, events: [{{at: 0 s, \
+                 voltage: 5 V, current_limit: {from} A, output: true}}, {{at: 0.2 s, \
+                 current_limit: {to} A}}]}}"
+            )
+        };
+        let signals = [signal("A", a), signal("B", b)].join(", ");
+        let test =
+            format!("name: T\nsteps: [{{name: Swap, duration: 0.4 s, signals: {{{signals}}}}}]\n");
+        std::fs::write(&file, test).unwrap();
+        lab.ok(&["test", "run", "--real", file.to_str().unwrap()]);
+        assert_eq!(lab.instrument("supply.ch1").set_ampere, f64::from(a.1));
+        assert!(lab.outputs_on().is_empty());
+    }
+}
+
+/// @relation(INS-019, scope=function)
+#[test]
+fn connected_terminals_in_different_nets() {
+    let lab = Lab::new(
+        &OUTPUTS
+            .replace(
+                "    simulation:\n",
+                "    simulation:\n      connected_terminals: [[ch1.-, ch2.-]]\n",
+            )
+            .replace(
+                "  ground: [supply.ch1.-, supply.ch2.-, dut.GND]",
+                "  ground: [supply.ch1.-, dut.GND]\n  other: [supply.ch2.-, dut.C]",
+            ),
+    );
+    let warnings = lab.ok(&["status", "supply.ch2"])["warnings"].to_string();
+    assert!(
+        warnings.contains("ch1.- and ch2.- are connected"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("different nets ground and other"),
+        "{warnings}"
+    );
+}
+
+/// @relation(INS-021, scope=function)
+#[test]
+fn coupled_outputs_are_neither_set_nor_switched_on() {
+    let lab = Lab::new(OUTPUTS);
+    let values = ["--voltage", "5 V", "--current", "1 A"];
+    for name in ["supply.ch1", "supply.ch2"] {
+        lab.ok(&[&["set", name][..], &values].concat());
+    }
+    // Somebody couples both on the instrument itself.
+    let couple = |name: &str, coupled_with: &[&str]| {
+        let coupled_with = coupled_with.iter().map(|other| other.to_string()).collect();
+        let instrument = mock::Output {
+            coupled_with,
+            ..lab.instrument(name)
+        };
+        lab.prepare(name, &instrument);
+    };
+    let warnings = |name: &str| lab.ok(&["measure", name])["warnings"].to_string();
+    assert_eq!(warnings("supply.ch1"), "[]");
+    // One of them is enough, and the setup need not name the other one.
+    couple("supply.ch3", &["ch1"]);
+    assert!(warnings("supply.ch1").contains("coupled with ch3 on the instrument. DenLab neither"));
+    assert_eq!(warnings("supply.ch2"), "[]");
+    let before = lab.instrument("supply.ch1");
+    for arguments in [
+        &["set", "supply.ch1", "--voltage", "6 V"][..],
+        &["on", "supply.ch1"],
+    ] {
+        let error = lab.fails(5, arguments);
+        assert!(error.contains("ch3 and ch1 are coupled"), "{error}");
+    }
+    // The thresholds have not been changed either.
+    assert_eq!(lab.instrument("supply.ch1"), before);
+    lab.ok(&["on", "supply.ch2"]);
+
+    // Coupled while one of them is on.
+    couple("supply.ch3", &[]);
+    couple("supply.ch1", &["ch2"]);
+    for (name, other) in [("supply.ch1", "ch2"), ("supply.ch2", "ch1")] {
+        let expected = format!("coupled with {other} on the instrument while ch2 is on");
+        assert!(warnings(name).contains(&expected), "{}", warnings(name));
+    }
+    lab.ok(&["off", "supply.ch2"]);
+    assert!(!lab.instrument("supply.ch2").output_on);
+    couple("supply.ch1", &[]);
+    lab.ok(&["on", "supply.ch1"]);
+    couple("supply.ch1", &["ch2"]);
+    lab.ok(&["all-off"]);
+    assert!(lab.outputs_on().is_empty());
+}
+
+/// @relation(SAF-017, scope=function)
+#[test]
+fn outputs_that_only_switch_together() {
+    let setup = |outputs: &str| {
+        format!(
+            "instruments:
+  supply:
+    class: PowerSupply
+    driver: simulated
+    outputs:
+{outputs}
+    simulation:
+      outputs:
+        ch1: {{ratings: {{switched_with: [ch2]}}}}
+        ch2: {{ratings: {{switched_with: [ch1]}}}}
+        ch3: {{}}
+connections:
+  a: [supply.ch1.+, dut.A]
+  b: [supply.ch2.+, dut.B]
+  c: [supply.ch3.+, dut.C]
+  ground: [supply.ch1.-, supply.ch2.-, supply.ch3.-, dut.GND]
+"
+        )
+    };
+    let lab = Lab::new(&setup(
+        "      ch1: {limits: {voltage: 20 V}}
+      ch2: {limits: {voltage: 5 V}}
+      ch3: {limits: {voltage: 20 V}}",
+    ));
+    let on = |lab: &Lab| ["ch1", "ch2"].map(|ch| lab.instrument(&format!("supply.{ch}")).output_on);
+    lab.ok(&["set", "supply.ch1", "--voltage", "12 V", "--current", "1 A"]);
+    lab.prepare(
+        "supply.ch2",
+        &mock::Output {
+            set_volt: 6.0,
+            set_ampere: 1.0,
+            ..Default::default()
+        },
+    );
+    // Nobody has asked for this one, but it would come on too.
+    let error = lab.fails(4, &["on", "supply.ch1"]);
+    assert!(error.contains("supply.ch2, which switches"), "{error}");
+    assert!(error.contains("6 V is above the limit of 5 V"), "{error}");
+    assert_eq!(on(&lab), [false, false]);
+
+    lab.ok(&["set", "supply.ch2", "--voltage", "5 V"]);
+    // The protection of one trips at once, so the other one must not stay on.
+    lab.fault("supply", "trip");
+    let error = lab.fails(5, &["on", "supply.ch1"]);
+    std::fs::remove_file(mock::fault(&lab.state(), "supply")).unwrap();
+    assert!(error.contains("OCP has switched off supply.ch2"), "{error}");
+    assert_eq!(on(&lab), [false, false]);
+    lab.ok(&["record", "start"]);
+    lab.ok(&["on", "supply.ch1"]);
+    assert_eq!(on(&lab), [true, true]);
+    // The thresholds of both are set.
+    assert_eq!(lab.instrument("supply.ch2").ovp_volt, Some(5.0));
+    let text = lab.run(&["status", "supply.ch1"]).stdout;
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("only together with supply.ch2"), "{text}");
+    lab.ok(&["off", "supply.ch2"]);
+    assert_eq!(on(&lab), [false, false]);
+    lab.ok(&["record", "stop"]);
+
+    let run = |test: &str| {
+        let file = lab.directory.path().join("together.yaml");
+        std::fs::write(&file, test).unwrap();
+        lab.run(&["test", "run", file.to_str().unwrap()])
+    };
+    // A test made of the recording switches both at the same times.
+    let converted = lab.run(&["test", "from-recording"]);
+    assert!(converted.status.success(), "{converted:?}");
+    let converted = String::from_utf8(converted.stdout).unwrap();
+    assert!(converted.contains("dut.B"), "{converted}");
+    let output = run(&converted);
+    assert!(output.status.success(), "{converted}\n{output:?}");
+
+    let signal = |name: &str, events: &str| {
+        format!("{name}: {{type: dc_supply, hi: dut.{name}, lo: dut.GND, events: [{events}]}}")
+    };
+    let test = |signals: &[String]| {
+        let signals = signals.join(", ");
+        format!("name: a\nsteps:\n- {{name: b, duration: 600 ms, signals: {{{signals}}}}}\n")
+    };
+    let event = |at: &str, volt: &str, output: bool| {
+        format!("{{at: {at}, voltage: {volt}, current_limit: 1 A, output: {output}}}")
+    };
+    let a = signal("A", &event("100 ms", "3 V", true));
+    for signals in [
+        vec![a.clone()],
+        vec![a.clone(), signal("B", &event("200 ms", "4 V", true))],
+    ] {
+        let output = run(&test(&signals));
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("only switch together"), "{error}");
+        assert!(error.contains("at 0.1 s"), "{error}");
+        assert_eq!(on(&lab), [false, false]);
+    }
+    // Both have their new values when they come on, and go off as planned.
+    let events = |volt| {
+        let off = "{at: 400 ms, output: false}";
+        format!("{}, {off}", event("100 ms", volt, true))
+    };
+    let test = test(&[
+        signal("A", &events("3 V")),
+        signal("B", &events("4 V")),
+        signal("C", &event("0 s", "2 V", true)),
+    ]);
+    lab.ok(&["record", "start"]);
+    let output = run(&test);
+    assert!(output.status.success(), "{output:?}");
+    lab.ok(&["record", "stop"]);
+    let export = lab.run(&["record", "export", "--format", "json"]);
+    let recording: Value = serde_json::from_slice(&export.stdout).unwrap();
+    let events = recording["events"].as_array().unwrap().iter();
+    let events: Vec<_> = events
+        .filter(|event| event["instrument"] != "supply.ch3")
+        .map(|event| format!("{} {}", event["instrument"], event["action"]).replace('"', ""))
+        .collect();
+    let expected = ["ch1 set", "ch2 set", "ch1 on", "ch2 on"].map(|e| format!("supply.{e}"));
+    assert_eq!(events[..4], expected);
+    // As the test wants it, at the end of the step and at the end of the test.
+    let off = ["supply.ch1 off", "supply.ch2 off"].repeat(3);
+    assert_eq!(events[4..], off);
+    let ch2 = lab.instrument("supply.ch2");
+    assert_eq!((ch2.set_volt, ch2.output_on), (4.0, false));
+
+    // Now nobody states a limit for the second one.
+    lab.ok(&["stop"]);
+    let one = setup("      ch1: {limits: {voltage: 20 V}}");
+    let lab = Lab::new(one.split("connections:").next().unwrap());
+    let error = lab.fails(4, &["on", "supply.ch1"]);
+    assert!(
+        error.contains("ch2, which the setup does not name"),
+        "{error}"
+    );
+    assert_eq!(on(&lab), [false, false]);
+}
+
+/// The instrument has a third function, which the setup does not name.
+const COMBO: &str = "instruments:
+  combo:
+    driver: simulated
+    functions:
+      scope: {class: Oscilloscope}
+      supply:
+        class: PowerSupply
+        outputs: {ch1: {limits: {voltage: 12 V}}, ch2: {}}
+    simulation:
+      functions:
+        scope: {class: Oscilloscope}
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {}}}
+        aux: {class: PowerSupply}
+  other: {class: PowerSupply, driver: simulated}
+connections:
+  vin: [combo.supply.ch1.+, combo.scope.CH1, dut.IN]
+  ground: [combo.supply.ch1.-, combo.scope.GND, dut.GND]
+";
+const COMBO_OUTPUTS: [&str; 3] = ["combo.supply.ch1", "combo.supply.ch2", "combo.aux"];
+
+impl Lab {
+    /// Starts to wait for a trigger that never comes.
+    fn capture_in_vain(&self) -> Child {
+        let capture = ["capture", "combo.scope", "--channel", "1", "--time", "1 ms"];
+        let trigger = ["--trigger", "3 V", "--timeout", "4 s"];
+        let mut command = self.command(&[&capture[..], &trigger].concat());
+        let child = command.stdout(Stdio::null()).stderr(Stdio::piped());
+        let child = child.spawn().unwrap();
+        // Time to reach the driver.
+        std::thread::sleep(Duration::from_millis(700));
+        child
+    }
+}
+
+/// @relation(INS-028, MOD-015, scope=function)
+#[test]
+fn functions_are_operated_like_separate_instruments() {
+    let lab = Lab::new(COMBO);
+    let status = lab.ok(&["status"]);
+    let views = status["instruments"].as_array().unwrap();
+    let all = views.iter().map(|view| {
+        assert_eq!(view["connection"], "connected", "{view}");
+        ["name", "instrument", "function", "class"].map(|key| view[key].as_str().unwrap())
+    });
+    assert_eq!(
+        Vec::from_iter(all),
+        [
+            ["combo.scope", "combo", "scope", "Oscilloscope"],
+            ["combo.supply.ch1", "combo", "supply", "PowerSupply"],
+            ["combo.supply.ch2", "combo", "supply", "PowerSupply"],
+            ["other", "other", "", "PowerSupply"],
+        ]
+    );
+    lab.switch_on(&["combo.supply.ch1", "combo.supply.ch2"]);
+    let state = &lab.ok(&["measure", "combo.supply.ch1"])["state"];
+    assert_eq!(state["volt"], 1.0, "10 Ohm with 100 mA");
+    let error = lab.fails(4, &["set", "combo.supply.ch1", "--voltage", "13 V"]);
+    assert!(error.contains("above the limit of 12 V"), "{error}");
+    let capture = |name| ["capture", name, "--channel", "1", "--time", "1 ms"];
+    // The only oscilloscope is clear without its name.
+    for name in ["combo.scope", "combo"] {
+        assert_eq!(lab.ok(&capture(name))["instrument"], "combo.scope");
+    }
+    for (code, command, reason) in [
+        (4, &["on", "combo.scope"][..], "is an oscilloscope"),
+        (4, &["off", "combo.scope"], "is an oscilloscope"),
+        (4, &capture("combo.supply"), "not an oscilloscope"),
+        (
+            4,
+            &["on", "combo.supply"],
+            "name one of them: combo.supply.ch1",
+        ),
+        // Nobody operates a function that the setup does not name.
+        (2, &["on", "combo.aux"], "no instrument \"combo.aux\""),
+        (2, &["off", "combo.aux"], "no instrument \"combo.aux\""),
+        (2, &["status", "supply"], "no instrument \"supply\""),
+    ] {
+        let error = lab.fails(code, command);
+        assert!(error.contains(reason), "{command:?}: {error}");
+    }
+    let views = lab.ok(&["off", "combo.supply"]);
+    assert_eq!(views.as_array().unwrap().len(), 2, "{views}");
+    let on = |lab: &Lab| COMBO_OUTPUTS.map(|name| lab.instrument(name).output_on);
+    assert_eq!(on(&lab), [false; 3]);
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-028, SAF-007, SAF-016, scope=function)
+#[test]
+fn functions_go_off_and_are_lost_together() {
+    let lab = Lab::new(COMBO);
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    let switch_on = || {
+        lab.switch_on(&["combo.supply.ch1", "combo.supply.ch2"]);
+        lab.prepare("combo.aux", &on);
+    };
+    switch_on();
+    lab.within_15_s(|| {
+        let views = lab.ok(&["status", "combo"]);
+        // Also at the oscilloscope, which could be all that the setup names.
+        let mut views = views.as_array().unwrap().iter();
+        views.all(|view| view["warnings"].to_string().contains("output aux is on"))
+    });
+    lab.ok(&["off", "combo"]);
+    lab.time_until_off(&COMBO_OUTPUTS, Duration::from_millis(1));
+    switch_on();
+    let off = lab.ok(&["all-off"]);
+    assert_eq!(off["outputs"][0]["name"], "combo", "{off}");
+    assert_eq!(off["outputs"].as_array().unwrap().len(), 2, "{off}");
+    lab.time_until_off(&COMBO_OUTPUTS, Duration::from_millis(1));
+
+    switch_on();
+    lab.switch_on(&["other"]);
+    lab.fault("combo", "crash");
+    lab.time_until_off(&COMBO_OUTPUTS, Duration::from_secs(5));
+    lab.time_until_off(&["other"], Duration::from_secs(5));
+    let views = lab.ok(&["status", "combo"]);
+    for view in views.as_array().unwrap() {
+        assert_ne!(view["connection"], "connected", "{view}");
+        let error = view["error"].as_str().unwrap();
+        assert!(!error.contains("may still be on"), "{error}");
+    }
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-021, INS-028, scope=function)
+#[test]
+fn coupled_outputs_of_a_function_are_not_switched_on() {
+    let lab = Lab::new(COMBO);
+    let name = "combo.supply.ch1";
+    lab.ok(&["set", name, "--voltage", "5 V", "--current", "1 A"]);
+    let coupled = mock::Output {
+        coupled_with: vec!["aux".into()],
+        ..lab.instrument(name)
+    };
+    lab.prepare(name, &coupled);
+    let warnings = lab.ok(&["measure", name])["warnings"].to_string();
+    assert!(warnings.contains("coupled with aux"), "{warnings}");
+    for arguments in [&["on", name][..], &["set", name, "--voltage", "6 V"]] {
+        let error = lab.fails(5, arguments);
+        assert!(error.contains("supply.ch1 and aux are coupled"), "{error}");
+        assert_eq!(lab.instrument(name), coupled);
+    }
+}
+
+/// @relation(INS-019, INS-028, scope=function)
+#[test]
+fn outputs_of_all_functions_count_for_the_power_together() {
+    let connected = "connected_terminals: [[supply.ch1.-, scope.GND]]";
+    let combo = COMBO.replace(
+        "    simulation:\n      functions:",
+        &format!("    simulation:\n      total_power: 20 W\n      {connected}\n      functions:"),
+    );
+    let lab = Lab::new(&combo);
+    let status = lab.ok(&["status", "combo.scope"]);
+    assert_eq!(status["total_watt"], Value::Null);
+    assert_eq!(status["warnings"].to_string(), "[]");
+    // The setup does not name this output.
+    let aux = mock::Output {
+        output_on: true,
+        set_volt: 5.0,
+        set_ampere: 3.0,
+        ..Default::default()
+    };
+    lab.prepare("combo.aux", &aux);
+    let name = "combo.supply.ch1";
+    lab.ok(&["set", name, "--voltage", "5 V", "--current", "2 A"]);
+    let error = lab.fails(4, &["on", name]);
+    assert!(error.contains("can deliver 25 W"), "{error}");
+    assert!(error.contains("combo.aux 15 W"), "{error}");
+    lab.ok(&["set", name, "--current", "1 A"]);
+    lab.ok(&["on", name]);
+    lab.ok(&["off", "combo"]);
+    lab.ok(&["stop"]);
+
+    // The shield of the probe would connect the output with something else.
+    let lab = Lab::new(&combo.replace(
+        "[combo.supply.ch1.-, combo.scope.GND, dut.GND]",
+        "[combo.supply.ch1.-, dut.GND]\n  other: [combo.scope.GND, dut.OUT]",
+    ));
+    for name in ["combo.scope", "combo.supply.ch1"] {
+        let warnings = lab.ok(&["status", name])["warnings"].to_string();
+        assert!(
+            warnings.contains("supply.ch1.- and scope.GND are connected"),
+            "{warnings}"
+        );
+    }
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-030, SAF-012, scope=function)
+#[test]
+fn other_functions_work_while_one_waits_for_a_trigger() {
+    let lab = Lab::new(COMBO);
+    lab.ok(&["status"]);
+    let capture = lab.capture_in_vain();
+    lab.switch_on(&["combo.supply.ch1"]);
+    let state = &lab.ok(&["measure", "combo.supply.ch1"])["state"];
+    assert_eq!(state["output_on"], true);
+    let off = lab.ok(&["off", "combo.supply.ch1"]);
+    assert_eq!(off["state"]["output_on"], false);
+    // A second one waits until the first one is over.
+    let second = ["capture", "combo.scope", "--channel", "1", "--time", "1 ms"];
+    lab.ok(&second);
+    let output = capture.wait_with_output().unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("no trigger within 4 s"), "{error}");
+    assert_eq!(output.status.code(), Some(5));
+    assert_eq!(
+        lab.ok(&["status", "combo.scope"])["connection"],
+        "connected"
+    );
+
+    // Without an answer of the driver, its switch-off function does it.
+    for (hanging, limit) in [(false, 200), (true, 500)] {
+        let mut times = Vec::new();
+        while times.len() < 3 && times.iter().all(|time| *time > limit) {
+            lab.within_15_s(|| lab.ok(&["status", "combo.scope"])["connection"] == "connected");
+            let mut capture = lab.capture_in_vain();
+            lab.switch_on(&["combo.supply.ch1"]);
+            if hanging {
+                lab.fault("combo", "hang");
+            }
+            let time = std::thread::scope(|scope| {
+                scope.spawn(|| lab.send("POST", "/api/v1/all-off", &json!({})));
+                lab.time_until_off(&["combo.supply.ch1"], Duration::from_secs(5))
+            });
+            times.push(time.as_millis());
+            if !hanging {
+                assert!(capture.try_wait().unwrap().is_none(), "it still waits");
+            }
+            let _ = std::fs::remove_file(mock::fault(&lab.state(), "combo"));
+            capture.wait().unwrap();
+        }
+        assert!(times.iter().any(|time| *time <= limit), "{times:?}");
+    }
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-028, MOD-015, scope=function)
+#[test]
+fn setup_must_name_functions_that_the_instrument_has() {
+    let has = "simulation: {functions: {scope: {class: Oscilloscope}, \
+               supply: {class: PowerSupply, outputs: {ch1: {}, ch2: {}}}, aux: {class: PowerSupply}}}";
+    for (instrument, reason) in [
+        (
+            format!("class: PowerSupply, {has}"),
+            "The setup must name those it uses in \"functions\": aux (PowerSupply), \
+             scope (Oscilloscope), supply (PowerSupply)",
+        ),
+        (
+            format!("functions: {{awg: {{class: PowerSupply}}}}, {has}"),
+            "no function \"awg\", only: aux",
+        ),
+        (
+            format!("functions: {{scope: {{class: PowerSupply}}}}, {has}"),
+            "\"scope\" has the class Oscilloscope, the setup says PowerSupply",
+        ),
+        (
+            format!("functions: {{supply: {{class: PowerSupply}}}}, {has}"),
+            "\"supply\" have names. The setup must name those it uses in \"outputs\": ch1, ch2",
+        ),
+        (
+            format!("functions: {{supply: {{class: PowerSupply, outputs: {{ch3: {{}}}}}}}}, {has}"),
+            "\"supply\" has no output \"ch3\", only: ch1, ch2",
+        ),
+    ] {
+        let lab = Lab::new(&format!(
+            "instruments:\n  x: {{driver: simulated, {instrument}}}\n"
+        ));
+        let view = &lab.ok(&["status"])["instruments"][0];
+        assert_eq!(view["connection"], "rejected", "{view}");
+        let error = view["error"].as_str().unwrap();
+        assert!(error.contains(reason), "{error}");
+        lab.ok(&["stop"]);
+    }
+}
+
+/// Its power supply may still be on.
+///
+/// @relation(INS-028, SAF-016, scope=function)
+#[test]
+fn instrument_goes_off_although_the_setup_only_names_its_oscilloscope() {
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    // Without functions, the driver is rejected, but it has said what there is.
+    for (named, connection) in [
+        ("functions: {scope: {class: Oscilloscope}}", "connected"),
+        ("class: Oscilloscope", "rejected"),
+    ] {
+        let lab = Lab::new(&format!(
+            "instruments:\n  combo:\n    driver: simulated\n    {named}\n    \
+             simulation: {{functions: {{scope: {{class: Oscilloscope}}, \
+             aux: {{class: PowerSupply}}}}}}\n",
+        ));
+        for command in [&["off", "combo"][..], &["all-off"], &["stop"]] {
+            let status = lab.ok(&["status"]);
+            assert_eq!(status["instruments"][0]["connection"], connection);
+            lab.prepare("combo.aux", &on);
+            lab.ok(command);
+            assert!(!lab.instrument("combo.aux").output_on, "{command:?}");
+        }
+    }
+}
+
+/// @relation(INS-028, SAF-016, scope=function)
+#[test]
+fn switching_off_a_function_includes_its_unnamed_outputs() {
+    let lab = Lab::new(&COMBO.replace(", ch2: {}}\n", "}\n"));
+    lab.switch_on(&["combo.supply.ch1"]);
+    let on = mock::Output {
+        output_on: true,
+        ..Default::default()
+    };
+    lab.prepare("combo.supply.ch2", &on);
+    lab.prepare("combo.aux", &on);
+    lab.ok(&["off", "combo.supply"]);
+    let is_on = |name| lab.instrument(name).output_on;
+    assert!(!is_on("combo.supply.ch1") && !is_on("combo.supply.ch2"));
+    assert!(is_on("combo.aux"), "it belongs to another function");
+    lab.ok(&["stop"]);
+}
+
+/// @relation(INS-028, TST-002, scope=function)
+#[test]
+fn functions_of_one_instrument_are_used_by_a_test() {
+    let lab = Lab::new(COMBO);
+    std::fs::write(
+        lab.directory.path().join("test.yaml"),
+        "name: Combo\nsteps:\n- {name: On, duration: 500 ms, signals: {vin: {type: dc_supply, \
+         hi: dut.IN, lo: dut.GND, events: \
+         [{at: 0 s, voltage: 5 V, current_limit: 1 A, output: true}]}}}\n",
+    )
+    .unwrap();
+    let run = lab.ok(&["test", "run", "test.yaml"]);
+    assert_eq!(run["progress"], "completed", "{run}");
+    assert_eq!(run["outputs_off"], true, "{run}");
+    lab.ok(&["stop"]);
 }

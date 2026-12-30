@@ -388,6 +388,15 @@ pub struct TestCheck {
     pub unchecked: Vec<String>,
 }
 
+/// A signal while its step is running.
+struct Playing<'a> {
+    /// The output.
+    name: &'a str,
+    signal: &'a Signal,
+    /// What was set last.
+    settings: Settings,
+}
+
 /// What was measured for a signal while its step was running.
 struct Measured<'a> {
     instrument: &'a str,
@@ -443,6 +452,16 @@ fn checks(
     checks
 }
 
+/// Whether an output gets more power at this time than before. A test need not
+/// state a value that DenLab cannot set. It stays the same then.
+fn rises(old: &Settings, new: &Settings) -> bool {
+    let watt = |settings: &Settings| match settings.output_on {
+        true => settings.volt.unwrap_or(1.0) * settings.ampere.unwrap_or(1.0),
+        false => 0.0,
+    };
+    watt(new) > watt(old)
+}
+
 /// Says which set value of a test an instrument cannot reach.
 ///
 /// @relation(INS-019, scope=function)
@@ -472,6 +491,54 @@ fn not_selected(
             "{place}: {name}: DenLab cannot set {}, the output has {now}",
             Volt(volt)
         ))
+    })
+}
+
+/// Says that a test cannot use an output, if DenLab cannot switch it.
+///
+/// @relation(SAF-018, scope=function)
+fn not_switchable(name: &str, ratings: &Ratings) -> Option<String> {
+    let problem = "DenLab cannot switch this output, so a test cannot use it";
+    ratings.unswitchable.then(|| format!("{name}: {problem}"))
+}
+
+/// Says where a test would switch an output together with another one, but does
+/// not want that. `instrument` is the one with the output `name`.
+///
+/// @relation(SAF-017, scope=function)
+fn switched_alone(
+    test: &Test,
+    setup: &crate::setup::Setup,
+    name: &str,
+    instrument: &str,
+    ratings: &Ratings,
+) -> Option<String> {
+    let of_step = |step: &Step, other: &str| {
+        let signal = |name: &str| {
+            let mut signals = step.signals.values();
+            signals.find(|signal| signal.instrument(setup) == Ok(name))
+        };
+        let own = signal(name)?;
+        let other_signal = signal(other);
+        let events = other_signal
+            .into_iter()
+            .chain([own])
+            .flat_map(|s| &s.events);
+        let mut times = events.map(|event| event.at);
+        let is_on = |signal: &Signal, at: f64| signal.settings(at).output_on;
+        let different = times.find(|at| {
+            let other_on = other_signal.is_some_and(|other| is_on(other, at.0));
+            is_on(own, at.0) != other_on
+        })?;
+        Some(format!(
+            "step \"{}\": at {different}: {name} and {other} only switch together, so the test \
+             must switch both at the same times",
+            step.name
+        ))
+    };
+    ratings.switched_with.iter().find_map(|output| {
+        let other = format!("{instrument}.{output}");
+        test.steps.iter().find_map(|step| of_step(step, &other))
     })
 }
 
@@ -511,6 +578,33 @@ fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
 }
 
 impl Service {
+    /// Says where all outputs of an instrument together would deliver too much
+    /// in a test. Outputs that the test does not use are only checked when it
+    /// switches on.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn too_much_together(&self, test: &Test, instrument: &str) -> Option<String> {
+        let setup = &self.setup.setup;
+        test.steps.iter().find_map(|step| {
+            let signals = step.signals.values().filter_map(|signal| {
+                let output = signal.instrument(setup).ok()?;
+                (setup.outputs[output].instrument == instrument).then_some((output, signal))
+            });
+            let signals = Vec::from_iter(signals);
+            let used = Vec::from_iter(signals.iter().map(|(_, signal)| *signal));
+            Test::times(&used).into_iter().find_map(|at| {
+                let on = signals.iter().filter_map(|(output, signal)| {
+                    let settings = signal.settings(at.0);
+                    settings
+                        .output_on
+                        .then_some((*output, settings.volt, settings.ampere))
+                });
+                let reason = self.check_together(instrument, &Vec::from_iter(on)).err()?;
+                Some(format!("step \"{}\": at {at}: {reason}", step.name))
+            })
+        })
+    }
+
     /// Checks a test without setting anything on an instrument.
     ///
     /// @relation(TST-034, TST-035, INS-019, scope=function)
@@ -540,7 +634,10 @@ impl Service {
             // Also if the driver cannot check values itself.
             problem = problem.or_else(|| {
                 let ratings = ratings?;
-                outside_ratings(name, &places, &ratings)
+                let instrument = self.view_of(name).instrument;
+                not_switchable(name, &ratings)
+                    .or_else(|| switched_alone(test, setup, name, &instrument, &ratings))
+                    .or_else(|| outside_ratings(name, &places, &ratings))
                     .or_else(|| not_measured(test, setup, name, &ratings))
             });
             let Some(reasons) = reasons else {
@@ -552,6 +649,9 @@ impl Service {
                 invalid
                     .find_map(|((place, _), reason)| Some(format!("{place}: {name}: {}", reason?)))
             });
+        }
+        for instrument in setup.instruments.keys() {
+            problem = problem.or_else(|| self.too_much_together(test, instrument));
         }
         TestCheck { problem, unchecked }
     }
@@ -622,13 +722,16 @@ impl Service {
         for name in &instruments {
             // Now it is connected, so these are the ratings of the instrument.
             let possible = self.free(name).await.and_then(|()| {
-                let ratings = self.view_of(name).ratings;
+                let view = self.view_of(name);
+                let (ratings, instrument) = (view.ratings, view.instrument);
                 let problem = ratings.and_then(|ratings| {
                     let selected = self.view_of(name).state.and_then(|state| state.set_volt);
                     outside_ratings(name, &values[&name[..]], &ratings)
                         .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
                         .or_else(|| not_measured(&test, setup, name, &ratings))
+                        .or_else(|| switched_alone(&test, setup, name, &instrument, &ratings))
                 });
+                let problem = problem.or_else(|| self.too_much_together(&test, &instrument));
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
@@ -700,7 +803,11 @@ impl Service {
 
     /// An error if the instrument cannot be used by a test now.
     async fn free(&self, name: &str) -> Result<(), Error> {
-        let state = self.read_alone(name).await?.state;
+        let view = self.read_alone(name).await?;
+        if let Some(problem) = view.ratings.and_then(|r| not_switchable(name, &r)) {
+            return Err(rejected(problem));
+        }
+        let state = view.state;
         if state.is_none_or(|state| state.output_on) {
             return Err(rejected(format!(
                 "a test begins with outputs that are off, but {name} is on"
@@ -733,7 +840,13 @@ impl Service {
 
     /// @relation(TST-008, scope=function)
     async fn outputs_off(&self, instruments: &[String]) -> Result<(), String> {
-        let off = instruments.iter().map(|name| self.switch_off_named(name));
+        // One of those that only switch together is enough.
+        let groups = instruments
+            .iter()
+            .rev()
+            .map(|name| (self.group(name), name));
+        let groups: BTreeMap<_, _> = groups.collect();
+        let off = groups.values().map(|name| self.switch_off_named(name));
         all_off(&join_all(off).await)
     }
 
@@ -839,6 +952,17 @@ impl Service {
             };
             signals.insert(name, (signal, nothing));
         }
+        // Outputs that only switch together change together.
+        // @relation(SAF-017, scope=line)
+        let mut groups = BTreeMap::<String, Vec<Playing>>::new();
+        for (name, (signal, settings)) in signals {
+            let playing = Playing {
+                name,
+                signal,
+                settings,
+            };
+            groups.entry(self.group(name)).or_default().push(playing);
+        }
         let mut events: Vec<f64> = step
             .signals
             .values()
@@ -882,9 +1006,23 @@ impl Service {
                 run.delay = run.delay.max(delay);
                 longer
             });
-            let changes = signals
-                .iter_mut()
-                .map(|(name, (signal, settings))| self.apply(name, signal, time, settings, abort));
+            let mut instruments = BTreeMap::<&str, Vec<_>>::new();
+            for group in groups.values_mut() {
+                let instrument = &self.setup.setup.outputs[group[0].name].instrument;
+                instruments.entry(instrument).or_default().push(group);
+            }
+            // An instrument first lowers its power. Otherwise, all its outputs
+            // together could have too much in between (INS-019).
+            let changes = instruments.into_values().map(|mut groups| async move {
+                let lower = groups
+                    .iter_mut()
+                    .map(|group| self.lower(group, time, abort));
+                try_join_all(lower).await?;
+                let raise = groups
+                    .iter_mut()
+                    .map(|group| self.raise(group, time, abort));
+                try_join_all(raise).await
+            });
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
                 receive(measured)?;
@@ -892,9 +1030,9 @@ impl Service {
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
-        let outputs = signals.iter();
+        let outputs = groups.values().flatten();
         let outputs: Vec<_> = outputs
-            .map(|(name, (_, settings))| (*name, settings.output_on))
+            .map(|output| (output.name, output.settings.output_on))
             .collect();
         self.planned_off(&outputs).await?;
         measurements.values_mut().try_for_each(receive)?;
@@ -907,39 +1045,96 @@ impl Service {
         Ok(checks(step, number, started_ns, &measurements, mode))
     }
 
-    /// Brings an instrument to what applies at this time.
-    async fn apply(
+    /// The same for all outputs that only switch together.
+    fn group(&self, name: &str) -> String {
+        let view = self.view_of(name);
+        let others = view.ratings.map_or(Vec::new(), |r| r.switched_with);
+        let address = |output| format!("{}.{output}", view.instrument);
+        let all = others.into_iter().map(address).chain([name.into()]);
+        all.min().expect("there is at least this one")
+    }
+
+    /// The first half of bringing outputs that only switch together to what
+    /// applies at this time: switches off and sets the values of those that do not
+    /// get more power.
+    ///
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn lower(
         &self,
-        name: &str,
-        signal: &Signal,
+        group: &mut [Playing<'_>],
         time: f64,
-        settings: &mut Settings,
         abort: &Abort,
     ) -> Result<(), String> {
-        // Read before looking for an abort. So the output cannot be switched on
-        // if somebody switches it off from now on.
-        let switched_off = self.switched_off(name);
         aborted(abort)?;
-        if settings.output_on {
-            self.still_on(name)?;
+        self.all_still_on(group)?;
+        let was_on = group[0].settings.output_on;
+        let is_on = group[0].signal.settings(time).output_on;
+        if was_on && !is_on {
+            let outputs: Vec<_> = group.iter().map(|output| (output.name, true)).collect();
+            self.planned_off(&outputs).await?;
+            for output in &mut *group {
+                output.settings.output_on = false;
+            }
         }
-        let new = signal.settings(time);
-        if settings.output_on && !new.output_on {
-            self.planned_off(&[(name, true)]).await?;
+        self.set_group(group, time, false).await
+    }
+
+    /// The second half: the other values, and switching on after all are set.
+    ///
+    /// @relation(SAF-017, INS-019, scope=function)
+    async fn raise(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        abort: &Abort,
+    ) -> Result<(), String> {
+        // Read before looking for an abort. So the outputs cannot be switched on
+        // if somebody switches them off from now on.
+        let first = group[0].name;
+        let switched_off = self.switched_off(first);
+        aborted(abort)?;
+        self.all_still_on(group)?;
+        self.set_group(group, time, true).await?;
+        let was_on = group[0].settings.output_on;
+        let is_on = group[0].signal.settings(time).output_on;
+        if !was_on && is_on {
+            let on = self.switch_on_for_test(first, &switched_off);
+            on.await
+                .map_err(|e| format!("at {time:.3} s: {first}: {}", e.message))?;
         }
-        let error = |e: Error| format!("at {time:.3} s: {name}: {}", e.message);
-        let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
-        let volt = changed(settings.volt, new.volt);
-        let ampere = changed(settings.ampere, new.ampere);
-        if volt.is_some() || ampere.is_some() {
-            let set = self.set_for_test(name, volt, ampere);
-            set.await.map_err(error)?;
+        for output in group {
+            output.settings.output_on = is_on;
         }
-        if !settings.output_on && new.output_on {
-            let on = self.switch_on_for_test(name, switched_off);
-            on.await.map_err(error)?;
+        Ok(())
+    }
+
+    /// Sets the values of the outputs that get more power, or of the others.
+    async fn set_group(
+        &self,
+        group: &mut [Playing<'_>],
+        time: f64,
+        rising: bool,
+    ) -> Result<(), String> {
+        for Playing {
+            name,
+            signal,
+            settings,
+        } in group
+        {
+            let new = signal.settings(time);
+            if rises(settings, &new) != rising {
+                continue;
+            }
+            let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
+            let volt = changed(settings.volt, new.volt);
+            let ampere = changed(settings.ampere, new.ampere);
+            if volt.is_some() || ampere.is_some() {
+                let set = self.set_for_test(name, volt, ampere);
+                set.await
+                    .map_err(|e| format!("at {time:.3} s: {name}: {}", e.message))?;
+            }
+            (settings.volt, settings.ampere) = (new.volt, new.ampere);
         }
-        *settings = new;
         Ok(())
     }
 
@@ -962,6 +1157,11 @@ impl Service {
             }
         }
         Ok(())
+    }
+
+    fn all_still_on(&self, group: &[Playing<'_>]) -> Result<(), String> {
+        let mut on = group.iter().filter(|output| output.settings.output_on);
+        on.try_for_each(|output| self.still_on(output.name))
     }
 
     /// An error if an output is off that must be on, for example because a
@@ -1030,6 +1230,24 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(INS-019, scope=function)
+    #[test]
+    fn output_with_a_fixed_value_rises_too() {
+        let at = |volt, ampere, output_on| Settings {
+            volt,
+            ampere,
+            output_on,
+        };
+        for volt in [None, Some(5.0)] {
+            let (low, high) = (at(volt, Some(1.0), true), at(volt, Some(3.0), true));
+            assert!(rises(&low, &high));
+            assert!(!rises(&high, &low));
+            assert!(!rises(&low, &low));
+            assert!(rises(&at(volt, Some(3.0), false), &low));
+            assert!(!rises(&low, &at(volt, Some(3.0), false)));
+        }
     }
 
     /// @relation(TST-011, TST-012, TST-015, scope=function)

@@ -24,8 +24,11 @@ export interface SupplyState {
 
 /** What the service knows about an instrument, `InstrumentView`. */
 export interface Instrument {
-  /** Address of the output, such as `supply` or `supply.ch1`. */
+  /** Address of the output or the function, such as `supply`, `supply.ch1` or
+   * `combo.scope`. */
   name: string;
+  /** The instrument that it belongs to. */
+  instrument: string;
   class: "PowerSupply" | "Oscilloscope";
   /** Tests need a consent for all others. */
   simulated: boolean;
@@ -50,6 +53,10 @@ export interface Instrument {
     /** DenLab cannot set them. */
     fixed_volt: boolean;
     fixed_ampere: boolean;
+    /** DenLab cannot switch the output, so it may always be on. */
+    unswitchable: boolean;
+    /** Names of the other outputs that only switch together with this one. */
+    switched_with: string[];
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
@@ -94,6 +101,11 @@ export interface OffResult {
   name: string;
   off: boolean;
   detail: string;
+}
+export interface OffResults {
+  outputs: OffResult[];
+  /** Outputs that DenLab cannot switch. They may still be on. */
+  not_switchable: string[];
 }
 
 /** The service repeats its message at least every 0.5 s. */

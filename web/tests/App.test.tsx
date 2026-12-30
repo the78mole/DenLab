@@ -43,6 +43,7 @@ function supply(
 ): Instrument {
   return {
     name: "supply",
+    instrument: rest.name ?? "supply",
     class: "PowerSupply",
     simulated: true,
     connection: "connected",
@@ -123,6 +124,8 @@ test("a fixed value cannot be entered, and possible ones are shown", () => {
     volts: [3.3, 5],
     fixed_volt: false,
     fixed_ampere: true,
+    unswitchable: false,
+    switched_with: [],
   };
   render(<App />);
   send(supply({ volt: null }, { ratings }));
@@ -305,6 +308,7 @@ test("all outputs off reports what may still be on", async () => {
         { name: "supply", off: true, detail: "driver" },
         { name: "second", off: false, detail: "no answer" },
       ],
+      not_switchable: [],
     });
   await click("All Outputs Off");
   expect(requests).toEqual([["POST /api/v1/all-off", null]]);
@@ -317,7 +321,7 @@ test("all outputs off reports what may still be on", async () => {
   );
 
   vi.useFakeTimers();
-  answer = () => Response.json({ outputs: [{ name: "supply", off: true }] });
+  answer = () => Response.json({ outputs: [{ name: "supply", off: true }], not_switchable: [] });
   await click("All Outputs Off");
   expect(status.textContent).toBe("All outputs are off.");
   // It is wrong as soon as someone switches an output on.
@@ -581,6 +585,57 @@ test("a running test can be stopped and its result is shown", async () => {
   result();
 });
 
+/** @relation(SAF-018, scope=function) */
+test("an output that cannot be switched is never shown as off", async () => {
+  const ratings = {
+    min_volt: 12,
+    max_volt: 12,
+    max_ampere: 1,
+    max_watt: null,
+    limits_power: false,
+    volts: [12],
+    fixed_volt: true,
+    fixed_ampere: true,
+    unswitchable: true,
+    switched_with: [],
+  };
+  render(<App />);
+  send(supply({ output_on: true }, { ratings }));
+  screen.getByText("may be on, DenLab cannot switch it");
+  expect(screen.queryByRole("button", { name: "On" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Off" })).toBeNull();
+  answer = () => Response.json({ outputs: [], not_switchable: ["supply"] });
+  await click("All Outputs Off");
+  screen.getByText(/All other outputs are off.*cannot switch supply/s);
+  // That is wrong as soon as another one is switched on.
+  send(supply({ output_on: true }, { ratings }), supply({ output_on: true }, { name: "b" }));
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+/** @relation(SAF-017, scope=function) */
+test("shows which outputs switch together", async () => {
+  withLayout();
+  setup = { ...parts, dut: { name: "" }, connections: { out: ["supply.+", "dut.OUT"] } };
+  window.innerWidth = 1200;
+  const ratings = {
+    min_volt: null,
+    max_volt: null,
+    max_ampere: null,
+    max_watt: null,
+    limits_power: false,
+    volts: [],
+    fixed_volt: false,
+    fixed_ampere: false,
+    unswitchable: false,
+    switched_with: ["ch2", "ch3"],
+  };
+  render(<App />);
+  send(supply({}, { ratings }));
+  screen.getByText("Only switches together with ch2, ch3");
+  await click("Test bench");
+  await screen.findByText("Together with ch2, ch3");
+});
+
 // @relation(INS-025, scope=line)
 test("an oscilloscope has no controls of a power supply", async () => {
   withLayout();
@@ -598,11 +653,46 @@ test("an oscilloscope has no controls of a power supply", async () => {
   expect(panel.textContent).toContain("denlab capture scope");
   expect(panel.textContent).not.toContain("still be on");
   expect(within(panel).queryAllByRole("button")).toEqual([]);
-  // The bench only shows what feeds the device under test.
   await click("Test bench");
   screen.getByRole("article", { name: "supply" });
-  expect(screen.queryByRole("article", { name: "scope" })).toBe(null);
+  const device = within(screen.getByRole("article", { name: "scope" }));
+  expect(device.queryByRole("button", { name: "On" })).toBeNull();
+  // Only what feeds the device under test is listed there.
+  const dut = screen.getByRole("article", { name: "Device under test" });
+  expect(within(dut).queryByText(/^scope/)).toBeNull();
   // Also without any power supply.
   send(scope);
   screen.getByRole("article", { name: "Device under test" });
+});
+
+// @relation(TST-038, scope=line)
+test("devices of one instrument are recognisable and share its connection", async () => {
+  withLayout();
+  setup = {
+    ...parts,
+    dut: { name: "" },
+    connections: { out: ["combo.supply.+", "combo.scope.CH1", "dut.OUT"] },
+  };
+  window.innerWidth = 1200;
+  const instrument = "combo";
+  const both = (rest: Partial<Instrument>) => [
+    supply(null, { ...rest, name: "combo.scope", instrument, class: "Oscilloscope" }),
+    supply({}, { ...rest, name: "combo.supply", instrument }),
+    supply({}, { name: "other" }),
+  ];
+  render(<App />);
+  send(...both({}));
+  const device = async (name: string) =>
+    within(await screen.findByRole("article", { name }));
+  for (const name of ["combo.scope", "combo.supply"]) {
+    (await device(name)).getByText("Part of combo");
+  }
+  expect((await device("other")).queryByText(/Part of/)).toBeNull();
+  send(...both({ connection: "lost", error: "no answer" }));
+  for (const name of ["combo.scope", "combo.supply"]) {
+    const group = (await device(name)).getByText("Part of combo");
+    within(group).getByText("Connection lost");
+  }
+  fireEvent.click((await device("combo.scope")).getByRole("button", { name: "Details" }));
+  within(screen.getByRole("dialog")).getByText(/denlab capture combo.scope/);
 });

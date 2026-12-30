@@ -44,7 +44,7 @@ The service adds one more argument:
 | --- | --- |
 | `DENLAB_DRIVER_ENDPOINT` | ZeroMQ address of the service (only for `run`) |
 | `DENLAB_DRIVER_TOKEN` | secret by which the service recognises the driver; it must be the identity of the DEALER socket (only for `run`) |
-| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument, `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
+| `DENLAB_DRIVER_CONFIG` | JSON with `name` and `class` of the instrument (or `functions`, a list with `name` and `class` of those that the setup uses), `state_dir` for files of the driver, `connection` and `simulation` as in the setup, `outputs` with the names of the outputs that the setup uses, if it names any |
 
 ## Course
 
@@ -102,13 +102,79 @@ The outputs of an instrument can have names. The driver then
 - lets `SwitchOff` for one output only replace waiting `Set` and `SwitchOn` for
   the same output.
 
-Outputs that cannot be switched remotely are not supported yet, so leave them
-out.
-
 A driver for an instrument with one output leaves all this out and sends version
 1, so it also works with an older service.
 
-Two libraries do all this. [Templates](../drivers/templates/README.md) show how
+## All outputs together
+
+If the instrument cannot deliver the highest power at all outputs at the same time,
+state its highest total power in `instrument.max_watt` of `Hello`, and
+`limits_power` if it keeps this power by itself. DenLab otherwise rejects set
+values and switching on above it. Also state the terminals of different outputs
+that are connected inside the instrument in `connected`, such as `ch1.-` and
+`ch2.-`. DenLab warns if the setup has them in different nets. `Connected` can
+state other values for the actual instrument.
+
+## Outputs that cannot be switched
+
+If an output cannot be switched remotely, state `unswitchable` in its ratings, in
+`Hello` already, and send version 3 of the protocol, also if the outputs have no
+names. The driver then leaves this output out when it switches off, also in the
+function `switch-off`, and does not count it as an output that is still on.
+
+## Outputs that only switch together
+
+If the instrument can only switch several outputs together, the ratings of each of
+them name all others in `switched_with`, in `Hello` already, and the driver sends
+version 4 of the protocol. `SwitchOn` then contains the others in `together`: the
+driver sets the thresholds of all, compares the set values of all and then
+switches once. `SwitchOff` for one of them switches off all, and it also replaces
+a waiting `SwitchOn` that has this output in `together`.
+
+## Several functions
+
+An instrument can have several functions, such as a power supply and an
+oscilloscope in one case. The driver then
+
+- sends version 5 of the protocol and in `functions` of `Hello` all functions with
+  their name and class, also those that the setup does not use. `instrument_class`
+  stays empty. The service rejects the driver if the setup names none, another one
+  or another class.
+- names every output after its function: `supply` if the function has only one,
+  otherwise `supply.ch1` and so on. This name is in `outputs` of `Hello` and
+  wherever a message or `check` names an output, also in `outputs` of
+  `DENLAB_DRIVER_CONFIG`.
+- answers `Read` and all requests for an output with `PowerSupplyStates` for the
+  outputs of all functions. The list is empty if there are none.
+- finds the name of the oscilloscope in `function` of `Capture`.
+- **answers all other requests while it waits for a trigger**, as fast as always.
+  If the instrument cannot switch off meanwhile, the driver aborts the capture and
+  answers it with `Failed`.
+- names in `connected` also the terminals of the oscilloscope, such as `scope.GND`
+  if this is connected to `supply.-`.
+- answers a request that is not possible because of another function with `Failed`
+  and the reason.
+
+If the driver switches off all outputs, this applies to all functions. In Rust, the
+library has the trait `Combined` for this. The library for Python does not support
+several functions yet.
+
+## Coupled outputs
+
+Some instruments can connect their outputs in series or in parallel, or let one
+output follow another one (tracking). A set value then also changes the other
+output, whose limits nobody has checked. State in `coupling` of `Hello` whether
+the driver notices that:
+
+- `COUPLING_DETECTED`: every answer names the coupled outputs in `coupled_with`,
+  also while they are off. Directly before `Set` and `SwitchOn`, the driver reads
+  this from the instrument and answers with `Failed` if the output is coupled. It
+  still switches off coupled outputs.
+- `COUPLING_IMPOSSIBLE`: the instrument cannot couple its outputs.
+- Otherwise, DenLab shows a warning for every output, already before anything is
+  switched on.
+
+Two libraries do most of this. [Templates](../drivers/templates/README.md) show how
 to write a driver with them:
 
 - Python: [`drivers/python`](../drivers/python/README.md), with the driver for
@@ -121,5 +187,5 @@ to write a driver with them:
 
 The driver `simulated` stores its instrument in `simulated/NAME.json` in the
 state folder, or every output in `simulated/NAME.OUTPUT.json`. While `simulated/NAME.fault` exists next to it, the instrument
-fails: `hang`, `lost`, `crash`, `ignore-set` or, for an oscilloscope,
+fails: `hang`, `lost`, `crash`, `ignore-set`, `trip` or, for an oscilloscope,
 `lost-capture` or `crash-capture` as content of the file.

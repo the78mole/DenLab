@@ -1,6 +1,6 @@
 //! What every driver in Rust has in common: the driver protocol, the sign of
-//! life and the switch-off function. A driver only implements [`PowerSupply`] or
-//! [`Oscilloscope`].
+//! life and the switch-off function. A driver only implements [`PowerSupply`],
+//! [`PowerSupplies`], [`Oscilloscope`] or [`Combined`].
 //! `docs/driver-protocol.md` describes the same for other languages.
 //!
 //! @relation(ARCH-008, ARCH-009, SAF-009, scope=file)
@@ -40,20 +40,36 @@ const OFF_TIMEOUT: Duration = Duration::from_millis(500);
 /// The switch-off function is the last resort, so it tries again for this time.
 const RETRY: Duration = Duration::from_secs(2);
 
+/// Time until a driver looks again whether a capture is ready.
+const POLLING: Duration = Duration::from_millis(5);
+
 /// What a driver needs to know about its instrument.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub name: String,
-    pub class: Class,
+    /// Missing if the setup names functions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Class>,
+    /// The functions that the setup uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<Function>,
     /// Folder for files of the driver.
     pub state_dir: PathBuf,
     pub simulation: Simulation,
-    /// Names of the outputs that the setup uses. Empty if it names none.
+    /// Names of the outputs that the setup uses, as in the messages. Empty if it
+    /// names none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
     /// Where the instrument is connected. Empty if the setup does not say it.
     #[serde(default)]
     pub connection: Option<Connection>,
+}
+
+/// One of several functions of an instrument.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Function {
+    pub name: String,
+    pub class: Class,
 }
 
 /// Set values that are checked together.
@@ -127,6 +143,12 @@ pub trait PowerSupply: Sized + Send + 'static {
 pub trait PowerSupplies: Sized + Send + 'static {
     /// Whether `check` is implemented. That is recommended (INS-013).
     const CHECKS_VALUES: bool = false;
+    /// Whether the driver notices that outputs are coupled in series, in parallel
+    /// or by tracking. If it does, `read` states them in `coupled_with`. If it
+    /// does not, DenLab shows a warning.
+    ///
+    /// @relation(INS-021, scope=line)
+    const COUPLING: pb::Coupling = pb::Coupling::Unspecified;
 
     /// Says why the instrument would not accept set values for `values.output`.
     /// This works without the instrument, so it has no access to one.
@@ -139,6 +161,14 @@ pub trait PowerSupplies: Sized + Send + 'static {
     ///
     /// @relation(INS-019, scope=function)
     fn outputs(config: &Config) -> Vec<pb::Output>;
+
+    /// What applies to all outputs of the model together: the highest power and
+    /// the terminals that are connected inside the instrument.
+    ///
+    /// @relation(INS-019, scope=function)
+    fn instrument(_config: &Config) -> pb::InstrumentRatings {
+        pb::InstrumentRatings::default()
+    }
 
     /// Resolution of the set values of an output in volts and amperes. Values
     /// read back may differ by half of it.
@@ -156,9 +186,10 @@ pub trait PowerSupplies: Sized + Send + 'static {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()>;
+    /// Switches an output, and with it those that only switch together with it.
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
-    /// Switches off all outputs, also those that the setup does not use. If one
-    /// fails, it must still try the others.
+    /// Switches off all outputs that can be switched, also those that the setup
+    /// does not use. If one fails, it must still try the others.
     ///
     /// @relation(SAF-016, scope=function)
     fn switch_all_off(&mut self) -> Outcome<()>;
@@ -170,7 +201,10 @@ pub trait PowerSupplies: Sized + Send + 'static {
 }
 
 /// An instrument with one output, which has no name.
-struct Single<T>(T);
+struct Single<T> {
+    device: T,
+    unswitchable: bool,
+}
 
 impl<T: PowerSupply> PowerSupplies for Single<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
@@ -188,13 +222,18 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         T::RESOLUTION
     }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
-        T::connect(config).map(|(device, info)| (Self(device), info))
+        let unswitchable = T::ratings(config).is_some_and(|ratings| ratings.unswitchable);
+        let single = |device| Self {
+            device,
+            unswitchable,
+        };
+        T::connect(config).map(|(device, info)| (single(device), info))
     }
     fn read(&mut self) -> Outcome<Vec<pb::PowerSupplyState>> {
-        Ok(vec![self.0.read()?])
+        Ok(vec![self.device.read()?])
     }
     fn set(&mut self, _output: &str, volt: Option<f64>, ampere: Option<f64>) -> Outcome<()> {
-        self.0.set(volt, ampere)
+        self.device.set(volt, ampere)
     }
     fn set_protection(
         &mut self,
@@ -203,19 +242,22 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()> {
-        self.0.set_protection(volt, ampere, watt)
+        self.device.set_protection(volt, ampere, watt)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
-        self.0.switch(on)
+        self.device.switch(on)
     }
     fn switch_all_off(&mut self) -> Outcome<()> {
-        self.0.switch(false)
+        match self.unswitchable {
+            true => Ok(()),
+            false => self.device.switch(false),
+        }
     }
     fn release(&mut self) -> Outcome<()> {
-        self.0.release()
+        self.device.release()
     }
     fn simulate(&mut self, _output: &str, load_ohm: Option<f64>) -> Outcome<()> {
-        self.0.simulate(load_ohm)
+        self.device.simulate(load_ohm)
     }
 }
 
@@ -231,19 +273,57 @@ pub trait Oscilloscope: Sized + Send + 'static {
     fn capture(&mut self, settings: &pb::Capture) -> Outcome<pb::Waveforms>;
 }
 
+/// Driver for an instrument with several functions, such as a power supply and
+/// an oscilloscope in one case. The names of its outputs begin with the name of
+/// their function, such as "supply.ch1", or are this name if the function has
+/// only one output.
+///
+/// All methods run one after the other. So none of them may wait for a trigger,
+/// otherwise nobody could switch off meanwhile.
+///
+/// @relation(INS-028, INS-030, scope=class)
+pub trait Combined: PowerSupplies {
+    /// All functions of the model, also those that the setup does not use.
+    fn functions(config: &Config) -> Vec<Function>;
+    /// Starts a capture with the function `settings.function` and returns at
+    /// once. Refuses settings that the instrument does not have, or not while
+    /// another function is used as now.
+    fn start_capture(&mut self, _settings: &pb::Capture) -> Outcome<()> {
+        Err(Failure::Refused("the instrument cannot capture".into()))
+    }
+    /// The samples of the capture that was started, `None` while it still waits.
+    /// An error ends the capture, also if switching off had to abort it.
+    fn captured(&mut self) -> Outcome<Option<pb::Waveforms>> {
+        Ok(None)
+    }
+}
+
 /// What the program of a driver needs, for every class of instruments.
 trait Device: Sized + Send + 'static {
     const CHECKS_VALUES: bool = false;
+    const COUPLING: pb::Coupling = pb::Coupling::Unspecified;
     /// The driver has to switch off by itself when the service is gone.
     const HAS_OUTPUT: bool;
 
     fn check(_config: &Config, _values: Values) -> Result<(), String> {
         Ok(())
     }
+    /// All functions, if the instrument has several ones.
+    fn functions(_config: &Config) -> Vec<Function> {
+        Vec::new()
+    }
     /// All outputs of the model, see [`PowerSupplies::outputs`].
     fn outputs(config: &Config) -> Vec<pb::Output>;
+    fn instrument(_config: &Config) -> pb::InstrumentRatings {
+        pb::InstrumentRatings::default()
+    }
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)>;
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer>;
+    /// `None` if the answer comes later from `waiting`.
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>>;
+    /// The answer to the request that `carry_out` has not answered.
+    fn waiting(&mut self) -> Outcome<Option<Answer>> {
+        Ok(None)
+    }
     /// The switch-off function, with a connection of its own.
     fn switch_off(config: &Config) -> Outcome<()>;
 }
@@ -252,6 +332,7 @@ struct Supplies<T>(T);
 
 impl<T: PowerSupplies> Device for Supplies<T> {
     const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const COUPLING: pb::Coupling = T::COUPLING;
     const HAS_OUTPUT: bool = true;
 
     fn check(config: &Config, values: Values) -> Result<(), String> {
@@ -262,18 +343,30 @@ impl<T: PowerSupplies> Device for Supplies<T> {
         T::outputs(config)
     }
 
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        T::instrument(config)
+    }
+
     fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
         T::connect(config).map(|(device, info)| (Self(device), info))
     }
 
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
-        carry_out(&mut self.0, request).map(states)
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
+        carry_out(&mut self.0, request).map(|all| Some(states(all)))
     }
 
     fn switch_off(config: &Config) -> Outcome<()> {
         let (mut device, _) = T::connect(config)?;
         device.switch_all_off()?;
-        match device.read()?.iter().find(|state| state.output_on) {
+        let mut outputs = T::outputs(config);
+        outputs.retain(is_unswitchable);
+        let can_be_off = |state: &&pb::PowerSupplyState| {
+            let mut unswitchable = outputs.iter();
+            !unswitchable.any(|output| output.name == state.output)
+        };
+        let states = device.read()?;
+        let mut states = states.iter().filter(can_be_off);
+        match states.find(|state| state.output_on) {
             Some(state) if state.output.is_empty() => {
                 Err(Failure::Refused("the output is still on".into()))
             }
@@ -283,6 +376,53 @@ impl<T: PowerSupplies> Device for Supplies<T> {
             }
             None => Ok(()),
         }
+    }
+}
+
+struct Functions<T>(Supplies<T>);
+
+impl<T: Combined> Device for Functions<T> {
+    const CHECKS_VALUES: bool = T::CHECKS_VALUES;
+    const COUPLING: pb::Coupling = T::COUPLING;
+    const HAS_OUTPUT: bool = true;
+
+    fn check(config: &Config, values: Values) -> Result<(), String> {
+        T::check(config, values)
+    }
+
+    fn functions(config: &Config) -> Vec<Function> {
+        T::functions(config)
+    }
+
+    fn outputs(config: &Config) -> Vec<pb::Output> {
+        T::outputs(config)
+    }
+
+    fn instrument(config: &Config) -> pb::InstrumentRatings {
+        T::instrument(config)
+    }
+
+    fn connect(config: &Config) -> Outcome<(Self, pb::Connected)> {
+        Supplies::connect(config).map(|(device, info)| (Self(device), info))
+    }
+
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
+        match request {
+            Request::Capture(settings) => {
+                let device = &mut self.0 .0;
+                device.start_capture(&settings).map(|()| None)
+            }
+            request => self.0.carry_out(request),
+        }
+    }
+
+    fn waiting(&mut self) -> Outcome<Option<Answer>> {
+        let captured = self.0 .0.captured()?;
+        Ok(captured.map(Answer::Waveforms))
+    }
+
+    fn switch_off(config: &Config) -> Outcome<()> {
+        Supplies::<T>::switch_off(config)
     }
 }
 
@@ -300,16 +440,17 @@ impl<T: Oscilloscope> Device for Scope<T> {
         T::connect(config).map(|(device, info)| (Self(device), info))
     }
 
-    fn carry_out(&mut self, request: Request) -> Outcome<Answer> {
+    fn carry_out(&mut self, request: Request) -> Outcome<Option<Answer>> {
         match request {
             Request::Read(_) => self.0.read()?,
             Request::Capture(settings) => {
-                return self.0.capture(&settings).map(Answer::Waveforms);
+                let waveforms = self.0.capture(&settings)?;
+                return Ok(Some(Answer::Waveforms(waveforms)));
             }
             Request::Stop(_) => {}
             _ => return Err(Failure::Refused("an oscilloscope cannot do that".into())),
         }
-        Ok(Answer::Oscilloscope(pb::OscilloscopeState {}))
+        Ok(Some(Answer::Oscilloscope(pb::OscilloscopeState {})))
     }
 
     fn switch_off(_config: &Config) -> Outcome<()> {
@@ -348,6 +489,24 @@ fn compare<T: PowerSupplies>(
     Ok(())
 }
 
+/// Refuses an output that is coupled with another one: a set value would change
+/// both, and nobody has checked the limits of the other one.
+///
+/// @relation(INS-021, scope=function)
+fn uncoupled(states: &[pb::PowerSupplyState], output: &str) -> Outcome<()> {
+    let Some((one, other)) = states.iter().find_map(|state| {
+        let mut others = state.coupled_with.iter();
+        let other = others.find(|other| state.output == output || *other == output)?;
+        Some((&state.output, other))
+    }) else {
+        return Ok(());
+    };
+    Err(Failure::Refused(format!(
+        "the outputs {one} and {other} are coupled on the instrument. DenLab only sets and \
+         switches on outputs that are not coupled"
+    )))
+}
+
 fn carry_out<T: PowerSupplies>(
     device: &mut T,
     request: Request,
@@ -355,18 +514,32 @@ fn carry_out<T: PowerSupplies>(
     match request {
         Request::Read(_) => {}
         Request::Set(set) => {
+            if T::COUPLING == pb::Coupling::Detected {
+                uncoupled(&device.read()?, &set.output)?;
+            }
             device.set(&set.output, set.volt, set.ampere)?;
             let states = device.read()?;
             compare(device, &states, &set.output, set.volt, set.ampere)?;
             return Ok(states);
         }
-        // @relation(SAF-003, INS-016, scope=line)
+        // @relation(SAF-003, SAF-017, INS-016, scope=line)
         Request::SwitchOn(on) => {
-            let output = &on.output;
-            device.set_protection(output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
-            let (states, volt, ampere) = (device.read()?, on.set_volt, on.set_ampere);
-            compare(device, &states, output, Some(volt), Some(ampere))?;
-            device.switch(output, true)?;
+            let all = || std::iter::once(&on).chain(&on.together);
+            if T::COUPLING == pb::Coupling::Detected {
+                // The thresholds could change those of the other output too.
+                let states = device.read()?;
+                all().try_for_each(|on| uncoupled(&states, &on.output))?;
+            }
+            for on in all() {
+                device.set_protection(&on.output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
+            }
+            let states = device.read()?;
+            for on in all() {
+                uncoupled(&states, &on.output)?;
+                let (volt, ampere) = (Some(on.set_volt), Some(on.set_ampere));
+                compare(device, &states, &on.output, volt, ampere)?;
+            }
+            device.switch(&on.output, true)?;
         }
         // @relation(SAF-016, scope=line)
         Request::SwitchOff(off) if off.output.is_empty() => device.switch_all_off()?,
@@ -389,15 +562,24 @@ fn states(mut states: Vec<pb::PowerSupplyState>) -> Answer {
 /// The first message, with the outputs of the instrument.
 ///
 /// @relation(ARCH-012, INS-019, scope=function)
-fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
+fn hello<T: Device>(class: Option<Class>, config: &Config) -> pb::Hello {
+    let mut outputs = T::outputs(config);
+    let functions = T::functions(config).into_iter();
+    let functions = functions.map(|function| pb::Function {
+        name: function.name,
+        instrument_class: function.class.to_string(),
+    });
     let hello = pb::Hello {
         protocol_version: pb::VERSION,
-        instrument_class: class.to_string(),
+        instrument_class: class.map_or(String::new(), |class| class.to_string()),
+        functions: functions.collect(),
         checks_values: T::CHECKS_VALUES,
+        coupling: T::COUPLING.into(),
+        instrument: Some(T::instrument(config)),
         ..Default::default()
     };
-    let mut outputs = T::outputs(config);
-    match &outputs[..] {
+    let all_switchable = !outputs.iter().any(is_unswitchable);
+    let mut hello = match &outputs[..] {
         [output] if output.name.is_empty() => pb::Hello {
             ratings: outputs.remove(0).ratings,
             ..hello
@@ -407,7 +589,26 @@ fn hello<T: Device>(class: Class, config: &Config) -> pb::Hello {
             outputs,
             ..hello
         },
+    };
+    if !all_switchable {
+        hello.protocol_version = pb::VERSION_SWITCHING;
     }
+    // @relation(SAF-017, scope=line)
+    let mut ratings = hello.outputs.iter().flat_map(|output| &output.ratings);
+    if ratings.any(|ratings| !ratings.switched_with.is_empty()) {
+        hello.protocol_version = pb::VERSION_TOGETHER;
+    }
+    // @relation(INS-028, scope=line)
+    if !hello.functions.is_empty() {
+        hello.protocol_version = pb::VERSION_FUNCTIONS;
+    }
+    hello
+}
+
+/// @relation(SAF-018, scope=function)
+fn is_unswitchable(output: &pb::Output) -> bool {
+    let ratings = output.ratings.as_ref();
+    ratings.is_some_and(|ratings| ratings.unswitchable)
 }
 
 /// What the thread of the instrument has to do.
@@ -431,6 +632,8 @@ impl Job {
             // What a simulation is connected to has nothing to do with the output.
             Request::Simulate(_) => false,
             _ if output.is_empty() => true,
+            // It would switch on this output again.
+            Request::SwitchOn(on) if on.together.iter().any(|on| on.output == output) => true,
             Request::Set(pb::Set { output: own, .. })
             | Request::SwitchOn(pb::SwitchOn { output: own, .. })
             | Request::SwitchOff(pb::SwitchOff { output: own }) => own == output,
@@ -454,6 +657,14 @@ impl Queue {
                 None => jobs = self.added.wait(jobs).unwrap(),
             }
         }
+    }
+
+    /// Like `next`, but only waits for this time.
+    fn next_within(&self, limit: Duration) -> Option<Job> {
+        let jobs = self.jobs.lock().unwrap();
+        let is_empty = |jobs: &mut VecDeque<Job>| jobs.is_empty();
+        let waited = self.added.wait_timeout_while(jobs, limit, is_empty);
+        waited.unwrap().0.pop_front()
     }
 
     /// Adds a job. Switching off goes before everything that still waits, and
@@ -540,15 +751,20 @@ pub fn main<T: PowerSupply>(class: Class, mode: &str) -> ExitCode {
 
 /// Like [`main`], for an instrument whose outputs have names.
 pub fn main_outputs<T: PowerSupplies>(class: Class, mode: &str) -> ExitCode {
-    program::<Supplies<T>>(class, mode)
+    program::<Supplies<T>>(Some(class), mode)
 }
 
 /// Like [`main`], for an oscilloscope.
 pub fn oscilloscope<T: Oscilloscope>(mode: &str) -> ExitCode {
-    program::<Scope<T>>(Class::Oscilloscope, mode)
+    program::<Scope<T>>(Some(Class::Oscilloscope), mode)
 }
 
-fn program<T: Device>(class: Class, mode: &str) -> ExitCode {
+/// Like [`main`], for an instrument with several functions.
+pub fn combined<T: Combined>(mode: &str) -> ExitCode {
+    program::<Functions<T>>(None, mode)
+}
+
+fn program<T: Device>(class: Option<Class>, mode: &str) -> ExitCode {
     let config = match config() {
         Ok(config) => config,
         Err(error) => {
@@ -612,7 +828,7 @@ fn check_all<T: Device>(config: &Config) -> ExitCode {
 }
 
 async fn run<T: Device>(
-    class: Class,
+    class: Option<Class>,
     config: Config,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut options = SocketOptions::default();
@@ -697,17 +913,7 @@ async fn run<T: Device>(
                         }
                         Err(failure) => return answer(message.id, failed(failure)),
                     };
-                    loop {
-                        match queue.next() {
-                            Job::Request(id, request) => {
-                                let result = device.carry_out(request);
-                                answer(id, result.unwrap_or_else(failed));
-                            }
-                            Job::Internal(request, done) => {
-                                let _ = done.send(device.carry_out(request).is_ok());
-                            }
-                        }
-                    }
+                    operate(&mut device, &queue, answer)
                 });
             }
             Some(Request::Reject(reject)) => {
@@ -724,6 +930,42 @@ async fn run<T: Device>(
                     let reason = "replaced by switching off".to_string();
                     answer(id, failed(Failure::Refused(reason)));
                 }
+            }
+        }
+    }
+}
+
+/// Carries out the jobs, one after the other. While a request waits for its
+/// answer, it goes on with the others.
+///
+/// @relation(INS-030, scope=function)
+fn operate<T: Device>(device: &mut T, queue: &Queue, answer: impl Fn(u64, Answer)) {
+    let mut waiting = None;
+    loop {
+        let job = match waiting {
+            None => Some(queue.next()),
+            Some(_) => queue.next_within(POLLING),
+        };
+        match job {
+            Some(Job::Request(id, Request::Capture(_))) if waiting.is_some() => {
+                let reason = "another capture is still running".to_string();
+                answer(id, failed(Failure::Refused(reason)));
+            }
+            Some(Job::Request(id, request)) => match device.carry_out(request) {
+                Ok(Some(body)) => answer(id, body),
+                Ok(None) => waiting = Some(id),
+                Err(failure) => answer(id, failed(failure)),
+            },
+            Some(Job::Internal(request, done)) => {
+                let _ = done.send(device.carry_out(request).is_ok());
+            }
+            None => {}
+        }
+        if let Some(id) = waiting {
+            let result = device.waiting().unwrap_or_else(|e| Some(failed(e)));
+            if let Some(body) = result {
+                answer(id, body);
+                waiting = None;
             }
         }
     }
@@ -783,6 +1025,55 @@ mod tests {
         );
         assert_eq!(queue.add(Job::Request(5, off(""))), [2, 3]);
         assert!(matches!(queue.next(), Job::Request(5, _)));
+        // @relation(SAF-017, scope=line)
+        let on = |output: &str, together: &[&str]| pb::SwitchOn {
+            output: output.into(),
+            together: together
+                .iter()
+                .map(|output| pb::SwitchOn {
+                    output: output.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for (id, on) in [(6, on("ch1", &["ch2"])), (7, on("ch3", &[]))] {
+            queue.add(Job::Request(id, Request::SwitchOn(on)));
+        }
+        assert_eq!(queue.add(Job::Request(8, off("ch2"))), [6]);
+    }
+
+    /// @relation(SAF-017, INS-016, scope=function)
+    #[test]
+    fn values_of_all_outputs_that_switch_together_are_compared() {
+        let directory = tempfile::tempdir().unwrap();
+        let ratings = |other| serde_json::json!({"ratings": {"switched_with": [other]}});
+        let config = serde_json::json!({
+            "name": "supply",
+            "class": "PowerSupply",
+            "state_dir": directory.path(),
+            "simulation": {"outputs": {"a": ratings("b"), "b": ratings("a")}},
+        });
+        let config: Config = serde_json::from_value(config).unwrap();
+        let (mut device, _) = crate::mock::Simulated::connect(&config).unwrap();
+        device.set("b", Some(5.0), Some(1.0)).unwrap();
+        let mut on = |volt| {
+            let on = |output: &str, set_volt, set_ampere| pb::SwitchOn {
+                output: output.into(),
+                set_volt,
+                set_ampere,
+                ..Default::default()
+            };
+            let together = vec![on("b", volt, 1.0)];
+            let a = on("a", 0.0, 0.0);
+            carry_out(
+                &mut device,
+                Request::SwitchOn(pb::SwitchOn { together, ..a }),
+            )
+        };
+        assert!(on(4.0).is_err());
+        let states = on(5.0).unwrap();
+        assert!(states.iter().all(|state| state.output_on));
     }
 
     /// @relation(ARCH-011, scope=function)

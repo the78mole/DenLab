@@ -282,6 +282,34 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: e5e69eaa59e54ea6a3fd584a653bd671
+UID: MOD-015
+STATUS: Verified
+STAGE: Later
+TITLE: Functions in the setup
+STATEMENT: >>>
+The setup must name the functions of an instrument that it uses, each with its class and its own outputs, limits and terminals. The user must be able to address a function by the names of the instrument and the function, such as ``combo.scope``. For an instrument with one function, the user must be able to state the class directly at the instrument and to omit the name of the function. An instrument with named functions must not have outputs or limits outside of them. DenLab must reject a setup that names no function for an instrument with several ones, or one that the instrument does not have. It must refuse to operate a function that the setup does not name.
+<<<
+RATIONALE: >>>
+Existing setups stay valid. The addresses follow the same pattern as those of outputs in [LINK: MOD-014], for example ``combo.supply.ch1``.
+<<<
+COMMENT: >>>
+[Claude] Topic raised by the78mole on 29.12.2026, details proposed by Claude, agreed by the78mole on 29.12.2026.
+<<<
+COMMENT: >>>
+[DE] Funktionen im Aufbau
+
+Aussage: Der Aufbau muss die Funktionen eines Geräts nennen, die er verwendet, jede mit ihrer Klasse und mit eigenen Ausgängen, Grenzen und Klemmen. Der Nutzer muss eine Funktion über die Namen von Gerät und Funktion ansprechen können, zum Beispiel ``combo.scope``. Bei einem Gerät mit einer Funktion muss der Nutzer die Klasse direkt am Gerät angeben und den Namen der Funktion weglassen können. Ein Gerät mit benannten Funktionen darf außerhalb davon keine Ausgänge oder Grenzen haben. DenLab muss einen Aufbau ablehnen, der bei einem Gerät mit mehreren Funktionen keine nennt oder eine, die das Gerät nicht hat. Es muss sich weigern, eine Funktion zu bedienen, die der Aufbau nicht nennt.
+
+Begründung: Bestehende Aufbauten bleiben gültig. Die Adressen folgen demselben Muster wie die der Ausgänge in [LINK: MOD-014], zum Beispiel ``combo.supply.ch1``.
+
+Kommentar: [Claude] Thema von the78mole am 29.12.2026 aufgebracht, Einzelheiten von Claude vorgeschlagen, von the78mole am 29.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-008
+
+[REQUIREMENT]
 MID: e6f738e6bc244a80bf4524a3b27b0d22
 UID: MOD-010
 STATUS: Verified

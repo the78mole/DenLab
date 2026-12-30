@@ -437,6 +437,10 @@ main.bench > .react-flow {
   stroke: light-dark(#20262a, #6f7a76);
 }
 
+.signal .react-flow__edge-path {
+  stroke: light-dark(#8a6a00, #e0b93a);
+}
+
 .react-flow .react-flow__handle {
   width: 20px;
   height: 20px;
@@ -449,6 +453,10 @@ main.bench > .react-flow {
 
 .react-flow .minus.jack {
   background: radial-gradient(#6f7a76 30%, #20262a 35%);
+}
+
+.react-flow .signal.jack {
+  background: radial-gradient(#11151a 30%, #e0b93a 35%);
 }
 
 .react-flow .gold {
@@ -512,6 +520,74 @@ main.bench > .react-flow {
   box-shadow: 0 6px 0 #1f2524;
 }
 
+/* It joins the devices of one instrument. */
+.group {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: #6b3fa0;
+}
+
+.group[data-colour="1"] {
+  background: #0b6e75;
+}
+
+.group[data-colour="2"] {
+  background: #9a3b72;
+}
+
+.group[data-colour="3"] {
+  background: #7a4f13;
+}
+
+.scope .case {
+  grid-template-columns: 1fr;
+  height: 15rem;
+  padding-left: 4rem;
+}
+
+.scope .case ul {
+  display: contents;
+}
+
+.scope .case li {
+  position: absolute;
+  left: 1.125rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transform: translateY(-50%);
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.625rem 0.75rem;
+  border-radius: 4px;
+  color: #8ecbff;
+  background:
+    repeating-linear-gradient(#ffffff1f 0 1px, transparent 1px 1.75rem),
+    repeating-linear-gradient(90deg, #ffffff1f 0 1px, transparent 1px 1.75rem),
+    #0f1a2b;
+}
+
+.screen small {
+  color: #c9d0cd;
+}
+
+.screen strong[data-tripped="true"] {
+  color: #ff9d8f;
+}
+
 .lcd {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -543,6 +619,22 @@ main.bench > .react-flow {
 .switch {
   display: grid;
   gap: 0.375rem;
+}
+
+.switch small {
+  max-width: 6rem;
+  color: #ffa65c;
+}
+
+.output .wide {
+  grid-column: 1 / -1;
+}
+
+.always {
+  max-width: 6rem;
+  margin: 0;
+  font-size: 0.8125rem;
+  color: #ffa65c;
 }
 
 .switch button {
@@ -653,6 +745,15 @@ main.bench > .react-flow {
   text-overflow: ellipsis;
   white-space: nowrap;
   transform: translateY(-50%);
+}
+
+.dut .pad.right {
+  right: 1.25rem;
+  left: auto;
+}
+
+.dut.tapped {
+  padding-right: 4.5rem;
 }
 
 .chip {

@@ -54,10 +54,14 @@ message ToService {
 
 // First message of a driver.
 message Hello {
-  // 2 if the outputs have names, otherwise 1. A service that only knows version
-  // 1 then rejects the driver, instead of ignoring the names.
+  // 5 if the instrument has several functions, otherwise 4 if some outputs only
+  // switch together, otherwise 3 if DenLab cannot switch
+  // one of the outputs, otherwise 2 if the outputs
+  // have names, otherwise 1. A service that does not know this version then
+  // rejects the driver, instead of ignoring what it does not know.
   uint32 protocol_version = 1;
-  // Name of the instrument class, such as "PowerSupply".
+  // Name of the instrument class, such as "PowerSupply". Empty if the instrument
+  // has several functions.
   string instrument_class = 2;
   // The program can also be started with `check` to check set values (INS-013).
   bool checks_values = 3;
@@ -67,12 +71,61 @@ message Hello {
   // All outputs, if they have names (INS-017). `ratings` is then missing. An
   // instrument with one output may leave out its name.
   repeated Output outputs = 5;
+  // All functions of an instrument that has several ones (INS-028). `outputs`
+  // then has the outputs of all of them, and `ratings` is missing.
+  repeated Function functions = 6;
+  // Whether the driver notices that outputs are coupled (INS-021). Only matters
+  // for an instrument with several outputs.
+  Coupling coupling = 7;
+  // What applies to the whole instrument with several outputs (INS-019).
+  InstrumentRatings instrument = 8;
+}
+
+// One of several functions of an instrument, such as a power supply and an
+// oscilloscope in one case.
+message Function {
+  // Lower-case letters, digits, "-" and "_", such as "scope". The setup uses the
+  // same name.
+  string name = 1;
+  // Name of its instrument class.
+  string instrument_class = 2;
+}
+
+message InstrumentRatings {
+  // Highest power of all outputs together. Missing if it is unknown.
+  optional double max_watt = 1;
+  // The instrument itself keeps the power of all outputs together below
+  // max_watt. Set values may then allow more. Switching off does not count.
+  bool limits_power = 2;
+  // Terminals of different outputs that are connected inside the instrument. Also
+  // those of an oscilloscope that is one of several functions, such as
+  // "scope.GND".
+  repeated ConnectedTerminals connected = 3;
+}
+
+// Two or more terminals, such as "ch1.-" and "ch2.-".
+message ConnectedTerminals { repeated string terminals = 1; }
+
+// Outputs are coupled if the instrument has connected them in series or in
+// parallel, or if one follows the set values of another one (tracking).
+enum Coupling {
+  // The driver cannot tell. DenLab then shows a warning.
+  COUPLING_UNSPECIFIED = 0;
+  // The instrument cannot couple its outputs.
+  COUPLING_IMPOSSIBLE = 1;
+  // The driver reads it from the instrument and reports it in `coupled_with`. It
+  // also reads it directly before it carries out Set and SwitchOn, and answers
+  // with Failed if the output is coupled.
+  COUPLING_DETECTED = 2;
 }
 
 // One of several outputs of a power supply.
 message Output {
   // As on the instrument, such as "ch1": lower-case letters, digits, "-" and
-  // "_". The setup uses the same name.
+  // "_". The setup uses the same name. If the instrument has several functions,
+  // the name of the function and a dot come first, such as "supply.ch1". If the
+  // function has only one output, the name of the function is enough, such as
+  // "supply". All other messages name the output in the same way.
   string name = 1;
   Ratings ratings = 2;
 }
@@ -103,6 +156,14 @@ message Ratings {
   // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
   bool has_ocp = 11;
   bool has_opp = 12;
+  // DenLab cannot switch the output, so it may always be on (SAF-018). The
+  // driver leaves it out when it switches off. Only with protocol version 3, and
+  // it must already be stated in Hello.
+  bool unswitchable = 13;
+  // Names of the outputs that the instrument only switches together with this
+  // one (SAF-017). Each of them states all others. Only with protocol version 4,
+  // and it must already be stated in Hello. Switching one of them switches all.
+  repeated string switched_with = 14;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -135,6 +196,9 @@ message Connected {
   Ratings ratings = 5;
   // The same for outputs with names. Only outputs of Hello can be here.
   repeated Output outputs = 6;
+  // The same for the whole instrument. If it is here, limits_power applies as
+  // stated.
+  InstrumentRatings instrument = 7;
 }
 
 // The request was not carried out.
@@ -148,7 +212,9 @@ message Failed {
 // driver answers each of them with PowerSupplyState, read from the instrument
 // after the request was carried out, or with Failed. If the outputs have names,
 // it answers with PowerSupplyStates instead, and `output` in a request is one of
-// the names. Otherwise `output` is empty.
+// the names. Otherwise `output` is empty. An instrument with several functions
+// always answers with PowerSupplyStates, which has the outputs of all functions
+// and may be empty.
 
 message Read {}
 
@@ -173,14 +239,20 @@ message SwitchOn {
   optional double ocp_ampere = 4;
   optional double opp_watt = 5;
   string output = 6;
+  // The same for the outputs that switch together with this one (SAF-017). The
+  // driver sets the thresholds of all and compares the values of all, before it
+  // switches on once.
+  repeated SwitchOn together = 7;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
 // Failed and then switches off.
 message SwitchOff {
-  // Empty: all outputs of the instrument, also those that the setup does not
-  // use (SAF-016). With a name, only this output. Then only the requests Set
-  // and SwitchOn for the same output are answered with Failed.
+  // Empty: all outputs of the instrument that can be switched, also those that
+  // the setup does not use (SAF-016). With a name, only this output and
+  // those that switch together with it. Then only the requests Set and SwitchOn
+  // for the same output are answered with Failed, and SwitchOn with this output
+  // in `together`.
   string output = 1;
 }
 
@@ -211,6 +283,9 @@ message PowerSupplyState {
   bool controls_locked = 8;
   // Only within PowerSupplyStates.
   string output = 9;
+  // Names of the outputs that are coupled with this one now (INS-021), also for
+  // outputs that are off. Each of them names the others.
+  repeated string coupled_with = 10;
 }
 
 // All outputs of the instrument, also those that the setup does not use.
@@ -242,11 +317,19 @@ message OscilloscopeState {}
 // settings that the instrument does not have, instead of choosing others. It
 // may take the timeout of the trigger and 6 seconds more to answer. The service
 // does not send Read meanwhile.
+//
+// An instrument with several functions is different (INS-030): while it waits for
+// the trigger, the service sends Read and all other requests, and the driver
+// answers them as fast as always. Only another Capture does not come. If the
+// driver cannot switch off otherwise, it aborts the capture and answers it with
+// Failed.
 message Capture {
   repeated CaptureChannel channels = 1;
   double second_per_div = 2;
   // Without it, the capture starts at once.
   optional Trigger trigger = 3;
+  // Name of the function that captures, if the instrument has several ones.
+  string function = 4;
 }
 
 message CaptureChannel {

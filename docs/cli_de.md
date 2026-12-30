@@ -50,7 +50,8 @@ denlab stop
 
 Bei einem Gerät mit [mehreren Ausgängen](#mehrere-ausgänge) ist `NAME` einer
 davon, etwa `supply.ch1`. `status`, `measure`, `off` und `release` nehmen auch
-das Gerät an.
+das Gerät an. Bei einem mit [mehreren Funktionen](#mehrere-funktionen) ist es ein
+Name wie `combo.scope` oder `combo.supply.ch1`.
 
 | Option | Variable | Bedeutung |
 | --- | --- | --- |
@@ -63,7 +64,8 @@ das Gerät an.
 
 Solange der Dienst läuft, bietet er auf diesem Rechner unter
 <http://localhost:7370> die Weboberfläche an. **Test bench** zeigt den Prüfling,
-die Geräte und ihre Verbindungen mit Live-Werten. Die Geräte lassen sich dort
+die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte links, Oszilloskope
+rechts. Die Geräte lassen sich dort
 bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
 Gerät ein Bedienfeld:
 
@@ -205,7 +207,7 @@ Dateien aber löschen.
 
 Nach `denlab off`, `all-off` und `stop` heißt Code 0 auch, dass die
 Abschaltfunktion eines Treibers benutzt wurde, weil der Treiber nicht
-reagiert hat.
+reagiert oder das Abschalten nicht bestätigt hat. Die Antwort nennt den Grund.
 
 ## Aufbau-Datei
 
@@ -308,6 +310,49 @@ Grenze. Dasselbe gilt für die Leistung. Auch die Simulation kann das:
 
 ![Prüfplatz mit einem Netzgerät, das einen einstellbaren Ausgang hat, einen festen ohne Messung und einen mit zwei möglichen Spannungen](images/fixed-voltage.png)
 
+Ein Ausgang, den DenLab nicht schalten kann, ist möglicherweise immer
+eingeschaltet, und so zeigt DenLab ihn auch. Ein Test kann ihn nicht verwenden.
+`denlab all-off` und `denlab stop` nennen ihn getrennt (`not_switchable` in JSON),
+und der Exit-Code gilt nur für die anderen Ausgänge. Können seine festen Werte
+seine Grenzen überschreiten, steht dort eine Warnung, solange der Aufbau geladen
+ist. Sieh für ihn einen Schalter in Hardware vor. In der Simulation heißt das
+`not_switchable: true` in den Nenndaten.
+
+![Prüfplatz nach dem Abschalten aller Ausgänge; einen davon kann DenLab nicht schalten](images/not-switchable.png)
+
+Manche Geräte können mehrere Ausgänge nur gemeinsam schalten. DenLab zeigt, welche
+das sind, und `on` und `off` für einen davon gelten für alle. Es schaltet sie nur
+ein, wenn der Aufbau alle nennt und die Sollwerte aller innerhalb ihrer Grenzen
+liegen. Bleibt einer nicht eingeschaltet, schaltet `on` alle wieder ab. Ein Test,
+der einen davon einschaltet, muss alle verwenden und zu denselben Zeiten schalten;
+er stellt die Werte aller ein, bevor er sie einschaltet. In der Simulation nennen
+die Nenndaten jedes Ausgangs die anderen, zum Beispiel `switched_with: [ch2]`.
+
+![Prüfplatz mit zwei Ausgängen, die nur gemeinsam schalten](images/switch-together.png)
+
+Nennt der Treiber eine höchste Leistung für alle Ausgänge zusammen, addiert DenLab
+die höchsten Leistungen, die die Sollwerte aller eingeschalteten Ausgänge zulassen,
+auch derer, die der Aufbau nicht nennt. Darüber lehnt es `on`, `set` und einen Test
+ab. Eine Warnung gibt es auch, wenn Klemmen, die im Gerät verbunden sind, im Aufbau
+in verschiedenen Netzen liegen. In der Simulation:
+
+```yaml
+    simulation:
+      total_power: 100 W
+      connected_terminals: [[ch1.-, ch2.-]]
+      outputs: {ch1: {}, ch2: {}}
+```
+
+Ausgänge können auch am Gerät selbst gekoppelt sein: in Reihe, parallel oder durch
+Tracking. Ein Sollwert für einen ändert dann auch einen anderen. Solche Ausgänge
+stellt DenLab nicht ein und schaltet sie nicht ein. Werden sie gekoppelt, während
+einer davon an ist, warnt es. Das Abschalten funktioniert immer. Kann ein Treiber
+nicht erkennen, ob Ausgänge gekoppelt sind, gibt es eine Warnung; prüfe es dann am
+Gerät. In der Simulation schreibst Du `"coupled_with":["ch2"]` in die Datei eines
+Ausgangs, siehe [Treiberprotokoll](driver-protocol_de.md#fehler-simulieren).
+
+![Prüfplatz mit zwei Ausgängen, die gekoppelt wurden, während einer davon an ist](images/coupled.png)
+
 Einen Ausgang, den der Aufbau nicht nennt, stellt DenLab nicht ein und schaltet
 ihn nicht ein. Ist er an, gibt es eine Warnung. `denlab off supply.ch1` schaltet
 einen Ausgang ab. `denlab off supply` und `denlab all-off` schalten alle Ausgänge
@@ -315,6 +360,56 @@ des Geräts ab, auch die, die der Aufbau nicht nennt. Dasselbe geschieht
 [in jedem Zweifelsfall](#was-der-dienst-von-selbst-tut), zum Beispiel wenn ein
 Test abgebrochen wird oder der Treiber das Abschalten eines einzelnen Ausgangs
 nicht bestätigt. `release` gibt immer die Bedienung des ganzen Geräts frei.
+
+#### Mehrere Funktionen
+
+Manche Geräte sind mehrere in einem Gehäuse, zum Beispiel ein Netzteil und ein
+Oszilloskop. Der Aufbau nennt die Funktionen, die er verwendet, jede mit ihrer
+Klasse und mit eigenen Grenzen, Ausgängen und Klemmen:
+
+```yaml
+instruments:
+  combo:                      # ein Gerät, ein Treiber, eine Verbindung
+    driver: simulated
+    functions:                # statt class, limits und outputs
+      supply:
+        class: PowerSupply
+        outputs:
+          ch1: {limits: {voltage: 12 V, current: 1 A}}
+          ch2: {limits: {voltage: 5 V, current: 1 A}}
+      scope:
+        class: Oscilloscope
+    simulation:               # nur für den Treiber "simulated"
+      functions:              # alle Funktionen des Geräts, sonst die oben
+        supply: {class: PowerSupply, outputs: {ch1: {load: 10 Ohm}, ch2: {}}}
+        scope: {class: Oscilloscope}
+connections:
+  vin: [combo.supply.ch1.+, dut.VIN]
+  logic: [combo.supply.ch2.+, combo.scope.CH2, dut.VDD]
+  output: [combo.scope.CH1, dut.OUT]
+  ground: [combo.supply.ch1.-, combo.supply.ch2.-, combo.scope.GND, dut.GND]
+```
+
+![Prüfplatz mit einem Kombigerät: links sein Netzteil, rechts sein Oszilloskop](images/several-functions.png)
+
+Jede Funktion arbeitet wie ein Gerät ihrer Klasse und heißt zum Beispiel
+`combo.scope`. Alle teilen sich den Treiber und die Verbindung: Geht sie verloren,
+gilt das für alle. `denlab off combo.supply` schaltet eine Funktion ab,
+`denlab off combo` und
+[jeder Zweifelsfall](#was-der-dienst-von-selbst-tut) alle Ausgänge des Geräts, auch
+die einer Funktion, die der Aufbau nicht nennt.
+
+Während das Oszilloskop auf einen Trigger wartet, lassen sich die anderen
+Funktionen bedienen und abschalten. Der Treiber bestimmt die Namen und Klassen.
+Passt der Aufbau nicht, zeigt der Zustand des Geräts, welche möglich sind. Eine
+Funktion, die der Aufbau nicht nennt, bedient DenLab nicht.
+
+Die höchste Leistung aller Ausgänge zusammen gilt für alle Funktionen. Die Namen in
+`connected_terminals` und `coupled_with` beginnen dann mit der Funktion, zum
+Beispiel `connected_terminals: [[supply.ch1.-, scope.GND]]`.
+
+[`examples/combined.yaml`](../examples/combined.yaml) ist ein Aufbau zum
+Ausprobieren.
 
 #### Oszilloskop im Aufbau
 
@@ -484,7 +579,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/service` | Version und Aufbau |
 | `GET /api/v1/status` | alle Geräte |
 | `GET /api/v1/setup` | Prüfplatz, Prüfadapter, Prüfling und Verbindungen |
-| `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
+| `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät oder einer Funktion mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
