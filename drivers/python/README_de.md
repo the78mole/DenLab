@@ -43,8 +43,15 @@ Gut zu wissen:
   Einschalten. Wie sich die Tasten am Gerät verhalten, ist nicht geprüft.
 - Das Gerät übernimmt jeden Sollwert, sogar 40 V. Der Treiber lehnt deshalb mehr
   ab, als das Gerät nach eigener Angabe erreichen kann. Mit einer
-  USB-C-Versorgung von 20 V sind das etwa 19,8 V. Beim Bearbeiten eines Tests
-  prüft der Treiber nur 30 V und 5,1 A, weil er dann nicht das Gerät fragt.
+  USB-C-Versorgung von 20 V sind das etwa 19,8 V. DenLab liest diese Spannung
+  beim Verbinden und zeigt sie in den Nenndaten, auf 0,1 V abgerundet. Ändert die
+  USB-C-Versorgung ihre Spannung später, verbinde das Gerät neu. Der Treiber selbst
+  prüft beim Bearbeiten eines Tests nur 30 V und 5,1 A, weil er dann nicht das
+  Gerät fragt.
+- Das Gerät sagt nicht, wie viel Leistung die USB-C-Versorgung liefern kann, und
+  nennt auch mit einer kleinen 150 W. Trage dafür eine Grenze im Aufbau ein, zum
+  Beispiel `power: 55 W` bei einem Netzteil mit 65 W. Das ist eine Schätzung, die
+  Platz für Verluste lässt, kein gemessener Wert.
 - DenLab lehnt Sollwerte ab, die zusammen mehr als 150 W zulassen, etwa 30 V und
   5,1 A. Das Gerät würde bei dieser Leistung abschalten.
 - Das Protokoll stammt aus

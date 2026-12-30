@@ -131,7 +131,8 @@ def test_operated_with_the_command_line(lab, instrument):
     view = lab.ok("status", "supply")
     assert view["connection"] == "connected", view
     assert view["info"]["model"] == "DPS-150"
-    assert view["ratings"]["max_watt"] == 150
+    # The voltage that it can reach with its supply.
+    assert (view["ratings"]["max_volt"], view["ratings"]["max_watt"]) == (20, 150)
     # The values that were on the instrument before are above the limits.
     assert lab.run("on", "supply").returncode == 4
     lab.switch_on()
@@ -148,6 +149,8 @@ def test_operated_with_the_command_line(lab, instrument):
 def test_values_are_checked_without_setting_them(tmp_path, instrument, connected):
     """@relation(INS-013, TST-035, scope=function)"""
     lab = Lab(tmp_path, instrument.port if connected else "socket://127.0.0.1:1", DRIVER)
+    # The instrument could reach 30 V. Otherwise, less applies while it is connected.
+    instrument.supply = 30.5
     file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     supply = setup["instruments"]["supply"]

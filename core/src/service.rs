@@ -15,14 +15,14 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
-use tokio::sync::{broadcast, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use zeromq::ZmqMessage;
-use zeromq::{RouterRecvHalf, RouterSendHalf, RouterSocket, Socket, SocketRecv, SocketSend};
 
 use crate::capture::{Capture, Waveforms};
 use crate::driver;
+use crate::messages::{Messages, Sent};
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
 use crate::ratings::{above, same, InstrumentRatings, Ratings};
@@ -567,6 +567,8 @@ struct Output {
     /// Load of a function generator that its voltages apply to.
     load: Option<Ohm>,
     view: Mutex<InstrumentView>,
+    /// Warnings of the last measurement that come from the rest of the instrument.
+    others: Mutex<Vec<String>>,
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
@@ -579,6 +581,32 @@ struct Output {
 impl Output {
     fn view(&self) -> InstrumentView {
         self.view.lock().unwrap().clone()
+    }
+
+    /// Keeps a measurement and its warnings, and says whether it is a new one.
+    fn keep(&self, view: &mut InstrumentView, state: &State, others: &[String]) -> bool {
+        if view.connection != Connection::Connected {
+            return false;
+        }
+        // Answers may overtake each other between here and the receiver.
+        let newer = |kept: &State| kept.time_ns > state.time_ns;
+        let is_new = !view.state.as_ref().is_some_and(newer);
+        if is_new {
+            view.state = Some(state.clone());
+            *self.others.lock().unwrap() = others.to_vec();
+        }
+        // Also if it is an old one: the newer one may have come before it was
+        // known that the thresholds are set.
+        let ratings = match self.has_thresholds.load(Ordering::SeqCst) {
+            true => view.ratings.clone(),
+            false => without_thresholds(view.ratings.as_ref()),
+        };
+        let kept = view.state.as_ref().unwrap_or(state);
+        let mut warnings = self.warnings(kept, ratings.as_ref());
+        warnings.extend(self.contradiction(view.ratings.as_ref()));
+        warnings.extend_from_slice(&self.others.lock().unwrap());
+        view.warnings = warnings;
+        is_new
     }
 
     fn contradiction(&self, ratings: Option<&Ratings>) -> Option<String> {
@@ -1165,30 +1193,12 @@ impl Instrument {
 
     fn store_one(&self, output: &Output, state: State, others: &[String]) {
         let mut view = output.view.lock().unwrap();
-        if view.connection != Connection::Connected {
-            return;
+        if output.keep(&mut view, &state, others) {
+            let recorder = &self.recorder;
+            recorder.measurement(&output.name, state.time_ns, &state);
+            // An error only means that nobody needs it.
+            let _ = output.measured.send(state);
         }
-        // Answers may overtake each other between here and the receiver.
-        if view
-            .state
-            .as_ref()
-            .is_some_and(|s| s.time_ns > state.time_ns)
-        {
-            return;
-        }
-        let ratings = match output.has_thresholds.load(Ordering::SeqCst) {
-            true => view.ratings.clone(),
-            false => without_thresholds(view.ratings.as_ref()),
-        };
-        view.warnings = output.warnings(&state, ratings.as_ref());
-        let contradiction = output.contradiction(view.ratings.as_ref());
-        view.warnings.extend(contradiction);
-        view.warnings.extend_from_slice(others);
-        let recorder = &self.recorder;
-        recorder.measurement(&output.name, state.time_ns, &state);
-        // An error only means that nobody needs it.
-        let _ = output.measured.send(state.clone());
-        view.state = Some(state);
     }
 
     fn disconnected(&self, connection: Connection, error: String) {
@@ -1443,8 +1453,7 @@ fn log(name: &str, message: &str) {
 pub struct Service {
     pub setup: SetupFile,
     pub state_dir: PathBuf,
-    endpoint: String,
-    sender: RouterSendHalf,
+    messages: Messages,
     /// Who waits for which answer of which driver. Messages that nobody waits
     /// for, for example from an unknown driver, are dropped.
     waiting: Mutex<HashMap<(String, u64), oneshot::Sender<pb::ToService>>>,
@@ -1531,6 +1540,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             state: None,
             warnings: Vec::new(),
         }),
+        others: Mutex::default(),
         switched_off: AtomicU64::new(0),
         has_thresholds: AtomicBool::new(false),
         measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
@@ -1543,10 +1553,7 @@ impl Service {
         setup: SetupFile,
         state_dir: PathBuf,
     ) -> std::result::Result<Arc<Self>, Box<dyn std::error::Error>> {
-        let mut socket = RouterSocket::new();
-        // Only this computer (SAF-020).
-        let endpoint = socket.bind("tcp://127.0.0.1:0").await?.to_string();
-        let (sender, receiver) = socket.split();
+        let (messages, incoming) = Messages::bind().await?;
         let clock = Clock::new()?;
         let recorder = Arc::new(Recorder::new(&state_dir, clock));
         let instruments = setup
@@ -1581,8 +1588,7 @@ impl Service {
         let service = Arc::new(Self {
             setup,
             state_dir,
-            endpoint,
-            sender,
+            messages,
             waiting: Mutex::default(),
             next_id: AtomicU64::new(1),
             clock,
@@ -1591,22 +1597,16 @@ impl Service {
             recorder,
             player: Player::default(),
         });
-        tokio::spawn(service.clone().receive(receiver));
+        tokio::spawn(service.clone().receive(incoming));
         for instrument in service.instruments.values() {
             tokio::spawn(service.clone().supervise(instrument.clone()));
         }
         Ok(service)
     }
 
-    async fn receive(self: Arc<Self>, mut receiver: RouterRecvHalf) {
-        loop {
-            let frames = match receiver.recv().await {
-                Ok(frames) => frames.into_vec(),
-                Err(error) => {
-                    log("service", &format!("receiver ended: {error}"));
-                    return;
-                }
-            };
+    async fn receive(self: Arc<Self>, mut incoming: mpsc::Receiver<ZmqMessage>) {
+        while let Some(message) = incoming.recv().await {
+            let frames = message.into_vec();
             let [token, message, ..] = &frames[..] else {
                 continue;
             };
@@ -1627,9 +1627,7 @@ impl Service {
         }
     }
 
-    /// Sends without waiting in the library: while its `send` waits for a full
-    /// queue, it holds a lock that other drivers may need too. So it is only
-    /// polled once and tried again later. A cancelled `send` has sent nothing.
+    /// Tries again for a short time if the queue to the driver is full.
     async fn send(&self, token: &str, id: u64, body: Request) -> std::result::Result<(), String> {
         let deadline = Instant::now() + SEND_TIMEOUT;
         loop {
@@ -1640,11 +1638,11 @@ impl Service {
             };
             let mut frames = ZmqMessage::from(token.as_bytes().to_vec());
             frames.push_back(message.encode_to_vec().into());
-            let mut sender = self.sender.clone();
-            tokio::select! {
-                biased;
-                result = sender.send(frames) => return result.map_err(|e| e.to_string()),
-                _ = std::future::ready(()) => {}
+            match timeout(SEND_TIMEOUT, self.messages.send(frames)).await {
+                Ok(Ok(Sent::Yes)) => return Ok(()),
+                Ok(Ok(Sent::QueueFull)) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(_) => return Err("the message cannot be sent".into()),
             }
             if Instant::now() > deadline {
                 return Err("the driver does not read its messages".into());
@@ -1808,7 +1806,7 @@ impl Service {
                 .command(instrument, "run")
                 .and_then(|mut command| {
                     command
-                        .env(driver::ENDPOINT, &self.endpoint)
+                        .env(driver::ENDPOINT, &self.messages.endpoint)
                         .env(driver::TOKEN, &token)
                         .spawn()
                 })
@@ -3194,6 +3192,42 @@ mod tests {
         let warning = coupled_warning(&states, "ch1").unwrap();
         assert!(warning.contains("with ch2 on the instrument while ch1 is on"));
         assert!(coupled_warning(&states, "ch3").is_none());
+    }
+
+    /// The answer to SwitchOn comes after a newer measurement.
+    ///
+    /// @relation(SAF-019, scope=function)
+    #[test]
+    fn late_answer_to_switching_on_ends_the_warning_about_the_thresholds() {
+        let text = "instruments:\n  supply:\n    class: PowerSupply\n    driver: simulated\n    \
+                    limits: {voltage: 5 V, current: 1 A}\nconnections: {}\n";
+        let setup = setup::Setup::parse(text).unwrap();
+        let config = &setup.instruments["supply"];
+        let output = output("supply", &setup.outputs["supply"], &config.driver);
+        let mut view = output.view();
+        view.connection = Connection::Connected;
+        view.ratings = Some(Ratings {
+            max_ampere: Some(3.0),
+            fixed_ampere: true,
+            has_ocp: true,
+            ..Default::default()
+        });
+        let state = |time_ns, set_volt| {
+            let state = pb::PowerSupplyState {
+                output_on: true,
+                set_volt,
+                ..Default::default()
+            };
+            State::of(&state, time_ns, view.ratings.as_ref())
+        };
+        // The old one would be above the limit of 5 V.
+        let (old, new) = (state(1, 6.0), state(2, 5.0));
+        assert!(output.keep(&mut view, &new, &["other".into()]));
+        assert_eq!(view.warnings.len(), 2, "{:?}", view.warnings);
+        output.has_thresholds.store(true, Ordering::SeqCst);
+        assert!(!output.keep(&mut view, &old, &[]));
+        assert_eq!(view.warnings, ["other"]);
+        assert_eq!(view.state.unwrap().time_ns, 2);
     }
 
     /// @relation(SAF-001, scope=function)

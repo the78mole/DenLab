@@ -9,6 +9,7 @@ pub mod api;
 pub mod capture;
 pub mod cli;
 pub mod driver;
+mod messages;
 pub mod mock;
 pub mod mock_scope;
 pub mod player;
