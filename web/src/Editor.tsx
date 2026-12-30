@@ -772,9 +772,10 @@ function Timeline(props: {
       </div>
       <div className="track">
         <div className="marks">
-          {waits.map((at) => (
+          {waits.map((at, i) => (
             <button
-              key={`wait ${at}`}
+              // Two can be at the same time until that is corrected.
+              key={`wait ${i}`}
               type="button"
               tabIndex={-1}
               className="wait"
