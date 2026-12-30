@@ -706,6 +706,14 @@ fn note_when_off(ratings: Option<&Ratings>) -> Option<&'static str> {
 }
 
 impl InstrumentView {
+    /// Whether the output stays on if the connection is lost. Yes if it is unknown.
+    ///
+    /// @relation(SAF-015, scope=function)
+    fn stays_on(&self) -> bool {
+        let info = self.info.as_ref();
+        info.is_none_or(|info| info.output_stays_on)
+    }
+
     fn all_notes(&self) -> Vec<String> {
         let ratings = self.ratings.as_ref();
         let mut notes = Vec::new();
@@ -738,6 +746,14 @@ pub struct OffResult {
     pub detail: String,
 }
 
+/// Why DenLab itself has switched off an output.
+struct Stopped {
+    message: String,
+    /// The instrument has confirmed it. If the output is on later, somebody else has
+    /// switched it on.
+    was_off: bool,
+}
+
 /// An output of an instrument, as far as the setup uses it. A function without
 /// one, such as an oscilloscope, counts as one too.
 struct Output {
@@ -757,7 +773,7 @@ struct Output {
     /// Why DenLab itself has switched off the output, until it is switched on again.
     ///
     /// @relation(SAF-028, scope=line)
-    stopped: Mutex<Option<String>>,
+    stopped: Mutex<Option<Stopped>>,
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
@@ -778,7 +794,29 @@ impl Output {
     ///
     /// @relation(SAF-015, scope=function)
     fn stays_on(&self) -> bool {
-        self.view().info.is_none_or(|info| info.output_stays_on)
+        self.view().stays_on()
+    }
+
+    /// The ratings, but only with the thresholds that DenLab has set.
+    fn with_set_thresholds(&self, ratings: Option<&Ratings>) -> Option<Ratings> {
+        match self.has_thresholds.load(Ordering::SeqCst) {
+            true => ratings.cloned(),
+            false => without_thresholds(ratings),
+        }
+    }
+
+    /// Why DenLab has switched off the output, if it is still off.
+    ///
+    /// @relation(SAF-028, scope=function)
+    fn why_stopped(&self, output_on: bool) -> Option<String> {
+        let mut stopped = self.stopped.lock().unwrap();
+        if output_on {
+            stopped.take_if(|stopped| stopped.was_off);
+            return None;
+        }
+        let stopped = stopped.as_mut()?;
+        stopped.was_off = true;
+        Some(stopped.message.clone())
     }
 
     /// Keeps a measurement and its warnings, and says whether it is a new one.
@@ -795,23 +833,19 @@ impl Output {
         }
         // Also if it is an old one: the newer one may have come before it was
         // known that the thresholds are set.
-        let ratings = match self.has_thresholds.load(Ordering::SeqCst) {
-            true => view.ratings.clone(),
-            false => without_thresholds(view.ratings.as_ref()),
-        };
+        let ratings = self.with_set_thresholds(view.ratings.as_ref());
         let kept = view.state.as_ref().unwrap_or(state);
         let mut warnings = self.warnings(kept, ratings.as_ref());
         warnings.extend(self.contradiction(view.ratings.as_ref()));
         warnings.extend_from_slice(&self.others.lock().unwrap());
         // @relation(SAF-028, scope=line)
-        let stays_on = view.info.as_ref().is_none_or(|info| info.output_stays_on);
         let check = self
             .limits
-            .check_discharge(kept, ratings.as_ref(), stays_on);
+            .check_discharge(kept, ratings.as_ref(), view.stays_on());
         let reason = check.err().filter(|_| kept.output_on);
         warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
+        warnings.extend(self.why_stopped(kept.output_on));
         match self.limits.check_absorbing(kept) {
-            _ if !kept.output_on => warnings.extend(self.stopped.lock().unwrap().clone()),
             Err(reason) if view.ratings.as_ref().is_some_and(|r| r.unswitchable) => {
                 warnings.push(format!("DenLab cannot switch the output, but {reason}"));
             }
@@ -2322,21 +2356,23 @@ impl Service {
                     let state = states.iter().find(|state| state.output == output.output);
                     state.map_or(Ok(()), |state| output.limits.check_absorbing(&state.state))
                 }
-                None => {
-                    let unknown = output.view().state.map(|last| State {
-                        volt: None,
-                        ampere: None,
-                        ..last
-                    });
-                    unknown.map_or(Ok(()), |state| output.limits.check_absorbing(&state))
-                }
+                None => match output.view().state {
+                    // It may be on. Once is enough: ending the driver again and
+                    // again would also switch off the other instruments.
+                    None if output.stopped.lock().unwrap().is_some() => Ok(()),
+                    None => output.limits.check_unread(true),
+                    Some(last) => output.limits.check_unread(last.output_on),
+                },
             };
             let Err(reason) = checked else { continue };
             let message = format!("DenLab has switched off {}: {reason}", output.name);
             log(&output.name, &message);
             let (together, _) = instrument.together(output);
             for output in &together {
-                *output.stopped.lock().unwrap() = Some(message.clone());
+                *output.stopped.lock().unwrap() = Some(Stopped {
+                    message: message.clone(),
+                    was_off: false,
+                });
             }
             if together.iter().any(|output| self.player.uses(&output.name)) {
                 self.player.abort(&message);
@@ -3048,10 +3084,7 @@ impl Service {
         }
         // @relation(SAF-028, scope=line)
         if state.output_on && volt.is_some() {
-            let known = match output.has_thresholds.load(Ordering::SeqCst) {
-                true => ratings.clone(),
-                false => without_thresholds(ratings.as_ref()),
-            };
+            let known = output.with_set_thresholds(ratings.as_ref());
             let check =
                 |state: &State| limits.check_discharge(state, known.as_ref(), output.stays_on());
             let new = State {

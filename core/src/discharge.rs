@@ -44,11 +44,7 @@ impl Limits {
             return Ok(());
         }
         let Some((volt, ampere)) = state.volt.zip(state.ampere) else {
-            return Err(
-                "the instrument does not report voltage and current, so a source could be \
-                 discharged unnoticed"
-                    .into(),
-            );
+            return self.check_unread(state.output_on);
         };
         match self.lowest_voltage {
             _ if !absorbs(state, volt, ampere) => Ok(()),
@@ -62,6 +58,19 @@ impl Limits {
                 Volt(volt)
             )),
             Some(_) => Ok(()),
+        }
+    }
+
+    /// The same if voltage and current are unknown.
+    pub(crate) fn check_unread(&self, output_on: bool) -> Result<(), String> {
+        let is_safe = !self.absorbs || self.allows(Permission::AbsorbWithoutLowestVoltage);
+        match is_safe || !output_on {
+            true => Ok(()),
+            false => Err(
+                "the instrument does not report voltage and current, so a source could be \
+                 discharged unnoticed"
+                    .into(),
+            ),
         }
     }
 
@@ -83,20 +92,16 @@ impl Limits {
                     .into(),
             );
         }
-        // A source only becomes empty down to the set voltage.
-        let ends_above = |lowest: Volt| {
-            let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
-            let sign = if is_negative { -1.0 } else { 1.0 };
-            state
-                .set_volt
-                .is_some_and(|set| !above(lowest.0, set * sign))
-        };
-        if self.lowest_voltage.is_some_and(ends_above) {
-            return Ok(());
-        }
         let Some(lowest) = self.lowest_voltage else {
             return Ok(());
         };
+        // A source only becomes empty down to the set voltage.
+        let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
+        let sign = if is_negative { -1.0 } else { 1.0 };
+        let ends_above = |set: f64| !above(lowest.0, set * sign);
+        if state.set_volt.is_some_and(ends_above) {
+            return Ok(());
+        }
         let stops = !stays_on || ratings.is_some_and(|ratings| ratings.has_uvp);
         if stops || self.allows(Permission::DischargeWithoutOwnProtection) {
             return Ok(());

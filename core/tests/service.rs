@@ -3038,6 +3038,19 @@ fn output_that_was_on_before_does_not_discharge_a_battery() {
     lab.prepare("unknown", &on);
     lab.ok(&["status"]);
     wait_until(|| !lab.instrument("unknown").output_on);
+    let status = |name: &str| lab.ok(&["status", name]);
+    wait_until(|| status("unknown")["warnings"][0] != Value::Null);
+    // Somebody switches it on and off at the instrument.
+    for output_on in [true, false] {
+        let charging = mock::Output {
+            output_on,
+            set_volt: 13.0,
+            ..on.clone()
+        };
+        lab.prepare("unknown", &charging);
+        wait_until(|| status("unknown")["state"]["output_on"] == output_on);
+    }
+    assert_eq!(status("unknown")["warnings"], json!([]));
     lab.ok(&["stop"]);
 
     // Nothing would end the discharge without a connection.
@@ -3057,7 +3070,47 @@ fn output_that_was_on_before_does_not_discharge_a_battery() {
     // DenLab no longer sees what the output does.
     std::fs::write(mock::fault(&lab.state(), "battery"), "refuse-read").unwrap();
     wait_until(|| !lab.instrument("battery").output_on);
+    lab.run(&["stop"]);
+
+    // It was never read.
+    lab.prepare("battery", &on);
+    lab.ok(&["status"]);
+    wait_until(|| !lab.instrument("battery").output_on);
     std::fs::remove_file(mock::fault(&lab.state(), "battery")).unwrap();
+    lab.ok(&["stop"]);
+}
+
+/// @relation(SAF-028, TST-008, scope=function)
+#[test]
+fn test_is_aborted_before_a_battery_is_empty() {
+    let lab = Lab::new(
+        "instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V, allow: [discharge_without_own_protection]}
+    simulation: {load: 1 Ohm, source: 12 V}
+connections: {plus: [smu.+, dut.A], minus: [smu.-, dut.GND]}
+",
+    );
+    let event =
+        |at, volt| format!("{{at: {at} s, voltage: {volt} V, current_limit: 3 A, output: true}}");
+    let test = format!(
+        "name: Battery\nsteps:\n- name: Discharge\n  duration: 5 s\n  \
+         model: {{cell: {{type: load, hi: dut.A, lo: dut.GND, resistance: 1 Ohm}}}}\n  \
+         signals:\n    a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [{}, {}]}}\n",
+        event(0, 13),
+        event(1, 10)
+    );
+    let file = lab.directory.path().join("test.yaml");
+    std::fs::write(&file, test).unwrap();
+    let output = lab.run(&["--json", "test", "run", file.to_str().unwrap()]);
+    assert!(!output.status.success(), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["progress"], "aborted", "{run}");
+    let run = run.to_string();
+    assert!(run.contains("below the lowest voltage"), "{run}");
+    assert!(!lab.instrument("smu").output_on);
     lab.ok(&["stop"]);
 }
 
