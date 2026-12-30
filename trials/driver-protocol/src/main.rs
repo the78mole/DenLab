@@ -591,7 +591,15 @@ async fn main() -> Result<()> {
     if transport != "ipc" && transport != "tcp" {
         return Err("Usage: driver-protocol-trial ipc|tcp".into());
     }
-    let directory = std::env::temp_dir().join(format!("denlab-{}", std::process::id()));
+    // The simulated instruments are files. Right after compiling, Linux can stop
+    // for a second to write to the disk, and the drivers would answer too late.
+    // So the files are only in memory there.
+    let memory = std::path::Path::new("/dev/shm");
+    let parent = match cfg!(target_os = "linux") && memory.is_dir() {
+        true => memory.to_path_buf(),
+        false => std::env::temp_dir(),
+    };
+    let directory = parent.join(format!("denlab-{}", std::process::id()));
     std::fs::create_dir_all(&directory)?;
     let mut trial = Trial {
         transport: transport.clone(),
