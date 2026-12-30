@@ -3262,13 +3262,13 @@ impl Service {
         let state = states.iter().find(|state| state.output == output.output);
         let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
         let state = &state.state;
+        if state.output_on && state.held.is_none() {
+            return Err(rejected(CHANGE_WHILE_OFF));
+        }
         let held = wanted
             .after(state.held.filter(|_| state.output_on))
             .map_err(rejected)?;
         let work = async {
-            if state.output_on && state.held.is_none() {
-                return Err(rejected(CHANGE_WHILE_OFF));
-            }
             let new = State {
                 held: Some(held),
                 set_volt: None,

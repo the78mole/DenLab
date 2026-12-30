@@ -3035,15 +3035,7 @@ fn source_measure_unit_holds_a_current() {
     assert!(error.contains("State voltage and current"), "{error}");
     assert_eq!(lab.ok(&voltage)["state"]["held"], Value::Null);
     lab.ok(&["on", "smu"]);
-    let change = [
-        "hold",
-        "smu",
-        "--current",
-        "1 A",
-        "--highest-voltage",
-        "1 V",
-    ];
-    let error = lab.fails(4, &change);
+    let error = lab.fails(4, &["hold", "smu", "--current", "1 A"]);
     assert!(error.contains("must be off to change"), "{error}");
 
     // If nothing is connected, only the limits hold the voltage.

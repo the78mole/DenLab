@@ -703,6 +703,9 @@ fn carry_out<T: PowerSupplies>(
             }
             device.set(&set.output, set.volt, set.ampere)?;
             let states = device.read()?;
+            if holds_current(&states, &set.output) {
+                return Err(Failure::Refused("the output still holds a current".into()));
+            }
             compare(device, &states, &set.output, set.volt, set.ampere)?;
             return Ok(states);
         }

@@ -604,6 +604,8 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
             return states
         driver.set(request.output, volt, ampere)
         states = driver.read()
+        if request.output in states and states[request.output].held is not None:
+            raise Refused("the output still holds a current")
         compare(driver, states, request.output, volt, ampere)
         return states
     if name == "switch_on":

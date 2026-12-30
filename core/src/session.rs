@@ -144,7 +144,8 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         signals.insert(name.clone(), signal(name, events, &setup));
     }
     if signals.is_empty() {
-        return Err("no output was on in the recording that a test can use".into());
+        let reason = "no output was on in the recording that a test can use";
+        return Err([&[reason.to_string()], &notes[..]].concat().join("; "));
     }
     let id = header["id"].as_str().unwrap_or_default();
     let test = Test {
@@ -355,6 +356,8 @@ connections:
             done(3, 200, "idle", "on", None),
         ];
         let (test, notes) = converted(&lines).unwrap();
+        let error = converted(&lines[3..]).unwrap_err();
+        assert!(error.contains("idle was set to hold"), "{error}");
         assert_eq!(test.steps[0].signals.keys().collect::<Vec<_>>(), ["main"]);
         assert!(
             notes.iter().any(|n| n.contains("relay was set to hold")),

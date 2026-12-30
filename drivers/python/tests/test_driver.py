@@ -146,6 +146,11 @@ def test_mode_does_not_change_while_the_output_is_on():
         with pytest.raises(Refused, match="must be off"):
             carry_out(driver, "set", second)
         carry_out(driver, "switch_off", pb.SwitchOff())
+    # The instrument takes the values, but goes on holding the current.
+    driver.driver.held = Held(1, 5, 0)
+    driver.driver.set = lambda volt, ampere: None
+    with pytest.raises(Refused, match="still holds a current"):
+        carry_out(driver, "set", voltage)
     # Only next to 0 V, the instrument may differ.
     with pytest.raises(Refused, match="instead of -1 V"):
         carry_out(driver, "set", pb.Set(held=pb.HeldCurrent(ampere=1, highest_volt=5, lowest_volt=-1)))
