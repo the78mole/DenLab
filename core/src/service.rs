@@ -3039,15 +3039,16 @@ mod tests {
             has_ocp: true,
             ..Default::default()
         });
-        let state = |time_ns| {
+        let state = |time_ns, set_volt| {
             let state = pb::PowerSupplyState {
                 output_on: true,
-                set_volt: 5.0,
+                set_volt,
                 ..Default::default()
             };
             State::of(&state, time_ns, view.ratings.as_ref())
         };
-        let (old, new) = (state(1), state(2));
+        // The old one would be above the limit of 5 V.
+        let (old, new) = (state(1, 6.0), state(2, 5.0));
         assert!(output.keep(&mut view, &new, &["other".into()]));
         assert_eq!(view.warnings.len(), 2, "{:?}", view.warnings);
         output.has_thresholds.store(true, Ordering::SeqCst);
