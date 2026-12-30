@@ -307,6 +307,49 @@ def test_outputs_of_one_instrument(tmp_path, state):
         lab.run("stop")
 
 
+@pytest.mark.parametrize("output", ["", "ch1"])
+def test_source_measure_unit(tmp_path, state, output):
+    """@relation(INS-022, SAF-025, SAF-003, scope=function)"""
+    driver = [sys.executable, str(Path(__file__).with_name("unit.py")), *([output] if output else [])]
+    lab = Lab(tmp_path, "", driver)
+    file = tmp_path / "denlab.yaml"
+    setup = json.loads(file.read_text())
+    unit = setup["instruments"]["supply"]
+    limits = {"voltage": "12 V", "negative_voltage": "5 V", "current": "2 A", "current_in": "1 A"}
+    unit |= {"class": "SourceMeasureUnit", "limits": limits, "connection": {"port": str(state)}}
+    name = "supply"
+    if output:
+        unit["outputs"] = {output: {"limits": unit.pop("limits")}}
+        name = f"supply.{output}"
+    file.write_text(json.dumps(setup))
+    try:
+        ratings = lab.ok("status", name)["ratings"]
+        assert (ratings["min_volt"], ratings["max_ampere_in"], ratings["max_watt_in"]) == (-10, 3, 12)
+        assert ratings["when_off"] == "zero_volt"
+        for volt, reason in (("-6 V", "limit"), ("13 V", "limit")):
+            result = lab.run("set", name, "--voltage", volt)
+            assert result.returncode == 4, result
+            assert reason in result.stdout + result.stderr
+        lab.ok("set", name, "--voltage", "-5 V", "--current", "1 A")
+        view = lab.ok("on", name)["state"]
+        assert (view["volt"], view["ampere"], view["watt"]) == (-5, 0.5, -2.5)
+        assert json.loads(state.read_text())["negative_protection"] == [5, 1]
+        lab.ok("off", name)
+        # The setup must not call it a mere power supply: nobody would check the
+        # current into "+".
+        lab.run("stop")
+        unit["class"] = "PowerSupply"
+        for limits in (unit.get("limits"), unit.get("outputs", {}).get(output, {}).get("limits")):
+            for limit in ("negative_voltage", "current_in") if limits else ():
+                del limits[limit]
+        file.write_text(json.dumps(setup))
+        view = lab.ok("status", name)
+        assert view["connection"] == "rejected"
+        assert "SourceMeasureUnit" in view["error"]
+    finally:
+        lab.run("stop")
+
+
 def test_output_with_a_fixed_voltage(tmp_path, state):
     """@relation(INS-018, SAF-019, scope=function)"""
     lab = Lab(tmp_path, "", [sys.executable, str(Path(__file__).with_name("two_outputs.py"))])

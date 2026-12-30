@@ -1,0 +1,87 @@
+"""Driver for a made-up source measure unit, which is a file. At its output, 0.5 A
+always flow out of "+". The first argument is the name of the output, if it has one.
+
+@relation(INS-022, scope=file)
+"""
+
+import json
+import sys
+from pathlib import Path
+
+from denlab_drivers.driver import Info, Ratings, SourceMeasureUnit, SourceMeasureUnits, State, main
+
+RATINGS = Ratings(
+    min_volt=-10.0,
+    max_volt=20.0,
+    max_ampere=3.0,
+    max_ampere_in=3.0,
+    max_watt=20.0,
+    max_watt_in=12.0,
+    when_off="zero_volt",
+)
+
+
+class Unit(SourceMeasureUnit):
+    def load(self):
+        file = Path(self.config.connection["port"])
+        return json.loads(file.read_text()) if file.exists() else {"on": False, "volt": 0.0, "ampere": 0.0}
+
+    def change(self, **values):
+        Path(self.config.connection["port"]).write_text(json.dumps(self.load() | values))
+
+    def ratings(self):
+        return RATINGS
+
+    def connect(self):
+        return Info("DenLab", "Unit")
+
+    def read(self):
+        state = self.load()
+        on = state["on"]
+        return State(on, state["volt"], state["ampere"], state["volt"] if on else 0.0, 0.5 if on else 0.0)
+
+    def set(self, volt, ampere):
+        self.change(**{key: value for key, value in (("volt", volt), ("ampere", ampere)) if value is not None})
+
+    def set_protection(self, volt, ampere, watt):
+        self.change(protection=[volt, ampere, watt])
+
+    def set_negative_protection(self, volt, ampere):
+        self.change(negative_protection=[volt, ampere])
+
+    def switch(self, on):
+        self.change(on=on)
+
+
+class Units(SourceMeasureUnits):
+    COUPLING = "impossible"
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.unit = Unit(config)
+        self.connect = self.unit.connect
+
+    def outputs(self):
+        return {sys.argv[1]: RATINGS}
+
+    def read(self):
+        return {sys.argv[1]: self.unit.read()}
+
+    def set(self, output, volt, ampere):
+        self.unit.set(volt, ampere)
+
+    def set_protection(self, output, volt, ampere, watt):
+        self.unit.set_protection(volt, ampere, watt)
+
+    def set_negative_protection(self, output, volt, ampere):
+        self.unit.set_negative_protection(volt, ampere)
+
+    def switch(self, output, on):
+        self.unit.switch(on)
+
+    def switch_all_off(self):
+        self.unit.switch(False)
+
+
+if __name__ == "__main__":
+    main(Units if len(sys.argv) > 2 else Unit)

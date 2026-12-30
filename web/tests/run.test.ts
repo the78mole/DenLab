@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 
-import { outcome, range, variantResult, type Check, type TestRun } from "../src/run";
+import { outcome, range, variantResult, waitResult, type Check, type TestRun, type Wait } from "../src/run";
 
 const CHECK = { quantity: "voltage" } as Check;
 const run = (values: Partial<TestRun>) =>
-  outcome({ progress: "completed", verdict: "not_evaluated", checks: [], ...values } as TestRun);
+  outcome({ progress: "completed", verdict: "not_evaluated", checks: [], waits: [], ...values } as TestRun);
 
 // The command line says the same, see `TestRun::outcome` in the service.
 /** @relation(TST-014, scope=function) */
@@ -14,6 +14,7 @@ test("the outcome in words", () => {
   expect(run({ verdict: "passed", checks: [CHECK] })).toBe("Passed");
   expect(run({ verdict: "failed", checks: [CHECK] })).toBe("Failed");
   expect(run({})).toBe("Completed, nothing was expected");
+  expect(run({ waits: [{} as Wait] })).toBe("Completed, not everything was evaluated");
   expect(run({ checks: [CHECK] })).toBe("Completed, not everything was evaluated");
 });
 
@@ -31,4 +32,14 @@ test("limits and measured values in words", () => {
   expect(range(CHECK, 1, null)).toBe("at least 1 V");
   expect(range({ ...CHECK, quantity: "current" }, null, 0.5)).toBe("at most 0.5 A");
   expect(range(CHECK, null, null)).toBe("");
+});
+
+/** @relation(TST-039, scope=function) */
+test("what has happened at a wait point in words", () => {
+  const wait = (waited: number | null, verdict: string) =>
+    waitResult({ quantity: "voltage", waited, last: 3, verdict } as Wait);
+  expect(wait(1.24, "passed")).toBe("met after 1.2 s");
+  expect(wait(10, "failed")).toBe("not met within 10.0 s, last measured 3 V");
+  expect(wait(2, "not_evaluated")).toBe("aborted after 2.0 s, last measured 3 V");
+  expect(wait(null, "not_evaluated")).toBe("skipped, dry run without a model");
 });

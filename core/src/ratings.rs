@@ -4,10 +4,12 @@
 
 use std::fmt;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol as pb;
 use crate::setup::Limits;
+use crate::signal::SignalRatings;
 use crate::units::{Ampere, Volt, Watt};
 
 /// Ratings of an output. `None` means unknown, so nothing is rejected for it.
@@ -17,6 +19,14 @@ pub struct Ratings {
     pub max_volt: Option<f64>,
     pub max_ampere: Option<f64>,
     pub max_watt: Option<f64>,
+    /// Of a source measure unit: the highest current into `+`, and the highest
+    /// power that the output can absorb.
+    ///
+    /// @relation(INS-022, scope=line)
+    #[serde(default)]
+    pub max_ampere_in: Option<f64>,
+    #[serde(default)]
+    pub max_watt_in: Option<f64>,
     /// The instrument itself keeps the power below `max_watt`.
     pub limits_power: bool,
     /// The only voltages that the output can have, the lowest one first. Empty:
@@ -50,6 +60,71 @@ pub struct Ratings {
     /// @relation(SAF-017, scope=line)
     #[serde(default)]
     pub switched_with: Vec<String>,
+    /// What a function generator can generate. Its other values are not used.
+    ///
+    /// @relation(INS-031, scope=line)
+    #[serde(default)]
+    pub signals: Option<SignalRatings>,
+    /// What the output does while it is switched off.
+    ///
+    /// @relation(SAF-026, scope=line)
+    #[serde(default)]
+    pub when_off: WhenOff,
+    /// It must not be switched on while a voltage from outside is applied to it.
+    #[serde(default)]
+    pub no_external_voltage: bool,
+    /// While it is switched off, the voltage at the terminals is not measured.
+    #[serde(default)]
+    pub unmeasured_when_off: bool,
+}
+
+/// What an output does while it is switched off.
+// @relation(SAF-026, scope=class)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenOff {
+    #[default]
+    Unknown,
+    Disconnected,
+    /// It holds 0 V, which short-circuits a connected battery.
+    ZeroVolt,
+    Other,
+}
+
+impl WhenOff {
+    /// What the user must know. `None` if the output is disconnected.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Self::Unknown => Some("may not be disconnected while it is off"),
+            Self::Disconnected => None,
+            Self::ZeroVolt => {
+                Some("holds 0 V while it is off, which short-circuits a connected battery")
+            }
+            Self::Other => Some("is not disconnected while it is off"),
+        }
+    }
+}
+
+impl From<WhenOff> for pb::WhenOff {
+    fn from(when_off: WhenOff) -> Self {
+        match when_off {
+            WhenOff::Unknown => Self::Unspecified,
+            WhenOff::Disconnected => Self::Disconnected,
+            WhenOff::ZeroVolt => Self::ZeroVolt,
+            WhenOff::Other => Self::Other,
+        }
+    }
+}
+
+impl From<pb::WhenOff> for WhenOff {
+    fn from(when_off: pb::WhenOff) -> Self {
+        match when_off {
+            pb::WhenOff::Unspecified => Self::Unknown,
+            pb::WhenOff::Disconnected => Self::Disconnected,
+            pb::WhenOff::ZeroVolt => Self::ZeroVolt,
+            pb::WhenOff::Other => Self::Other,
+        }
+    }
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -58,11 +133,18 @@ impl TryFrom<pb::Ratings> for Ratings {
     /// Refuses values that cannot be true: a comparison with "not a number"
     /// would let every set value pass.
     fn try_from(ratings: pb::Ratings) -> Result<Self, String> {
+        // A value that this service does not know is as good as unknown.
+        let when_off = ratings.when_off().into();
         let pb::Ratings {
+            when_off: _,
+            no_external_voltage,
+            unmeasured_when_off,
             mut min_volt,
             mut max_volt,
             max_ampere,
             max_watt,
+            max_ampere_in,
+            max_watt_in,
             limits_power,
             mut volts,
             fixed_volt,
@@ -73,19 +155,24 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_opp,
             unswitchable,
             mut switched_with,
+            signals,
         } = ratings;
         switched_with.sort();
         switched_with.dedup();
         let single = volts.iter().map(|volt| ("volts", Some(*volt)));
         for (name, value) in single.chain([
-            ("min_volt", min_volt),
             ("max_volt", max_volt),
             ("max_ampere", max_ampere),
             ("max_watt", max_watt),
+            ("max_ampere_in", max_ampere_in),
+            ("max_watt_in", max_watt_in),
         ]) {
             if let Some(value) = value.filter(|value| !value.is_finite() || *value < 0.0) {
                 return Err(format!("the driver states {value} as rating {name}"));
             }
+        }
+        if let Some(min) = min_volt.filter(|min| !min.is_finite()) {
+            return Err(format!("the driver states {min} as rating min_volt"));
         }
         volts.sort_by(f64::total_cmp);
         if let [lowest, ..] = volts[..] {
@@ -103,6 +190,8 @@ impl TryFrom<pb::Ratings> for Ratings {
             max_volt,
             max_ampere,
             max_watt,
+            max_ampere_in,
+            max_watt_in,
             limits_power,
             volts,
             fixed_volt,
@@ -113,11 +202,65 @@ impl TryFrom<pb::Ratings> for Ratings {
             has_opp,
             unswitchable,
             switched_with,
+            signals: signals.map(SignalRatings::try_from).transpose()?,
+            when_off,
+            no_external_voltage,
+            unmeasured_when_off,
         })
     }
 }
 
 impl Ratings {
+    /// Whether the instrument measures a voltage from outside while the output is
+    /// switched off.
+    ///
+    /// @relation(SAF-026, scope=function)
+    pub fn sees_external_voltage(&self) -> bool {
+        !self.unmeasured_volt && !self.unmeasured_when_off
+    }
+
+    /// Whether DenLab notices such a voltage for certain. An output that holds 0 V
+    /// mostly short-circuits its source and then only measures 0 V.
+    ///
+    /// @relation(SAF-026, scope=function)
+    pub fn always_sees_external_voltage(&self) -> bool {
+        self.sees_external_voltage() && self.when_off != WhenOff::ZeroVolt
+    }
+
+    /// Whether nothing is known that a user could read.
+    pub fn is_unknown(&self) -> bool {
+        self.signals.is_none() && self.known().is_empty()
+    }
+
+    /// What is known, each as a text.
+    fn known(&self) -> Vec<String> {
+        let voltage = match (self.min_volt, self.max_volt) {
+            _ if !self.volts.is_empty() => Some(self.voltages()),
+            (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
+            (Some(min), None) => Some(format!("from {}", Volt(min))),
+            (None, Some(max)) => Some(format!("up to {}", Volt(max))),
+            (None, None) => None,
+        };
+        let or_unknown = |value: Option<String>, what, fixed| match fixed {
+            true => Some(format!(
+                "{} (fixed)",
+                value.unwrap_or(format!("{what} unknown"))
+            )),
+            false => value,
+        };
+        let voltage = or_unknown(voltage, "voltage", self.fixed_volt);
+        let current = self.max_ampere.map(|max| Ampere(max).to_string());
+        let current = or_unknown(current, "current", self.fixed_ampere);
+        let power = self.max_watt.map(|max| Watt(max).to_string());
+        let absorbed = [
+            self.max_ampere_in
+                .map(|max| format!("{} into +", Ampere(max))),
+            self.max_watt_in.map(|max| format!("absorbs {}", Watt(max))),
+        ];
+        let known = [voltage, current, power].into_iter().chain(absorbed);
+        known.flatten().collect()
+    }
+
     /// Ratings of an instrument that has stated these. What it did not state is
     /// as for its model.
     pub fn or_model(self, model: Option<&Self>) -> Self {
@@ -127,6 +270,8 @@ impl Ratings {
             max_volt: self.max_volt.or(model.max_volt),
             max_ampere: self.max_ampere.or(model.max_ampere),
             max_watt: self.max_watt.or(model.max_watt),
+            max_ampere_in: self.max_ampere_in.or(model.max_ampere_in),
+            max_watt_in: self.max_watt_in.or(model.max_watt_in),
             limits_power: self.limits_power,
             volts: match self.volts.is_empty() {
                 true => model.volts.clone(),
@@ -140,6 +285,16 @@ impl Ratings {
             has_opp: self.has_opp,
             unswitchable: self.unswitchable || model.unswitchable,
             switched_with: model.switched_with.clone(),
+            signals: match (self.signals, &model.signals) {
+                (Some(own), Some(model)) => Some(own.or_model(model)),
+                (own, model) => own.or(model.clone()),
+            },
+            when_off: match self.when_off {
+                WhenOff::Unknown => model.when_off,
+                own => own,
+            },
+            no_external_voltage: self.no_external_voltage || model.no_external_voltage,
+            unmeasured_when_off: self.unmeasured_when_off || model.unmeasured_when_off,
         }
     }
 
@@ -181,6 +336,15 @@ impl Ratings {
                 return Err(format!("{ampere} is more than the {max} of the instrument"));
             }
         }
+        // The set current applies to both directions.
+        if let (Some(ampere), Some(max)) = (ampere, self.max_ampere_in) {
+            if above(ampere, max) {
+                let (ampere, max) = (Ampere(ampere), Ampere(max));
+                return Err(format!(
+                    "{ampere} is more than the {max} into + of the instrument"
+                ));
+            }
+        }
         match (volt, ampere) {
             (Some(volt), Some(ampere)) => self.check_power(volt, ampere),
             _ => Ok(()),
@@ -192,11 +356,11 @@ impl Ratings {
         match self.max_watt {
             // Nobody can set such an output to more than it can do.
             _ if self.fixed_volt && self.fixed_ampere => Ok(()),
-            Some(max) if !self.limits_power && above(volt * ampere, max) => Err(format!(
+            Some(max) if !self.limits_power && above(volt.abs() * ampere, max) => Err(format!(
                 "{} and {} allow {}, which is more than the {} of the instrument",
                 Volt(volt),
                 Ampere(ampere),
-                Watt(volt * ampere),
+                Watt(volt.abs() * ampere),
                 Watt(max)
             )),
             _ => Ok(()),
@@ -310,25 +474,10 @@ impl InstrumentRatings {
 /// Such as "0 V to 30 V, 5 A, 150 W".
 impl fmt::Display for Ratings {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let voltage = match (self.min_volt, self.max_volt) {
-            _ if !self.volts.is_empty() => Some(self.voltages()),
-            (Some(min), Some(max)) => Some(format!("{} to {}", Volt(min), Volt(max))),
-            (Some(min), None) => Some(format!("from {}", Volt(min))),
-            (None, Some(max)) => Some(format!("up to {}", Volt(max))),
-            (None, None) => None,
-        };
-        let or_unknown = |value: Option<String>, what, fixed| match fixed {
-            true => Some(format!(
-                "{} (fixed)",
-                value.unwrap_or(format!("{what} unknown"))
-            )),
-            false => value,
-        };
-        let voltage = or_unknown(voltage, "voltage", self.fixed_volt);
-        let current = self.max_ampere.map(|max| Ampere(max).to_string());
-        let current = or_unknown(current, "current", self.fixed_ampere);
-        let power = self.max_watt.map(|max| Watt(max).to_string());
-        let known: Vec<_> = [voltage, current, power].into_iter().flatten().collect();
+        if let Some(signals) = &self.signals {
+            return signals.fmt(f);
+        }
+        let known = self.known();
         match known.is_empty() {
             true => f.write_str("unknown"),
             false => f.write_str(&known.join(", ")),
@@ -339,7 +488,7 @@ impl fmt::Display for Ratings {
 /// Instruments often calculate with 32 bit, so 0.1 A can be 0.1000000015 A.
 /// The tolerance is relative, because a rating can be some microamperes. A value that is not a number may be anything, so it counts as above.
 pub(crate) fn above(value: f64, limit: f64) -> bool {
-    value.is_nan() || value > limit * (1.0 + 1e-6)
+    value.is_nan() || value > limit + limit.abs() * 1e-6
 }
 
 /// Whether two values are the same, apart from the exactness of 32 bit.
@@ -356,6 +505,8 @@ mod tests {
         max_volt: Some(30.0),
         max_ampere: Some(5.0),
         max_watt: Some(100.0),
+        max_ampere_in: None,
+        max_watt_in: None,
         limits_power: false,
         volts: Vec::new(),
         fixed_volt: false,
@@ -366,7 +517,25 @@ mod tests {
         has_opp: false,
         unswitchable: false,
         switched_with: Vec::new(),
+        signals: None,
+        when_off: pb::WhenOff::Unspecified as i32,
+        no_external_voltage: false,
+        unmeasured_when_off: false,
     };
+
+    /// @relation(SAF-026, scope=function)
+    #[test]
+    fn output_that_holds_0_v_still_checks_the_voltage() {
+        let ratings = |when_off, unmeasured_volt| Ratings {
+            when_off,
+            unmeasured_volt,
+            ..Default::default()
+        };
+        let zero = ratings(WhenOff::ZeroVolt, false);
+        assert!(zero.sees_external_voltage() && !zero.always_sees_external_voltage());
+        assert!(ratings(WhenOff::Disconnected, false).always_sees_external_voltage());
+        assert!(!ratings(WhenOff::Disconnected, true).sees_external_voltage());
+    }
 
     #[test]
     fn set_values_must_be_within_the_ratings() {
@@ -421,6 +590,27 @@ mod tests {
         };
         let actual = Ratings::try_from(stated).unwrap().or_model(model.as_ref());
         assert_eq!(actual.to_string(), "2 V to 4 V, 5 A, 100 W");
+    }
+
+    /// @relation(INS-022, scope=function)
+    #[test]
+    fn source_measure_unit_has_ratings_for_both_directions() {
+        let ratings = Ratings::try_from(pb::Ratings {
+            min_volt: Some(-10.0),
+            max_ampere_in: Some(2.0),
+            max_watt_in: Some(12.0),
+            ..KNOWN
+        });
+        let ratings = ratings.unwrap();
+        assert_eq!(
+            ratings.to_string(),
+            "-10 V to 30 V, 5 A, 100 W, 2 A into +, absorbs 12 W"
+        );
+        assert_eq!(ratings.check(Some(-10.0), Some(2.0)), Ok(()));
+        let error = ratings.check(None, Some(2.1)).unwrap_err();
+        assert!(error.contains("2 A into +"), "{error}");
+        assert!(ratings.check(Some(-10.1), None).is_err());
+        assert!(above(-9.9, -10.0) && !above(-10.0, -10.0) && !above(-10.1, -10.0));
     }
 
     /// @relation(INS-018, scope=function)
@@ -485,7 +675,7 @@ mod tests {
 
     #[test]
     fn impossible_ratings_are_refused() {
-        for wrong in [f64::NAN, f64::INFINITY, -1.0, 31.0] {
+        for wrong in [f64::NAN, f64::INFINITY, 31.0] {
             let min_volt = Some(wrong);
             assert!(Ratings::try_from(pb::Ratings { min_volt, ..KNOWN }).is_err());
         }

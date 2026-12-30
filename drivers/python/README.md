@@ -90,7 +90,9 @@ from sending commands to the instruments.
 [driver protocol](../../docs/driver-protocol.md), the sign of life and the
 switch-off function. Your driver implements the class `PowerSupply` and calls
 `main`. For an instrument with several outputs, it implements `PowerSupplies`
-instead, as in [`tests/two_outputs.py`](tests/two_outputs.py).
+instead, as in [`tests/two_outputs.py`](tests/two_outputs.py). If the outputs can also have a
+negative voltage or absorb power, the classes are `SourceMeasureUnit` and
+`SourceMeasureUnits`, as in [`tests/unit.py`](tests/unit.py).
 Start with the [template](../templates/README.md).
 [`denlab_drivers/fnirsi_dps_150.py`](denlab_drivers/fnirsi_dps_150.py) is an
 example for an instrument with a binary protocol.

@@ -551,7 +551,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 38d78d9520d544b98ac7b81c4ab7e66e
 UID: SAF-026
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: State of an output that is switched off
 STATEMENT: >>>
@@ -599,6 +599,146 @@ Aussage: Bevor DenLab einen Ausgang mit einem Sollstrom einschaltet, muss der Tr
 Begründung: Bei einem Sollstrom und offenem Stromkreis steigt die Spannung immer bis zu ihrer Grenze. Ist der Sollstrom negativ, kann sie auch negativ werden und den Prüfling verpolen. Manche Geräte haben nur eine Spannungsgrenze für beide Polaritäten.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: a0700ca0b6274e5486604db24885764d
+UID: SAF-028
+STATUS: Agreed
+STAGE: Later
+TITLE: Lowest voltage of a source at an output
+STATEMENT: >>>
+The setup must be able to state a lowest voltage for an output that can absorb power. It applies to the absolute value. DenLab must refuse to switch on an output with a set current into ``+``, or to start a program that discharges, if the setup states no lowest voltage or the instrument does not measure the voltage. The setup must be able to allow this explicitly for sources that cannot be damaged by it. If the measured voltage falls below the lowest one while the output absorbs power, or if an output absorbs power without a stated lowest voltage or such a permission, DenLab must switch off the output. If the setup states a lowest voltage or a battery according to [LINK: SAF-031], and the driver does not state according to [LINK: SAF-026] that the output is disconnected when it is switched off, DenLab must refuse to switch on the output or to start a program, unless the setup allows it explicitly. If the instrument has a threshold for the lowest voltage, [LINK: SAF-003] must apply to it. If it has none and the output stays on after a lost connection according to [LINK: SAF-015], DenLab must refuse to discharge, unless the setup allows it explicitly.
+<<<
+RATIONALE: >>>
+A battery that is discharged too far is damaged and can catch fire when it is charged again. An upper limit does not protect against this. An output that holds 0 V when it is switched off would short-circuit the battery.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Niedrigste Spannung einer Quelle am Ausgang
+
+Aussage: Der Aufbau muss für einen Ausgang, der Leistung aufnehmen kann, eine niedrigste Spannung angeben können. Sie gilt für den Betrag. DenLab muss ablehnen, einen Ausgang mit einem Sollstrom in ``+`` hinein einzuschalten oder ein entladendes Programm zu starten, wenn der Aufbau keine niedrigste Spannung nennt oder das Gerät die Spannung nicht misst. Der Aufbau muss dies für Quellen, die dadurch keinen Schaden nehmen, ausdrücklich erlauben können. Fällt die gemessene Spannung unter die niedrigste, während der Ausgang Leistung aufnimmt, oder nimmt ein Ausgang ohne genannte niedrigste Spannung oder eine solche Erlaubnis Leistung auf, muss DenLab den Ausgang ausschalten. Nennt der Aufbau eine niedrigste Spannung oder einen Akku nach [LINK: SAF-031] und gibt der Treiber nicht nach [LINK: SAF-026] an, dass der Ausgang ausgeschaltet getrennt ist, muss DenLab ablehnen, den Ausgang einzuschalten oder ein Programm zu starten, außer der Aufbau erlaubt es ausdrücklich. Hat das Gerät eine Schwelle für die niedrigste Spannung, muss [LINK: SAF-003] dafür gelten. Hat es keine und bleibt der Ausgang nach [LINK: SAF-015] bei einem Verbindungsverlust eingeschaltet, muss DenLab das Entladen ablehnen, außer der Aufbau erlaubt es ausdrücklich.
+
+Begründung: Ein zu tief entladener Akku nimmt Schaden und kann beim nächsten Laden brennen. Eine obere Grenze schützt davor nicht. Ein Ausgang, der ausgeschaltet 0 V hält, würde den Akku kurzschließen.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: fe195c31508e46a0ab16e021221ceb4b
+UID: SAF-029
+STATUS: Agreed
+STAGE: Later
+TITLE: Instrument that stops by itself
+STATEMENT: >>>
+The driver must state whether the instrument can switch off an output or end a program by itself, and whether DenLab can detect this. It must report the reason if the instrument gives one, and whether this is a regular end or a fault. An unknown reason must count as a fault. DenLab must show such a stop, and must not switch on the output again by itself. If it cannot detect a stop, it must show this before the output is switched on. A test step must be able to state that it waits for the regular end of a program, with a longest time. Only then may the step continue after a stop, in deviation from [LINK: TST-040]. If the program has not ended within this time, the step must fail and DenLab must switch off according to [LINK: TST-008]. The same must apply to every other stop, and the test must then not count as passed.
+<<<
+RATIONALE: >>>
+A charger stops when the battery is full, when it is too hot or when a time limit is reached. If DenLab took the output as still on, a test could pass without having measured anything.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Gerät, das selbst stoppt
+
+Aussage: Der Treiber muss angeben, ob das Gerät einen Ausgang selbst ausschalten oder ein Programm selbst beenden kann und ob DenLab das erkennen kann. Er muss den Grund melden, wenn das Gerät einen nennt, und ob es ein reguläres Ende oder ein Fehler ist. Ein unbekannter Grund muss als Fehler zählen. DenLab muss einen solchen Stopp zeigen und darf den Ausgang nicht von sich aus wieder einschalten. Kann es einen Stopp nicht erkennen, muss es das vor dem Einschalten des Ausgangs zeigen. Ein Testschritt muss angeben können, dass er auf das reguläre Ende eines Programms wartet, mit einer längsten Zeit. Nur dann darf der Schritt nach einem Stopp weitergehen, abweichend von [LINK: TST-040]. Ist das Programm in dieser Zeit nicht beendet, muss der Schritt fehlschlagen und DenLab nach [LINK: TST-008] ausschalten. Dasselbe muss für jeden anderen Stopp gelten, und der Test darf dann nicht als bestanden zählen.
+
+Begründung: Ein Ladegerät stoppt, wenn der Akku voll ist, wenn es zu heiß wird oder wenn eine Zeitgrenze erreicht ist. Hielte DenLab den Ausgang für weiterhin eingeschaltet, könnte ein Test bestehen, ohne etwas gemessen zu haben.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: a9f3a7c2b23e40a0a147cb3cf1d34ab7
+UID: SAF-030
+STATUS: Agreed
+STAGE: Later
+TITLE: Energy fed back into the supply
+STATEMENT: >>>
+The driver must state what happens to the power that an output absorbs: whether the instrument turns it into heat, feeds it back into its own supply, or that this is unknown. If it can feed it back or if this is unknown, DenLab must show a warning before the output is switched on, unless the setup states that the supply of the instrument can absorb this power. If DenLab can choose this at the instrument, the setup must be able to state the choice, and the driver must set it before switching on and read it back.
+<<<
+RATIONALE: >>>
+Some chargers feed the energy of the battery back into their input. A usual power supply cannot absorb it: its voltage can rise until it switches off or is damaged. DenLab cannot detect what the instrument is supplied with.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] In die Versorgung zurückgespeiste Energie
+
+Aussage: Der Treiber muss angeben, was mit der Leistung geschieht, die ein Ausgang aufnimmt: ob das Gerät sie in Wärme umwandelt, in seine eigene Versorgung zurückspeist oder dass dies unbekannt ist. Kann es sie zurückspeisen oder ist dies unbekannt, muss DenLab vor dem Einschalten des Ausgangs warnen, außer der Aufbau gibt an, dass die Versorgung des Geräts diese Leistung aufnehmen kann. Kann DenLab dies am Gerät wählen, muss der Aufbau die Wahl angeben können, und der Treiber muss sie vor dem Einschalten einstellen und zurücklesen.
+
+Begründung: Manche Ladegeräte speisen die Energie des Akkus in ihren Eingang zurück. Ein übliches Netzteil kann sie nicht aufnehmen: Seine Spannung kann steigen, bis es abschaltet oder Schaden nimmt. DenLab kann nicht erkennen, womit das Gerät versorgt wird.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: d700fba66ef347fdabbea5f7be17cec6
+UID: SAF-031
+STATUS: Agreed
+STAGE: Later
+TITLE: Battery at a charger
+STATEMENT: >>>
+The setup must state the chemistry, the number of cells and the highest currents for charging and discharging of the battery at a ``Charger``. It must be able to state the lowest and the highest voltage of a cell. Without them, DenLab must use the usual values of the stated chemistry and show them. The highest voltage that a program can reach must count as a set voltage for the limits of the output. DenLab must refuse to start a program that does not match the battery or exceeds these limits. It must also refuse if the instrument measures a different number of cells, or if a measured voltage is below the lowest or above the highest one. If a measured cell leaves these limits while a program runs, DenLab must stop the program. If the instrument reports no cell voltages, DenLab must refuse to start a program that charges, unless the setup allows it explicitly. Before the start and while a program runs, it must then check the voltage of the whole battery against the number of cells times these voltages. The setup must be able to state a temperature range. If the instrument measures the temperature of the battery, DenLab must refuse to start outside this range and must stop the program there.
+<<<
+RATIONALE: >>>
+A program for the wrong chemistry or too many cells overcharges the battery, which can then burn. A charger only ends the program that was selected, and cannot know which battery is meant. In a pack, a single weak cell can be empty while the voltage of the whole pack still looks right.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Akku am Ladegerät
+
+Aussage: Der Aufbau muss Zellchemie, Zellenzahl und die höchsten Ströme beim Laden und Entladen des Akkus an einem ``Charger`` angeben. Er muss die niedrigste und die höchste Spannung einer Zelle angeben können. Fehlen sie, muss DenLab die üblichen Werte der genannten Zellchemie verwenden und zeigen. Die höchste Spannung, die ein Programm erreichen kann, muss für die Grenzen des Ausgangs als Sollspannung zählen. DenLab muss den Start eines Programms ablehnen, das nicht zum Akku passt oder diese Grenzen überschreitet. Es muss auch ablehnen, wenn das Gerät eine andere Zellenzahl misst oder wenn eine gemessene Spannung unter der niedrigsten oder über der höchsten liegt. Verlässt eine gemessene Zelle diese Grenzen, während ein Programm läuft, muss DenLab das Programm stoppen. Meldet das Gerät keine Zellspannungen, muss DenLab den Start eines ladenden Programms ablehnen, außer der Aufbau erlaubt es ausdrücklich. Vor dem Start und während ein Programm läuft, muss es dann die Spannung des ganzen Akkus gegen die Zellenzahl mal diese Spannungen prüfen. Der Aufbau muss einen Temperaturbereich angeben können. Misst das Gerät die Temperatur des Akkus, muss DenLab den Start außerhalb dieses Bereichs ablehnen und das Programm dort stoppen.
+
+Begründung: Ein Programm für die falsche Zellchemie oder für zu viele Zellen überlädt den Akku, der dann brennen kann. Ein Ladegerät beendet nur das gewählte Programm und kann nicht wissen, welcher Akku gemeint ist. In einem Pack kann eine einzelne schwache Zelle leer sein, während die Spannung des ganzen Packs noch richtig aussieht.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: bc4cb5556cce43bc8c4164b2fa106e29
+UID: SAF-032
+STATUS: Agreed
+STAGE: Later
+TITLE: Instruments that switch off slowly
+STATEMENT: >>>
+The driver must be able to state the longest time that its instrument needs to confirm switching off. If this time does not fit into the times from [LINK: SAF-012], DenLab must show it before the output is switched on. In deviation from [LINK: SAF-012], the output must then be switched off within the stated time, and within 300 ms more if the driver does not respond. This must not delay switching off the outputs of other instruments. DenLab must reject a driver that states more than 1 s.
+<<<
+RATIONALE: >>>
+The iCharger X12 confirms a stop only after about 0.2 s. DenLab would otherwise end a driver that works correctly.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Geräte, die langsam ausschalten
+
+Aussage: Der Treiber muss die längste Zeit angeben können, die sein Gerät braucht, um das Ausschalten zu bestätigen. Passt diese Zeit nicht in die Zeiten aus [LINK: SAF-012], muss DenLab das vor dem Einschalten des Ausgangs zeigen. Abweichend von [LINK: SAF-012] muss der Ausgang dann innerhalb der angegebenen Zeit ausgeschaltet sein, und höchstens 300 ms später, wenn der Treiber nicht antwortet. Das darf das Ausschalten der Ausgänge anderer Geräte nicht verzögern. DenLab muss einen Treiber ablehnen, der mehr als 1 s angibt.
+
+Begründung: Der iCharger X12 bestätigt einen Stopp erst nach etwa 0,2 s. DenLab würde sonst einen Treiber beenden, der richtig arbeitet.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

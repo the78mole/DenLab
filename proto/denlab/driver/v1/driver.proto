@@ -31,6 +31,7 @@ message ToDriver {
     Release release = 24;
     Simulate simulate = 25;
     Capture capture = 26;
+    Generate generate = 27;
   }
 }
 
@@ -153,7 +154,8 @@ message Ratings {
   bool unmeasured_volt = 9;
   bool unmeasured_ampere = 10;
   // The instrument switches the output off by itself above the threshold for
-  // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
+  // OCP or OPP in SwitchOn. Matters if fixed_ampere is stated (SAF-019),
+  // and for a SourceMeasureUnit (SAF-025).
   bool has_ocp = 11;
   bool has_opp = 12;
   // DenLab cannot switch the output, so it may always be on (SAF-018). The
@@ -164,6 +166,52 @@ message Ratings {
   // one (SAF-017). Each of them states all others. Only with protocol version 4,
   // and it must already be stated in Hello. Switching one of them switches all.
   repeated string switched_with = 14;
+  // What an output of the class FunctionGenerator can generate (INS-031). Of the
+  // fields above, only unswitchable and switched_with matter for it.
+  SignalRatings signals = 15;
+  // Only for the class SourceMeasureUnit (INS-022): the highest current into "+"
+  // and the highest power that the output can absorb. max_ampere and max_watt
+  // are then those out of "+" and for delivering, and min_volt can be negative.
+  optional double max_ampere_in = 16;
+  optional double max_watt_in = 17;
+  // What the output does while it is switched off (SAF-026). Not for a
+  // FunctionGenerator.
+  WhenOff when_off = 18;
+  // The output must not be switched on while a voltage from outside is applied to
+  // it. The service then refuses this, if the instrument measures the voltage.
+  bool no_external_voltage = 19;
+  // While the output is switched off, the instrument does not measure the voltage
+  // at the terminals, for example because its relay is open. DenLab then only shows
+  // the restriction.
+  bool unmeasured_when_off = 20;
+}
+
+enum WhenOff {
+  // Unknown. DenLab then shows that the output may not be disconnected.
+  WHEN_OFF_UNSPECIFIED = 0;
+  WHEN_OFF_DISCONNECTED = 1;
+  // It short-circuits a connected battery.
+  WHEN_OFF_ZERO_VOLT = 2;
+  // Such as a resistance between the terminals.
+  WHEN_OFF_OTHER = 3;
+}
+
+// Every value that is unknown is missing.
+message SignalRatings {
+  // The possible shapes. Empty: unknown, so the service rejects none.
+  repeated Shape shapes = 1;
+  optional double min_hertz = 2;
+  optional double max_hertz = 3;
+  // Highest instantaneous value without a load, for both polarities: offset and
+  // amplitude together.
+  optional double max_volt = 4;
+  // Highest number of samples of an own waveform.
+  optional uint32 max_samples = 5;
+  // Highest number of periods. 0: only continuous signals.
+  optional uint32 max_periods = 6;
+  // Impedance of the output, mostly 50. Without it, the setup cannot state a
+  // load.
+  optional double output_ohm = 7;
 }
 
 // The service accepts the driver. The driver now connects to its instrument,
@@ -208,7 +256,8 @@ message Failed {
   bool connection_lost = 2;
 }
 
-// The requests below, up to Simulate, are those of the class PowerSupply. The
+// The requests below, up to Simulate, are those of the class PowerSupply. Those of
+// the class FunctionGenerator are almost the same, see Generate. The
 // driver answers each of them with PowerSupplyState, read from the instrument
 // after the request was carried out, or with Failed. If the outputs have names,
 // it answers with PowerSupplyStates instead, and `output` in a request is one of
@@ -243,6 +292,17 @@ message SwitchOn {
   // driver sets the thresholds of all and compares the values of all, before it
   // switches on once.
   repeated SwitchOn together = 7;
+  // For an output of the class FunctionGenerator: the signal that the service
+  // has checked. The driver must not switch on if the instrument has another
+  // one. set_volt and set_ampere are then "not a number". ovp_volt is the
+  // highest instantaneous value for both polarities.
+  Signal signal = 8;
+  // Only for the class SourceMeasureUnit: thresholds for OVP of negative
+  // voltages, without the sign, and for OCP of the current into "+" (SAF-025).
+  // ovp_negative_volt is 0 if no negative voltage may appear. The driver then sets
+  // it as close to 0 V as the instrument allows.
+  optional double ovp_negative_volt = 9;
+  optional double ocp_in_ampere = 10;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
@@ -286,6 +346,10 @@ message PowerSupplyState {
   // Names of the outputs that are coupled with this one now (INS-021), also for
   // outputs that are off. Each of them names the others.
   repeated string coupled_with = 10;
+  // Always for an output of the class FunctionGenerator, also while it is off:
+  // the signal that is set, read from the instrument. The fields for voltage and
+  // current are then not used.
+  Signal signal = 11;
 }
 
 // All outputs of the instrument, also those that the setup does not use.
@@ -304,6 +368,48 @@ enum Protection {
   PROTECTION_OVER_POWER = 3;
   PROTECTION_OVER_TEMPERATURE = 4;
   PROTECTION_OTHER = 5;
+}
+
+// The class FunctionGenerator gets the same requests as PowerSupply, but Generate
+// instead of Set (INS-031). All voltages are those at the terminals without a
+// load. An instrument that is set to show the voltage for a load of 50 Ohm
+// generates twice as much: the driver converts it.
+
+// Sets the signal and reads it back. The driver rounds to the nearest step of the
+// instrument and refuses a value outside of its range. While the output is on, no
+// value on the way may be outside of the old and the new signal.
+message Generate {
+  Signal signal = 1;
+  // One period of an own waveform, only with SHAPE_SAMPLES. 1 is the offset plus
+  // the amplitude, -1 the offset minus the amplitude.
+  repeated float samples = 2;
+  string output = 3;
+}
+
+message Signal {
+  Shape shape = 1;
+  // Periods per second, also of an own waveform.
+  double hertz = 2;
+  // Amplitude: the peak value, which is half of the peak-to-peak value.
+  double peak_volt = 3;
+  double offset_volt = 4;
+  // Number of periods after switching on. The output then stays on, and its
+  // voltage stays within the signal. 0: continuous.
+  uint32 periods = 5;
+  // Number of the samples of an own waveform.
+  uint32 sample_count = 6;
+}
+
+enum Shape {
+  // Another one, such as noise that was selected on the instrument.
+  SHAPE_UNSPECIFIED = 0;
+  SHAPE_SINE = 1;
+  SHAPE_SQUARE = 2;
+  SHAPE_TRIANGLE = 3;
+  // Rises during the whole period.
+  SHAPE_RAMP = 4;
+  // An own waveform.
+  SHAPE_SAMPLES = 5;
 }
 
 // The class Oscilloscope only gets Read and Capture. It has no output, so there

@@ -16,14 +16,15 @@ use serde_json::Value;
 
 use crate::api::{ServiceInfo, SetValues, Status};
 use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
-use crate::player::{Check, Progress, TestRun, Verdict};
+use crate::player::{Check, Progress, TestRun, Verdict, WaitResult};
 use crate::recording::{self, Format, Running};
 use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView, OffResults, Views};
 use crate::session;
-use crate::setup::{self, SetupFile};
+use crate::setup::{self, Class, SetupFile};
+use crate::signal::{self, Generate, Shape};
 use crate::test_file::{self, Test};
-use crate::units::{Ampere, Second, Volt, Watt};
+use crate::units::{Ampere, Hertz, Ohm, Second, Volt, Watt};
 
 const DEFAULT_PORT: &str = "7370";
 const DEFAULT_SETUP: &str = "denlab.yaml";
@@ -103,13 +104,17 @@ enum Command {
     /// Set voltage, current or both
     Set {
         instrument: String,
-        /// Voltage with unit, such as "5 V"
-        #[arg(long, required_unless_present = "current")]
-        voltage: Option<Volt>,
+        /// Voltage with unit, such as "5 V". Only a source measure unit can have a
+        /// negative one.
+        #[arg(long, required_unless_present = "current", allow_hyphen_values = true,
+              value_parser = capture::parse_level)]
+        voltage: Option<f64>,
         /// Highest current with unit, such as "100 mA"
         #[arg(long)]
         current: Option<Ampere>,
     },
+    /// Set the signal of a function generator
+    Generate(GenerateArgs),
     /// Switch on the output
     On { instrument: String },
     /// Switch off the output
@@ -140,6 +145,54 @@ enum Command {
         #[arg(value_parser = ["run", "switch-off", "check"])]
         mode: String,
     },
+}
+
+#[derive(Args)]
+struct GenerateArgs {
+    instrument: String,
+    #[arg(long, value_enum, default_value = "sine")]
+    shape: Shape,
+    /// File with one period of an own waveform, instead of a shape: one number
+    /// between -1 and 1 per line. The amplitude scales them.
+    #[arg(long, value_name = "FILE", conflicts_with = "shape")]
+    samples: Option<PathBuf>,
+    /// Periods per second, such as "1 kHz"
+    #[arg(long)]
+    frequency: Hertz,
+    /// Peak value, such as "1 V" for a signal from -1 V to 1 V
+    #[arg(long)]
+    amplitude: Volt,
+    /// Voltage in the middle of the signal, such as "-500 mV"
+    #[arg(long, default_value = "0 V", allow_hyphen_values = true,
+          value_parser = capture::parse_level)]
+    offset: f64,
+    /// Number of periods after switching on, otherwise continuous
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    periods: Option<u32>,
+}
+
+impl GenerateArgs {
+    fn signal(&self) -> Result<Generate> {
+        let samples = match &self.samples {
+            None => Vec::new(),
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| signal::parse_samples(&text))
+                .map_err(|e| Failure(Exit::Other, format!("{}: {e}", path.display())))?,
+        };
+        Ok(Generate {
+            shape: match self.samples {
+                None => self.shape,
+                Some(_) => Shape::Samples,
+            },
+            hertz: self.frequency.0,
+            peak_volt: self.amplitude.0,
+            offset_volt: self.offset,
+            periods: self.periods,
+            samples,
+            based_on: None,
+        })
+    }
 }
 
 #[derive(Args)]
@@ -328,13 +381,21 @@ fn run(cli: &Cli) -> Result<()> {
         } => {
             client.ensure(options)?;
             let values = SetValues {
-                volt: voltage.map(|v| v.0),
+                volt: *voltage,
                 ampere: current.map(|a| a.0),
             };
             show_instrument(
                 options,
                 &client.send(&address(instrument, "/set"), &values)?,
             );
+        }
+        Command::Generate(arguments) => {
+            let signal = arguments.signal()?;
+            let wrong = |reason| Failure::new(Exit::Rejected, reason);
+            signal.check().map_err(wrong)?;
+            client.ensure(options)?;
+            let address = address(&arguments.instrument, "/generate");
+            show_instrument(options, &client.send(&address, &signal)?);
         }
         Command::On { instrument } => {
             client.ensure(options)?;
@@ -768,8 +829,24 @@ fn warn(views: &[InstrumentView]) {
 }
 
 fn print_test(run: &TestRun) {
+    let print_wait = |wait: &WaitResult, model: &str| {
+        say(format!(
+            "  Step {}{model}, waiting at {} for {}: {}, {}",
+            wait.step,
+            Second(wait.at),
+            wait.condition(),
+            wait.verdict,
+            wait.result(),
+        ));
+    };
+    run.waits.iter().for_each(|wait| print_wait(wait, ""));
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {
+        let model = format!(" with the model {}", variant.name);
+        variant
+            .waits
+            .iter()
+            .for_each(|wait| print_wait(wait, &model));
         say(format!(
             "  Step {} with the model {}: {}, {}",
             variant.step,
@@ -1054,21 +1131,36 @@ fn print_instrument(view: &InstrumentView) {
             true => "on",
             false => "off",
         };
-        println!("  Output:   {output} {regulation}");
+        println!(
+            "{}",
+            format!("  Output:   {output} {regulation}").trim_end()
+        );
         if let Some(tripped) = &state.tripped {
             println!("  Tripped:  {tripped}");
         }
-        println!(
-            "  Set:      {}, {}",
-            or_unknown("voltage", state.set_volt.map(Volt)),
-            or_unknown("current", state.set_ampere.map(Ampere))
-        );
-        println!(
-            "  Measured: {}, {}, {}",
-            or_unknown("voltage", state.volt.map(Volt)),
-            or_unknown("current", state.ampere.map(Ampere)),
-            or_unknown("power", state.watt.map(Watt))
-        );
+        if view.class == Class::FunctionGenerator {
+            println!("  Signal:   {}", or_unknown("signal", state.signal));
+        } else {
+            println!(
+                "  Set:      {}, {}",
+                or_unknown("voltage", state.set_volt.map(Volt)),
+                or_unknown("current", state.set_ampere.map(Ampere))
+            );
+            println!(
+                "  Measured: {}, {}, {}",
+                or_unknown("voltage", state.volt.map(Volt)),
+                or_unknown("current", state.ampere.map(Ampere)),
+                or_unknown("power", state.watt.map(Watt))
+            );
+            // @relation(INS-022, scope=line)
+            let watt = state
+                .watt
+                .filter(|_| view.class == Class::SourceMeasureUnit);
+            if let Some(watt) = watt.filter(|watt| *watt != 0.0) {
+                let direction = if watt < 0.0 { "absorbs" } else { "delivers" };
+                println!("  Direction: the output {direction} power");
+            }
+        }
         if state.controls_locked {
             println!(
                 "  Controls: locked, \"denlab release {}\" unlocks them",
@@ -1087,14 +1179,31 @@ fn print_instrument(view: &InstrumentView) {
 fn print_limits(view: &InstrumentView) {
     let limits = &view.limits;
     print!("  Limits:   {}", Volt(limits.volt));
+    if let Some(volt) = limits.negative_volt.filter(|volt| *volt > 0.0) {
+        print!(", {}", Volt(-volt));
+    }
     if let Some(ampere) = limits.ampere {
         print!(", {}", Ampere(ampere));
+    }
+    if let Some(ampere) = limits
+        .ampere_in
+        .filter(|_| limits.ampere_in != limits.ampere)
+    {
+        print!(", {} into +", Ampere(ampere));
     }
     if let Some(watt) = limits.watt {
         print!(", {}", Watt(watt));
     }
     println!();
-    if let Some(ratings) = &view.ratings {
+    // @relation(INS-031, scope=line)
+    if view.class == Class::FunctionGenerator {
+        match limits.load_ohm {
+            Some(ohm) => println!("  Load:     {}, all voltages are those with it", Ohm(ohm)),
+            None => println!("  Load:     not stated, all voltages are those without a load"),
+        }
+    }
+    let ratings = view.ratings.as_ref();
+    if let Some(ratings) = ratings.filter(|ratings| !ratings.is_unknown()) {
         println!("  Ratings:  {ratings}");
     }
     if let Some(watt) = view.total_watt {
@@ -1103,8 +1212,9 @@ fn print_limits(view: &InstrumentView) {
             Watt(watt)
         );
     }
-    if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
-        println!("  Note:     the output stays on if the connection is lost");
+    // @relation(SAF-015, SAF-026, scope=line)
+    for note in &view.notes {
+        println!("  Note:     {note}");
     }
 }
 
@@ -1135,6 +1245,9 @@ fn off_results(options: &Options, results: OffResults) -> Result<()> {
         }
         for name in &results.not_switchable {
             println!("{name}: NOT SWITCHABLE, the output may still be on");
+        }
+        for output in &results.not_disconnected {
+            println!("Note: the output of {} {}", output.name, output.detail);
         }
     });
     match results.outputs.iter().all(|output| output.off) {

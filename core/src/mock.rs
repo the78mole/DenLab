@@ -1,4 +1,5 @@
-//! Driver "simulated": a simulated power supply with an ohmic load at every output.
+//! Driver "simulated": a simulated power supply with an ohmic load at every output,
+//! or a function generator.
 //! [`crate::mock_scope`] is the one for an oscilloscope. An instrument with
 //! several functions has both in one driver.
 //!
@@ -17,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
+use crate::ratings::{above, WhenOff};
 use crate::setup::{address, Class, SimulatedOutput, SimulatedRatings};
+use crate::signal::{Shape, Signal};
 use crate::units::Ohm;
 
 /// Runs the driver for the class of the instrument.
@@ -29,6 +32,9 @@ pub fn main(mode: &str) -> ExitCode {
         Ok(config) if config.class == Some(Class::Oscilloscope) => {
             driver::oscilloscope::<mock_scope::Simulated>(mode)
         }
+        Ok(Config {
+            class: Some(class), ..
+        }) => driver::main_outputs::<Simulated>(class, mode),
         // It also says what is wrong with the configuration.
         _ => driver::main_outputs::<Simulated>(Class::PowerSupply, mode),
     }
@@ -43,10 +49,17 @@ pub struct Output {
     pub ovp_volt: Option<f64>,
     pub ocp_ampere: Option<f64>,
     pub opp_watt: Option<f64>,
+    /// Of a source measure unit, without the sign.
+    pub ovp_negative_volt: Option<f64>,
+    pub ocp_in_ampere: Option<f64>,
     pub tripped: Option<Trip>,
     pub controls_locked: bool,
     /// Somebody has coupled it with these outputs on the instrument (INS-021).
     pub coupled_with: Vec<String>,
+    /// Of a function generator. It was never set if it is missing.
+    pub signal: Option<Signal>,
+    /// One period of its own waveform.
+    pub samples: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -110,23 +123,43 @@ impl Output {
     }
 
     /// Voltage and current at the output with a load of `ohm`, and whether the
-    /// current is limited. Trips OVP, OCP and OPP.
-    fn measure(&mut self, ohm: Option<f64>) -> (f64, f64, bool) {
+    /// current is limited. Behind the load, there can be a source with the voltage
+    /// `source`. Trips OVP, OCP and OPP.
+    fn measure(&mut self, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
         if !self.output_on {
+            // What it measures then depends on the instrument.
             return (0.0, 0.0, false);
         }
-        let wanted = ohm.map_or(0.0, |ohm| self.set_volt / ohm);
+        let wanted = ohm.map_or(0.0, |ohm| (self.set_volt - source) / ohm);
         // A set voltage of 0 V at 0 Ohm would be NaN.
-        let limited = wanted > self.set_ampere;
+        let limited = wanted.abs() > self.set_ampere;
         let (volt, ampere) = match ohm {
-            Some(ohm) if limited => (self.set_ampere * ohm, self.set_ampere),
+            Some(ohm) if limited => {
+                let ampere = self.set_ampere.copysign(wanted);
+                (source + ampere * ohm, ampere)
+            }
             _ => (self.set_volt, if wanted.is_finite() { wanted } else { 0.0 }),
         };
-        if self.ovp_volt.is_some_and(|limit| volt > limit) {
+        let (ovp, ocp) = (
+            if volt < 0.0 {
+                self.ovp_negative_volt
+            } else {
+                self.ovp_volt
+            },
+            if ampere < 0.0 {
+                self.ocp_in_ampere
+            } else {
+                self.ocp_ampere
+            },
+        );
+        if ovp.is_some_and(|limit| volt.abs() > limit) {
             self.tripped = Some(Trip::Ovp);
-        } else if self.ocp_ampere.is_some_and(|limit| ampere > limit) {
+        } else if ocp.is_some_and(|limit| ampere.abs() > limit) {
             self.tripped = Some(Trip::Ocp);
-        } else if self.opp_watt.is_some_and(|limit| volt * ampere > limit) {
+        } else if self
+            .opp_watt
+            .is_some_and(|limit| (volt * ampere).abs() > limit)
+        {
             self.tripped = Some(Trip::Opp);
         } else {
             return (volt, ampere, limited);
@@ -136,12 +169,37 @@ impl Output {
     }
 }
 
+/// What a function generator is set to before anybody has used it. It has no
+/// voltage, so it is within every limit.
+const FIRST_SIGNAL: Signal = Signal {
+    shape: Shape::Sine,
+    hertz: 1000.0,
+    peak_volt: 0.0,
+    offset_volt: 0.0,
+    periods: None,
+    sample_count: 0,
+};
+
+impl Output {
+    /// Trips OVP if a signal is above the threshold.
+    fn trip(&mut self, signal: Signal) {
+        let is_above = |limit| signal.extreme().is_none_or(|volt| above(volt.abs(), limit));
+        if self.output_on && self.ovp_volt.is_some_and(is_above) {
+            self.output_on = false;
+            self.tripped = Some(Trip::Ovp);
+        }
+    }
+}
+
 /// An output with its file and its load.
 struct Channel {
     name: String,
+    class: Class,
     ratings: SimulatedRatings,
     path: PathBuf,
     load: Option<f64>,
+    /// Voltage of a source behind the load.
+    source: f64,
 }
 
 pub struct Simulated {
@@ -186,6 +244,9 @@ impl Channel {
             output.set_ampere = ratings.current.map_or(f64::MAX, |ampere| ampere.0);
         }
         output.output_on |= ratings.not_switchable;
+        if self.class == Class::FunctionGenerator {
+            output.signal.get_or_insert(FIRST_SIGNAL);
+        }
         Ok(output)
     }
 
@@ -208,10 +269,34 @@ impl Channel {
         output.store(&self.path).map_err(Failure::Lost)
     }
 
+    /// Voltage and current at an output that is switched off.
+    ///
+    /// @relation(SAF-026, scope=function)
+    fn measure_off(&self) -> (f64, f64, bool) {
+        match (when_off(&self.ratings), self.load) {
+            (WhenOff::ZeroVolt, Some(ohm)) if ohm > 0.0 => (0.0, 0.0 - self.source / ohm, false),
+            (WhenOff::ZeroVolt, _) | (_, None) => (0.0, 0.0, false),
+            _ => (self.source, 0.0, false),
+        }
+    }
+
     fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
         let mut output = self.load()?;
         let before = output.clone();
-        let (volt, ampere, limited) = output.measure(self.load);
+        let (volt, ampere, limited) = match output.signal {
+            Some(signal) => {
+                output.trip(signal);
+                (f64::NAN, f64::NAN, false)
+            }
+            None => {
+                // A protection may switch it off now.
+                let on = output.measure(self.load, self.source);
+                match output.output_on {
+                    true => on,
+                    false => self.measure_off(),
+                }
+            }
+        };
         if output != before {
             output.store(&self.path).map_err(Failure::Lost)?;
         }
@@ -226,7 +311,10 @@ impl Channel {
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
             Some(Trip::Opp) => pb::Protection::OverPower,
         };
-        let (set_volt, set_ampere) = self.set_values(&output);
+        let (set_volt, set_ampere) = match output.signal {
+            Some(_) => (f64::NAN, f64::NAN),
+            None => self.set_values(&output),
+        };
         let measured = |value| match self.ratings.not_measured {
             true => f64::NAN,
             false => value,
@@ -242,6 +330,7 @@ impl Channel {
             controls_locked: output.controls_locked,
             output: self.name.clone(),
             coupled_with: output.coupled_with,
+            signal: output.signal.map(Into::into),
         })
     }
 }
@@ -264,8 +353,12 @@ fn simulated(config: &Config) -> Vec<(String, SimulatedOutput)> {
                 }));
             }
             if outputs.is_empty() {
-                let (load, ratings) = (function.load, function.ratings.clone());
-                outputs.insert(String::new(), SimulatedOutput { load, ratings });
+                let output = SimulatedOutput {
+                    load: function.load,
+                    source: function.source,
+                    ratings: function.ratings.clone(),
+                };
+                outputs.insert(String::new(), output);
             }
             let outputs = outputs.into_iter();
             outputs.map(move |(output, simulated)| (address(&[name, &output]), simulated))
@@ -281,16 +374,64 @@ fn simulated(config: &Config) -> Vec<(String, SimulatedOutput)> {
             .map(|name| (name.clone(), SimulatedOutput::default()))
             .collect();
     }
-    let (load, ratings) = (simulation.load, simulation.ratings.clone());
-    vec![(String::new(), SimulatedOutput { load, ratings })]
+    let output = SimulatedOutput {
+        load: simulation.load,
+        source: simulation.source,
+        ratings: simulation.ratings.clone(),
+    };
+    vec![(String::new(), output)]
+}
+
+/// Class of the function that an output belongs to.
+fn class_of(config: &Config, output: &str) -> Class {
+    let functions = Simulated::functions(config);
+    let name = output.split_once('.').map_or(output, |(name, _)| name);
+    let function = functions.iter().find(|function| function.name == name);
+    let class = function.map(|function| function.class).or(config.class);
+    class.unwrap_or(Class::PowerSupply)
+}
+
+/// Impedance of the output of most function generators.
+const OUTPUT_OHM: f64 = 50.0;
+
+/// A function generator always states its ratings, because a load in the setup
+/// needs the impedance.
+///
+/// @relation(INS-019, INS-031, scope=function)
+fn signal_ratings(ratings: &SimulatedRatings) -> pb::Ratings {
+    let shapes = [
+        pb::Shape::Sine,
+        pb::Shape::Square,
+        pb::Shape::Triangle,
+        pb::Shape::Ramp,
+        pb::Shape::Samples,
+    ];
+    pb::Ratings {
+        unswitchable: ratings.not_switchable,
+        switched_with: ratings.switched_with.clone(),
+        signals: Some(pb::SignalRatings {
+            shapes: shapes.map(Into::into).to_vec(),
+            max_hertz: ratings.frequency.map(|frequency| frequency.0),
+            max_volt: ratings.voltage.map(|volt| volt.0),
+            output_ohm: Some(ratings.output_impedance.map_or(OUTPUT_OHM, |ohm| ohm.0)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn when_off(ratings: &SimulatedRatings) -> WhenOff {
+    ratings.when_off.unwrap_or(WhenOff::Disconnected)
 }
 
 fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
     pb::Ratings {
-        min_volt: Some(0.0),
+        min_volt: Some(ratings.negative_voltage.map_or(0.0, |v| -v.0)),
         max_volt: ratings.voltage.map(|v| v.0),
         max_ampere: ratings.current.map(|a| a.0),
         max_watt: ratings.power.map(|w| w.0),
+        max_ampere_in: ratings.current_in.map(|a| a.0),
+        max_watt_in: ratings.power_in.map(|w| w.0),
         limits_power: false,
         volts: ratings.voltages.iter().map(|v| v.0).collect(),
         fixed_volt: ratings.fixed_voltage,
@@ -301,6 +442,10 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         has_opp: !ratings.without_thresholds,
         unswitchable: ratings.not_switchable,
         switched_with: ratings.switched_with.clone(),
+        signals: None,
+        when_off: pb::WhenOff::from(when_off(ratings)) as i32,
+        no_external_voltage: ratings.no_external_voltage,
+        unmeasured_when_off: false,
     }
 }
 
@@ -315,8 +460,20 @@ impl PowerSupplies for Simulated {
         let outputs = simulated(config).into_iter();
         outputs
             .map(|(name, output)| pb::Output {
+                ratings: match class_of(config, &name) {
+                    Class::FunctionGenerator => {
+                        Some(signal_ratings(&output.ratings.unwrap_or_default()))
+                    }
+                    // It still says what a simulated output always does.
+                    _ => Some(output.ratings.as_ref().map_or_else(
+                        || pb::Ratings {
+                            min_volt: None,
+                            ..ratings(&SimulatedRatings::default())
+                        },
+                        ratings,
+                    )),
+                },
                 name,
-                ratings: output.ratings.as_ref().map(ratings),
             })
             .collect()
     }
@@ -346,8 +503,10 @@ impl PowerSupplies for Simulated {
                 .map(|(name, output)| {
                     let address = address(&[&config.name, &name]);
                     Channel {
+                        class: class_of(config, &name),
                         path: file(&config.state_dir, &address),
                         load: output.load.map(|Ohm(load)| load),
+                        source: output.source.map_or(0.0, |volt| volt.0),
                         ratings: output.ratings.unwrap_or_default(),
                         name,
                     }
@@ -356,7 +515,7 @@ impl PowerSupplies for Simulated {
             fault: fault(&config.state_dir, &config.name),
             capture: None,
         };
-        let info = || info(!Self::functions(config).is_empty());
+        let info = || info(config);
         // The switch-off function opens a connection of its own, which works
         // although the driver hangs or has crashed.
         let fault = std::fs::read_to_string(&simulated.fault).unwrap_or_default();
@@ -392,6 +551,24 @@ impl PowerSupplies for Simulated {
         })
     }
 
+    fn generate(
+        &mut self,
+        output: &str,
+        signal: &pb::Signal,
+        samples: &[f32],
+    ) -> Result<(), Failure> {
+        if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
+            return Ok(());
+        }
+        if self.channel(output)?.class != Class::FunctionGenerator {
+            return Err(Failure::Refused("the output has no signals".into()));
+        }
+        self.change(output, |output| {
+            output.signal = Some(signal.into());
+            output.samples = samples.to_vec();
+        })
+    }
+
     fn set_protection(
         &mut self,
         output: &str,
@@ -405,6 +582,19 @@ impl PowerSupplies for Simulated {
             output.ovp_volt = volt.or(output.ovp_volt);
             output.ocp_ampere = ampere.or(output.ocp_ampere);
             output.opp_watt = watt.or(output.opp_watt);
+        })
+    }
+
+    fn set_negative_protection(
+        &mut self,
+        output: &str,
+        volt: f64,
+        ampere: Option<f64>,
+    ) -> Result<(), Failure> {
+        let without = self.channel(output)?.ratings.without_thresholds;
+        self.change(output, |output| {
+            output.ovp_negative_volt = Some(volt);
+            output.ocp_in_ampere = ampere.filter(|_| !without).or(output.ocp_in_ampere);
         })
     }
 
@@ -489,10 +679,12 @@ impl Combined for Simulated {
     }
 }
 
-fn info(combined: bool) -> pb::Connected {
-    let model = match combined {
-        true => "Simulated combined instrument",
-        false => "Simulated power supply",
+fn info(config: &Config) -> pb::Connected {
+    let model = match config.class {
+        _ if !Simulated::functions(config).is_empty() => "Simulated combined instrument",
+        Some(Class::FunctionGenerator) => "Simulated function generator",
+        Some(Class::SourceMeasureUnit) => "Simulated source measure unit",
+        _ => "Simulated power supply",
     };
     pb::Connected {
         manufacturer: "DenLab".into(),
@@ -518,18 +710,34 @@ mod tests {
 
     #[test]
     fn load_determines_the_current() {
-        assert_eq!(on(5.0, 1.0).measure(Some(10.0)), (5.0, 0.5, false));
-        assert_eq!(on(5.0, 0.1).measure(Some(10.0)), (1.0, 0.1, true));
-        assert_eq!(on(5.0, 1.0).measure(None), (5.0, 0.0, false));
-        assert_eq!(on(0.0, 1.0).measure(Some(0.0)), (0.0, 0.0, false));
-        assert_eq!(Output::default().measure(Some(10.0)), (0.0, 0.0, false));
+        assert_eq!(on(5.0, 1.0).measure(Some(10.0), 0.0), (5.0, 0.5, false));
+        assert_eq!(on(5.0, 0.1).measure(Some(10.0), 0.0), (1.0, 0.1, true));
+        assert_eq!(on(5.0, 1.0).measure(None, 0.0), (5.0, 0.0, false));
+        assert_eq!(on(0.0, 1.0).measure(Some(0.0), 0.0), (0.0, 0.0, false));
+        assert_eq!(
+            Output::default().measure(Some(10.0), 0.0),
+            (0.0, 0.0, false)
+        );
+    }
+
+    /// @relation(INS-022, scope=function)
+    #[test]
+    fn source_measure_unit_absorbs_the_power_of_a_source() {
+        // A battery with 12 V and 1 Ohm.
+        assert_eq!(on(11.0, 2.0).measure(Some(1.0), 12.0), (11.0, -1.0, false));
+        assert_eq!(on(5.0, 2.0).measure(Some(1.0), 12.0), (10.0, -2.0, true));
+        assert_eq!(on(-5.0, 1.0).measure(Some(10.0), 0.0), (-5.0, -0.5, false));
+        let mut output = on(-5.0, 1.0);
+        output.ovp_negative_volt = Some(0.0);
+        assert_eq!(output.measure(None, 0.0), (0.0, 0.0, false));
+        assert_eq!(output.tripped, Some(Trip::Ovp));
     }
 
     #[test]
     fn protection_switches_off() {
         let mut output = on(5.0, 1.0);
         output.ovp_volt = Some(4.0);
-        assert_eq!(output.measure(None), (0.0, 0.0, false));
+        assert_eq!(output.measure(None, 0.0), (0.0, 0.0, false));
         assert_eq!(output.tripped, Some(Trip::Ovp));
         assert!(!output.output_on);
     }

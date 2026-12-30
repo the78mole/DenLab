@@ -6,6 +6,7 @@ import {
   range,
   variantResult,
   VERDICTS,
+  waitResult,
   type Check,
   type TestRun,
 } from "./run";
@@ -54,6 +55,7 @@ export function TestStatus({ run }: { run: TestRun }) {
           <strong>{outcome(run)}</strong> {name}
           {running && `, step ${run.step} of ${run.steps}: ${run.step_name}`}
           {running && run.variant !== null && `, model ${run.variant}`}
+          {running && run.waiting && `, waiting for ${run.waiting}`}
         </p>
         {running ? (
           <button type="button" className="off" onClick={stop}>
@@ -90,6 +92,18 @@ export function TestStatus({ run }: { run: TestRun }) {
             </a>
           ))}
         </p>
+      )}
+      {run.waits.length > 0 && (
+        <ul aria-label="Wait points">
+          {run.waits.map((wait, i) => (
+            <li key={i} data-verdict={wait.verdict}>
+              Step {wait.step}, waiting at {brief(wait.at)} s for {wait.quantity} of{" "}
+              {wait.signal} {range(wait, wait.min, wait.max)}
+              {wait.hold !== null && ` for ${brief(wait.hold)} s`}:{" "}
+              <strong>{VERDICTS[wait.verdict]}</strong>, {waitResult(wait)}
+            </li>
+          ))}
+        </ul>
       )}
       {checks.length > 0 && (
         <div className="checks">
@@ -133,7 +147,7 @@ export function TestStatus({ run }: { run: TestRun }) {
       )}
       {run.variants.length > 0 && (
         <ul aria-label="Other models">
-          {run.variants.map(({ step, name, must, verdict, checks }) => (
+          {run.variants.map(({ step, name, must, verdict, checks, waits }) => (
             <li key={`${step} ${name}`} data-verdict={verdict}>
               Step {step} with the model {name}:{" "}
               <strong>{VERDICTS[verdict]}</strong>
@@ -142,6 +156,10 @@ export function TestStatus({ run }: { run: TestRun }) {
                   ? "a measurement is missing"
                   : variantResult(must, verdict)
               }`}
+              {waits.map(
+                (wait) =>
+                  `. Waiting at ${brief(wait.at)} s: ${waitResult(wait)}`,
+              )}
             </li>
           ))}
         </ul>

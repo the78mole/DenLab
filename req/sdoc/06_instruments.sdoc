@@ -663,7 +663,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e62798d458214f908b2c196fedafeba1
 UID: INS-031
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Function generators
 STATEMENT: >>>
@@ -769,6 +769,64 @@ Aussage: Der Nutzer muss lokales oder entferntes Messen der Spannung (vier Leitu
 Begründung: Eine Source-Measure-Unit wählt man wegen ihrer genauen Messungen. Diese hängen von den Einstellungen ab. Beim entfernten Messen mit offener Messleitung kann die Spannung am Prüfling zu hoch sein.
 
 Kommentar: [Claude] Vorschlag von Claude, von the78mole am 27.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+
+[REQUIREMENT]
+MID: 11b400edfbfb453084cb4cc9c408832d
+UID: INS-032
+STATUS: Agreed
+STAGE: Later
+TITLE: Chargers
+STATEMENT: >>>
+DenLab must have an instrument class ``Charger`` for instruments that charge and discharge batteries with programs of their own. The user must be able to choose the program, the chemistry, the number of cells and the current, as far as the instrument allows it, and to start and stop charging, discharging and storing. DenLab must show the voltage, the current, the charge that has flowed, the voltages of the cells if the instrument measures them, and why a program has ended. A running program must count as an output that is switched on, and stopping it as switching off. All requirements for switching off and for protection must apply to it. If an instrument can also work as a power supply, the setup must name exactly one class for its output. Directly before every start, whichever class the setup names, the driver must set the program or mode, the chemistry, the number of cells and the currents itself, as far as they matter for it, and read them back. If the instrument does not report one of them or reports a different one, DenLab must refuse to start.
+<<<
+RATIONALE: >>>
+The programs of a charger control the voltage and the current themselves, which does not fit an output with set values. With the iCharger X12, the same command starts charging or the power supply, depending on the selected program. Balancing is left to the instrument.
+<<<
+COMMENT: >>>
+[Claude] Wish of the78mole of 27.12.2026 (iCharger chargers as instruments with two quadrants), details proposed by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Ladegeräte
+
+Aussage: DenLab muss eine Geräteklasse ``Charger`` für Geräte haben, die Akkus mit eigenen Programmen laden und entladen. Der Nutzer muss Programm, Zellchemie, Zellenzahl und Strom wählen können, soweit das Gerät es erlaubt, und das Laden, Entladen und Lagern starten und stoppen können. DenLab muss die Spannung, den Strom, die geflossene Ladung, die Zellspannungen, wenn das Gerät sie misst, und den Grund für das Ende eines Programms zeigen. Ein laufendes Programm muss als eingeschalteter Ausgang zählen und das Stoppen als Ausschalten. Alle Anforderungen zum Ausschalten und zum Schutz müssen dafür gelten. Kann ein Gerät auch als Netzteil arbeiten, muss der Aufbau für seinen Ausgang genau eine Klasse nennen. Direkt vor jedem Start, egal welche Klasse der Aufbau nennt, muss der Treiber Programm oder Betriebsart, Zellchemie, Zellenzahl und Ströme, soweit sie dafür wichtig sind, selbst einstellen und zurücklesen. Meldet das Gerät eines davon nicht oder anders, muss DenLab den Start ablehnen.
+
+Begründung: Die Programme eines Ladegeräts regeln Spannung und Strom selbst, was nicht zu einem Ausgang mit Sollwerten passt. Beim iCharger X12 startet derselbe Befehl je nach gewähltem Programm das Laden oder das Netzteil. Das Balancieren bleibt dem Gerät überlassen.
+
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (iCharger-Ladegeräte als Zweiquadranten-Geräte), Einzelheiten von Claude vorgeschlagen, von the78mole am 30.12.2026 bestätigt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-002
+- TYPE: Parent
+  VALUE: UR-012
+
+[REQUIREMENT]
+MID: c739a5e674814faa8538a8387d0cde43
+UID: INS-033
+STATUS: Agreed
+STAGE: Later
+TITLE: Values that cannot change while the output is on
+STATEMENT: >>>
+The driver must state for every output which set values can only change while the output is switched off. DenLab must reject a change of such a value while the output is on, and must not switch the output off for it by itself. DenLab must reject a test that needs such a change before anything is switched on, and must name the step. It must also report it while the test is edited.
+<<<
+RATIONALE: >>>
+Some instruments take over new values only at the next start, for example the iCharger X12. A test that expects a ramp would otherwise measure something else than it states.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
+<<<
+COMMENT: >>>
+[DE] Werte, die sich bei eingeschaltetem Ausgang nicht ändern lassen
+
+Aussage: Der Treiber muss für jeden Ausgang angeben, welche Sollwerte sich nur bei ausgeschaltetem Ausgang ändern lassen. DenLab muss die Änderung eines solchen Wertes bei eingeschaltetem Ausgang ablehnen und darf den Ausgang dafür nicht selbst ausschalten. DenLab muss einen Test, der eine solche Änderung braucht, ablehnen, bevor etwas eingeschaltet wird, und muss den Schritt nennen. Es muss dies auch beim Bearbeiten des Tests melden.
+
+Begründung: Manche Geräte übernehmen neue Werte erst beim nächsten Start, zum Beispiel der iCharger X12. Ein Test, der eine Rampe erwartet, würde sonst etwas anderes messen, als er angibt.
+
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

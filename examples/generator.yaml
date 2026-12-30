@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../schema/setup.schema.json
+#
+# A simulated function generator, power supply and oscilloscope that test an
+# amplifier. Nothing has to be connected.
+instruments:
+  generator:
+    class: FunctionGenerator
+    driver: simulated
+    # The highest and the lowest value of every signal.
+    limits: {voltage: 5 V}
+    # The input of the amplifier. All voltages of the generator are those with this
+    # load. Without this line, they are those at an open output.
+    load: 50 Ohm
+    simulation:
+      ratings: {voltage: 20 V, frequency: 25 MHz, output_impedance: 50 Ohm}
+  supply:
+    class: PowerSupply
+    driver: simulated
+    limits: {voltage: 12 V, current: 1 A}
+    simulation: {load: 100 Ohm}
+  scope:
+    class: Oscilloscope
+    driver: simulated
+dut:
+  name: Amplifier
+connections:
+  input: [generator.OUT, scope.CH1, dut.IN]
+  vin: [supply.+, dut.VCC]
+  output: [scope.CH2, dut.OUT]
+  ground: [generator.GND, supply.-, scope.GND, dut.GND]

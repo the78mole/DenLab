@@ -29,6 +29,7 @@ denlab stop
 | `denlab status [NAME]` | shows the state of all instruments or of one |
 | `denlab measure NAME` | measures voltage and current now |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
+| `denlab generate NAME --frequency "1 kHz" --amplitude "2 V"` | sets the signal of a [function generator](#function-generator) |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
 | `denlab all-off` | switches off all outputs of all instruments in the setup |
 | `denlab capture NAME --channel 1 --time "500 us"` | [captures signals](#oscilloscope) with an oscilloscope |
@@ -62,8 +63,8 @@ such as `combo.scope` or `combo.supply.ch1`.
 
 While the service is running, it offers the web UI at <http://localhost:7370>
 on this computer. **Test bench** shows the device under test, the instruments
-and their connections with live values: power supplies on the left, oscilloscopes
-on the right. The instruments can be operated there, a
+and their connections with live values: power supplies and function generators on
+the left, oscilloscopes on the right. The instruments can be operated there, a
 double click opens all settings. **Panels** shows a panel for every instrument:
 
 ![Test bench in the web UI with two simulated power supplies and the device under test](images/test-bench.png)
@@ -104,6 +105,12 @@ makes one of a recording. A test opens as a test bench with a timeline:
   a fault, and state whether the step must pass or fail with it.
 
   ![Expected values and the model of the device under test in the editor](images/expected-values.png)
+
+- **Add wait point** is there too. The step waits at the selected time until a
+  measured value is within its limits. The timeline shows wait points as yellow
+  bars.
+
+  ![Wait point in the editor](images/wait-point.png)
 
 - DenLab checks the test against the setup and its limits after every change and
   says why it cannot run. The drivers also check whether
@@ -146,6 +153,39 @@ A capture changes no output and is also possible while a test is running. It is
 not part of a [recording](#recordings) yet, and the web UI only shows whether the
 oscilloscope is connected.
 
+## Function generator
+
+An instrument of the class `FunctionGenerator` generates waveforms:
+
+```sh
+denlab generate generator --shape square --frequency "1 kHz" --amplitude "2 V" --offset "500 mV"
+denlab on generator
+```
+
+- `--shape` is `sine`, `square`, `triangle` or `ramp`, and `sine` if not stated.
+- `--amplitude` is the **peak value**: this signal goes from -1.5 V to 2.5 V.
+- `--samples FILE` generates an own waveform instead of a shape. The file has one
+  number between -1 and 1 per line for one period, up to 100,000 of them. The
+  amplitude scales them.
+- `--periods 5` generates five periods after switching on. The output then stays
+  on. Without it, the signal is continuous.
+- Every command sets the whole signal, also while the output is on. What is not
+  stated has its default value, not the last one.
+- The driver rejects values that are outside of the range of the instrument.
+
+**All voltages are those without a load**, unless the [setup](#function-generator-in-the-setup)
+states the load. Many generators show the voltage with a load of 50 Ohm instead:
+without this load, it is twice as high.
+
+![Test bench with a function generator, a power supply, an amplifier and an oscilloscope](images/function-generator.png)
+
+The panel in the web UI has all settings, also the file with an own waveform. The
+test bench shows frequency and amplitude. DenLab shows the signal that is set on
+the instrument. It does not measure it.
+
+A [recording](#recordings) contains the signal. [Tests](#test-file) cannot use a
+function generator yet.
+
 ## Recordings
 
 ```sh
@@ -163,7 +203,8 @@ outputs and then ends the recording.
 
 - **CSV** is a table of the measurements: time in UTC, seconds since the start,
   instrument, whether the output is on, measured values and set values with the
-  unit in the name of the column, CV or CC, and a protection that has tripped.
+  unit in the name of the column, CV or CC, and a protection that has tripped. For a function generator, it has
+  the signal instead of voltage and current.
 - **JSON** also contains the events, such as `set`, `on`, `off` or
   `disconnected`, with time, set values and the `result`: `ok`, `failed` with
   the reason, or `unknown` if the recording ended first. The units are in `units`, and the setup file and the
@@ -238,8 +279,8 @@ connections:        # nets by name, each joins two or more terminals
   ground: [supply.-, dut.GND]
 ```
 
-A power supply has the terminals `+` and `-`, an oscilloscope `CH1` to `CH4` and
-`GND`. The test bench does not draw an oscilloscope yet. The names of the terminals of the
+A power supply has the terminals `+` and `-`, a function generator `OUT` and `GND`,
+an oscilloscope `CH1` to `CH4` and `GND`. The names of the terminals of the
 test adapter and of the device under test are free. The test adapter only passes
 signals on: its terminals in a net are joined. A terminal belongs to one net
 only.
@@ -308,6 +349,14 @@ the setup is loaded. Provide a switch in hardware for it. In the simulation, it
 is `not_switchable: true` in the ratings.
 
 ![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
+
+Some outputs are not disconnected while they are off, but hold 0 V, for example. A
+connected battery is then short-circuited. `denlab status`, the web UI and `denlab
+all-off` (`not_disconnected` in JSON) show this, also if the driver does not know it.
+In the simulation, it is `when_off: zero_volt` in the ratings. Otherwise, a simulated output that is off
+measures the voltage of its `source`. With
+`no_external_voltage: true`, DenLab does not switch on an output that already measures
+a voltage from outside.
 
 Some instruments can only switch several outputs together. DenLab shows which ones
 these are, and `on` and `off` for one of them apply to all. It only switches them
@@ -411,6 +460,75 @@ instruments:
     driver: simulated   # or a command, see drivers/hantek-6254bc
 ```
 
+#### Function generator in the setup
+
+```yaml
+instruments:
+  generator:
+    class: FunctionGenerator
+    driver: simulated
+    limits: {voltage: 5 V}  # 42 V if not stated
+    load: 50 Ohm            # what is connected, if it is known
+    simulation:             # only for the driver "simulated"
+      ratings: {voltage: 20 V, frequency: 25 MHz, output_impedance: 50 Ohm}
+```
+
+- The voltage limit applies to **the highest and the lowest value of the signal**,
+  so to offset and amplitude together: with 5 V, an amplitude of 3 V is possible
+  with an offset of up to 2 V. For an own waveform, the amplitude counts too, even
+  if its samples do not reach it.
+- There are no limits for current and power, because DenLab can neither set nor
+  measure them on a generator.
+- With `load`, all voltages of this output are those with this load, also the limit.
+  DenLab converts them with the output impedance that the driver states. If the
+  load is missing in reality, the voltage is higher than the limit, with 50 Ohm
+  twice as high. So state it only if it is always connected.
+- A generator can have [several outputs](#several-outputs) and can be
+  [one of several functions](#several-functions) of an instrument. The names of the
+  terminals are then for example `combo.generator.OUT`.
+
+The simulated oscilloscope does not see the signal of the simulated generator yet.
+[`examples/generator.yaml`](../examples/generator.yaml) is a setup to try.
+
+#### Source measure unit in the setup
+
+A source measure unit (SMU) is a power supply whose outputs can also have a negative
+voltage, absorb power or both. Its class is `SourceMeasureUnit`. It works like a
+power supply everywhere, also in the web UI and in a test, and has more limits:
+
+```yaml
+instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits:
+      voltage: 15 V
+      negative_voltage: 5 V  # allows down to -5 V; no negative voltage if not stated
+      current: 2 A           # out of +
+      current_in: 1 A        # into +, the same as current if not stated
+      power: 20 W            # for delivering and for absorbing
+    simulation:
+      load: 1 Ohm            # internal resistance of the source
+      source: 12 V           # for example a battery
+      ratings: {voltage: 20 V, negative_voltage: 20 V, current: 3 A, current_in: 3 A, power_in: 12 W}
+```
+
+- `denlab set smu --voltage "-5 V"` sets a negative voltage. In a test, voltages
+  cannot be negative yet.
+- A measured current is negative if it flows into `+`. `denlab status` and the web UI
+  show whether the output delivers or absorbs power.
+- The set current is the highest one in both directions. DenLab cannot set
+  the two directions separately yet, so a set current must be within both limits.
+- While the output absorbs power, the source determines the voltage, which can be
+  higher than the set one. If the instrument has no OPP, DenLab therefore checks the
+  power limit with the voltage limit. State a voltage limit that fits your source.
+- When switching on, the driver sets OVP and OCP for both signs, as far as the
+  instrument has them.
+
+![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
+
+[`examples/smu.yaml`](../examples/smu.yaml) is a setup to try.
+
 #### Real instruments
 
 A driver for a real instrument is a command, for example
@@ -470,9 +588,13 @@ steps:
   is. With `transition: linear`, voltage and current limit change evenly from
   the last event that states them. In the example, the voltage rises from 12 V at
   10 s to 24 V at 20 s.
+- **Wait points** (`wait_until`): the step waits until a measured value is within
+  its range, for example until the supply voltage has been reached. See
+  [Waiting for a value](#waiting-for-a-value).
 - **Expected values:** every measurement between `from` and `to` must be within
   `min` and `max`, and there must be at least one. The voltage is that at the
-  instrument. Leave time for the values to settle after a change.
+  instrument. Leave time for the values to settle after a change. If a source
+  measure unit measures a negative value, `max` applies to its absolute value.
 - **Model:** says how the device under test behaves in a simulation, so far as a
   resistor (`load`). `model: {}` means that nothing is connected. Without a model,
   a simulation is a dry run: DenLab measures, but does not evaluate the expected
@@ -497,10 +619,40 @@ because only you can say which values are expected. What is missing is a comment
 at the beginning of the file, such as a rejected set value or a protection that
 has tripped. JSON has no comments, there it is only shown.
 
+### Waiting for a value
+
+Often, only the order matters: switch on, wait until the voltage has been
+reached, then go on. A wait point does that:
+
+```yaml
+    wait_until:
+      - {at: 5 s, signal: input, voltage: {min: 11.5 V}, for: 200 ms, timeout: 10 s}
+```
+
+- `voltage` or `current` states the range, with `min`, `max` or both. With `for`,
+  all measurements must be within it for that time, and at least two of them.
+  Without it, one is enough. If the condition is already met, the step goes on
+  after the next measurement. As for expected values, `max` applies to the absolute
+  value.
+- **While the step waits, its time stands still** and the outputs keep their
+  values. Events at the same time as the wait point come first, all later ones
+  only after it. A linear ramp must not go across a wait point.
+- Expected values are also checked during the wait if the wait point is between
+  their `from` and `to`. Those that begin or end exactly at the wait point are
+  only checked after or before it.
+- `timeout` is the longest waiting time. If the condition is not met by then, the
+  step has failed, DenLab switches off, and the test is aborted. With one of the
+  `variants`, that counts as a fault that was found, and the test goes on.
+- Without a model, there is nothing to wait for in a simulation. DenLab skips the
+  wait point then and says so.
+- DenLab looks at the measurements for that, about 5 per second. It is not meant
+  for an exact start of two signals.
+
 ### Running a test
 
 `denlab test run` starts a test in the service and waits for its end. Ctrl+C
-stops it. The result says for every expected value what was measured, and whether
+stops it. The result says how long the test has waited at every wait point, and
+for every expected value what was measured, and whether
 that was a dry run, a simulation or a real instrument. The exit code is 0 if
 nothing was wrong, 7 if a measured value was not as expected, and 5 if the test
 was aborted. The outputs of the test must be off at the beginning.
@@ -563,6 +715,7 @@ and watts.
 | `GET /api/v1/instruments/NAME` | one instrument or one output such as `supply.ch1`; a list for an instrument or a function with several outputs, also for `/read`, `/off` and `/release` |
 | `POST /api/v1/instruments/NAME/read` | measure now |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, one or both |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, the last two are optional. For an own waveform `"shape": "samples"` and `"samples": [0, 1, 0, -1]`. With the last seen signal in `based_on`, nothing is set if it has changed since |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | like the commands |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` also with `falling` and `timeout_second` |
 | `GET /api/v1/recordings` | all recordings and the one that is running |

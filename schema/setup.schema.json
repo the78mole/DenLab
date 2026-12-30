@@ -98,9 +98,19 @@
           ]
         },
         {
+          "description": "A power supply whose outputs can also have a negative voltage, absorb\npower or both. It can do everything that a `PowerSupply` can.",
+          "type": "string",
+          "const": "SourceMeasureUnit"
+        },
+        {
           "description": "It only measures. The user operates it with `denlab capture`.",
           "type": "string",
           "const": "Oscilloscope"
+        },
+        {
+          "description": "It generates signals, also those of an own waveform. The user sets them\nwith `denlab generate`.",
+          "type": "string",
+          "const": "FunctionGenerator"
         }
       ]
     },
@@ -186,6 +196,10 @@
           "description": "The service rejects every set value above a limit. For a function with\nseveral outputs, every output has its own limits instead.",
           "$ref": "#/$defs/Limits"
         },
+        "load": {
+          "description": "Only for a function generator: the load that is always connected, such as\n\"50 Ohm\". All voltages are then those with this load. Otherwise, they are\nthose without a load, which are twice as high for 50 Ohm.",
+          "$ref": "#/$defs/Ohm"
+        },
         "outputs": {
           "description": "The outputs that are used, as for an instrument.",
           "type": "object",
@@ -202,6 +216,11 @@
       "required": [
         "class"
       ]
+    },
+    "Hertz": {
+      "description": "Value with the unit Hz, such as \"1 kHz\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumkM]?Hz\\s*$"
     },
     "Instrument": {
       "type": "object",
@@ -231,6 +250,10 @@
         "limits": {
           "description": "The service rejects every set value above a limit. For an instrument\nwith several outputs, every output has its own limits instead.",
           "$ref": "#/$defs/Limits"
+        },
+        "load": {
+          "description": "Only for a function generator: the load that is always connected, such as\n\"50 Ohm\". All voltages are then those with this load. Otherwise, they are\nthose without a load, which are twice as high for 50 Ohm.",
+          "$ref": "#/$defs/Ohm"
         },
         "outputs": {
           "description": "The outputs that are used, by the name that the driver gives them. Only\nfor an instrument with several outputs. DenLab does not set or switch on\nan output that is missing here.",
@@ -271,15 +294,23 @@
       "type": "object",
       "properties": {
         "current": {
+          "description": "For a source measure unit, it applies to both directions.",
           "$ref": "#/$defs/Ampere"
+        },
+        "current_in": {
+          "description": "Limit for the current that flows into `+` of a source measure unit, instead\nof `current`.",
+          "$ref": "#/$defs/Ampere"
+        },
+        "negative_voltage": {
+          "description": "Limit for negative voltages of a source measure unit, without the sign:\n5 V allows down to -5 V. If not stated, no negative voltage is allowed.",
+          "$ref": "#/$defs/Volt"
         },
         "power": {
           "$ref": "#/$defs/Watt"
         },
         "voltage": {
-          "description": "60 V if not stated.",
-          "$ref": "#/$defs/Volt",
-          "default": "60 V"
+          "description": "60 V if not stated, or 42 V for a function generator. For the latter, it\napplies to the highest and to the lowest value of the signal.",
+          "$ref": "#/$defs/Volt"
         }
       },
       "additionalProperties": false
@@ -296,9 +327,11 @@
         "limits": {
           "description": "The service rejects every set value above a limit.",
           "$ref": "#/$defs/Limits",
-          "default": {
-            "voltage": "60 V"
-          }
+          "default": {}
+        },
+        "load": {
+          "description": "Only for a function generator: the load that is always connected, such as\n\"50 Ohm\". All voltages are then those with this load. Otherwise, they are\nthose without a load, which are twice as high for 50 Ohm.",
+          "$ref": "#/$defs/Ohm"
         }
       },
       "additionalProperties": false
@@ -328,6 +361,10 @@
         "ratings": {
           "description": "Ratings of the output. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
         }
       },
       "additionalProperties": false,
@@ -346,6 +383,10 @@
         "ratings": {
           "description": "Ratings of the output. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
         }
       },
       "additionalProperties": false
@@ -357,6 +398,9 @@
         "current": {
           "$ref": "#/$defs/Ampere"
         },
+        "current_in": {
+          "$ref": "#/$defs/Ampere"
+        },
         "fixed_current": {
           "description": "The current cannot be set by DenLab. It is limited to `current`.",
           "type": "boolean",
@@ -364,6 +408,19 @@
         },
         "fixed_voltage": {
           "description": "The voltage cannot be set by DenLab.",
+          "type": "boolean",
+          "default": false
+        },
+        "frequency": {
+          "description": "Highest frequency of a function generator.",
+          "$ref": "#/$defs/Hertz"
+        },
+        "negative_voltage": {
+          "description": "Of a source measure unit: highest negative voltage without the sign, highest\ncurrent into `+` and highest power that it can absorb.",
+          "$ref": "#/$defs/Volt"
+        },
+        "no_external_voltage": {
+          "description": "The output must not be switched on while a voltage from outside is applied\nto it.",
           "type": "boolean",
           "default": false
         },
@@ -377,7 +434,14 @@
           "type": "boolean",
           "default": false
         },
+        "output_impedance": {
+          "description": "Impedance of the output of a function generator. 50 Ohm if not stated.",
+          "$ref": "#/$defs/Ohm"
+        },
         "power": {
+          "$ref": "#/$defs/Watt"
+        },
+        "power_in": {
           "$ref": "#/$defs/Watt"
         },
         "switched_with": {
@@ -396,6 +460,10 @@
           "items": {
             "$ref": "#/$defs/Volt"
           }
+        },
+        "when_off": {
+          "description": "What the output does while it is switched off. Disconnected if not stated.",
+          "$ref": "#/$defs/WhenOff"
         },
         "without_thresholds": {
           "description": "The instrument has no thresholds for OCP and OPP.",
@@ -448,6 +516,10 @@
           "description": "Ratings of the instrument. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
         },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
+        },
         "total_power": {
           "description": "Highest power of all outputs together. Unknown if not stated.",
           "$ref": "#/$defs/Watt"
@@ -476,6 +548,24 @@
       "description": "Value with the unit W, such as \"5 W\"",
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?W\\s*$"
+    },
+    "WhenOff": {
+      "description": "What an output does while it is switched off.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "disconnected",
+            "other"
+          ]
+        },
+        {
+          "description": "It holds 0 V, which short-circuits a connected battery.",
+          "type": "string",
+          "const": "zero_volt"
+        }
+      ]
     }
   }
 }

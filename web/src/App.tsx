@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 
+import { AnyPanel } from "./AnyPanel";
 import { Bench } from "./Bench";
 import { Tests, useEditor } from "./Editor";
-import { Panel } from "./Panel";
 import { Recorder, Recordings } from "./Recordings";
-import { ScopePanel } from "./ScopePanel";
 import {
   isSupply,
   post,
@@ -13,6 +12,7 @@ import {
   useSetup,
   type OffResults,
 } from "./service";
+import { SignalDraftsContext, type SignalDrafts } from "./signal";
 import { DraftsContext, type Drafts } from "./supply";
 import { TestStatus } from "./TestRun";
 
@@ -36,6 +36,7 @@ export function App() {
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
+  const signalDrafts = useState<SignalDrafts>({});
   const editor = useEditor();
   const [chosen, setChosen] = useState<View | null>(null);
   // The panels are easier to use on a small screen.
@@ -47,6 +48,7 @@ export function App() {
     view === "bench" || (view === "tests" && !!setup && editor.open !== null);
   return (
     <DraftsContext value={drafts}>
+    <SignalDraftsContext value={signalDrafts}>
       <header className="top">
         <h1>DenLab</h1>
         {service && (
@@ -105,15 +107,12 @@ export function App() {
             started={() => setChosen("bench")}
           />
         ) : (
-          instruments.map((instrument) =>
-            isSupply(instrument) ? (
-              <Panel key={instrument.name} instrument={instrument} />
-            ) : (
-              <ScopePanel key={instrument.name} instrument={instrument} />
-            ),
-          )
+          instruments.map((instrument) => (
+            <AnyPanel key={instrument.name} instrument={instrument} />
+          ))
         )}
       </main>
+    </SignalDraftsContext>
     </DraftsContext>
   );
 }
@@ -128,15 +127,17 @@ function AllOff({ someOn }: { someOn: boolean }) {
   useEffect(() => {
     if (someOn) setMessage((now) => (now?.startsWith(DONE) || now?.startsWith(OTHERS) ? null : now));
   }, [someOn]);
+  // It would become wrong unnoticed, for example if the connection is lost. What the
+  // outputs do while they are off stays.
   useEffect(() => {
-    if (message !== DONE) return;
-    const timer = setTimeout(() => setMessage(null), 5000);
+    if (!message?.startsWith(DONE)) return;
+    const timer = setTimeout(() => setMessage(message.slice(DONE.length).trim() || null), 5000);
     return () => clearTimeout(timer);
   }, [message]);
   async function off() {
     setMessage(null);
     try {
-      const { outputs, not_switchable } = await post<OffResults>("all-off");
+      const { outputs, not_switchable, not_disconnected } = await post<OffResults>("all-off");
       const on = outputs.filter((output) => !output.off);
       const problems = [
         ...on.map(({ name, detail }) => `${name} may still be on: ${detail}`),
@@ -147,7 +148,9 @@ function AllOff({ someOn }: { someOn: boolean }) {
       if (on.length === 0 && problems.length > 0) {
         problems.unshift(OTHERS);
       }
-      setMessage(problems.length === 0 ? DONE : problems.join("\n"));
+      if (problems.length === 0) problems.push(DONE);
+      const connected = not_disconnected.map(({ name, detail }) => `${name} ${detail}.`);
+      setMessage([...problems, ...connected].join("\n"));
     } catch (reason) {
       const { message } = reason as Error;
       setMessage(`Outputs may still be on. ${message}`);

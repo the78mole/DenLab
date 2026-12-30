@@ -122,6 +122,23 @@ If an output cannot be switched remotely, state `unswitchable` in its ratings, i
 names. The driver then leaves this output out when it switches off, also in the
 function `switch-off`, and does not count it as an output that is still on.
 
+## Outputs that are switched off
+
+State in `when_off` of the ratings what an output of a power supply does while it is
+switched off: `WHEN_OFF_DISCONNECTED`, `WHEN_OFF_ZERO_VOLT` if it holds 0 V, which
+short-circuits a connected battery, or `WHEN_OFF_OTHER`. Unless it is disconnected,
+DenLab shows it, also after `denlab all-off`. If you do not know it, leave it out:
+DenLab then shows that the output may not be disconnected.
+
+If the instrument measures while the output is off, report these values. If the
+output must not be switched on while a voltage from outside is applied to it, state
+`no_external_voltage`. DenLab then refuses to switch on above 0.1 V, or if the
+voltage is missing. A capacitor that is still charged counts too. If the instrument
+does not measure the voltage at the terminals while the output is off, for example
+because its relay is open, state `unmeasured_when_off`. DenLab then only shows the
+restriction. An output that holds 0 V never sees such a voltage, so check the current
+in the driver.
+
 ## Outputs that only switch together
 
 If the instrument can only switch several outputs together, the ratings of each of
@@ -130,6 +147,52 @@ version 4 of the protocol. `SwitchOn` then contains the others in `together`: th
 driver sets the thresholds of all, compares the set values of all and then
 switches once. `SwitchOff` for one of them switches off all, and it also replaces
 a waiting `SwitchOn` that has this output in `together`.
+
+## Source measure units
+
+The class `SourceMeasureUnit` is for a power supply whose outputs can have a negative
+voltage, absorb power or both. All rules for a power supply apply. In addition:
+
+- A voltage is positive if `+` has the higher potential, a current if it flows out
+  of `+`. The driver converts the values if the instrument does it differently.
+- In the ratings, `min_volt` can be negative. `max_ampere_in` and `max_watt_in` are
+  the highest current into `+` and the highest power that it can absorb. The service
+  rejects a driver of another class that states one of them. The set current must
+  be within both ratings. `max_watt_in` is only shown so far.
+- State whether the instrument has OPP (`has_opp`). While an output absorbs power, a
+  source determines its voltage. Without OPP, the service therefore checks the power
+  with the voltage limit instead of the set voltage.
+- The set current has no sign and applies to both directions. If the instrument has
+  separate values for them, the driver sets both.
+- `SwitchOn` also contains `ovp_negative_volt`, without the sign, and `ocp_in_ampere`
+  for the current into `+`. The driver sets them as far as the instrument has them.
+  With 0 V, no negative voltage may appear.
+
+## Function generators
+
+The class `FunctionGenerator` gets the same requests as `PowerSupply`, with
+`Generate` instead of `Set`. The rules about switching off and the sign of life
+apply too. The driver
+
+- states what its outputs can do in `signals` of the ratings, at least the
+  impedance `output_ohm`. Without it, the setup cannot state a load.
+- **converts all voltages to those at the terminals without a load.** An instrument
+  that is set to a load of 50 Ohm generates twice the voltage that it shows.
+- answers every request with the signal that it has read from the instrument, also
+  while the output is off. It reports a signal that the protocol does not know, such
+  as noise, with `SHAPE_UNSPECIFIED`.
+- rounds a value to the nearest step of the instrument, and refuses one that is
+  outside of its range or a shape that it does not have.
+- chooses the order of its commands so that, while the output is on, **no value on
+  the way is outside of the old and the new signal**. For example, it lowers the
+  amplitude first and then raises the offset.
+- answers `Generate` within 1 second, also with many samples.
+- compares the signal with the one in `SwitchOn` before switching on. If the
+  instrument has a protection against a voltage that is too high, `ovp_volt` is the
+  highest value for both polarities.
+
+In Rust, the trait `PowerSupplies` has the method `generate` for this. The library for
+Python does not support this class yet.
 
 ## Several functions
 

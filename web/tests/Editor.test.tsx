@@ -11,7 +11,7 @@ const INSTRUMENT = {
   connection: "connected",
   error: null,
   info: { manufacturer: "", model: "Simulated", serial_number: "1", output_stays_on: false },
-  limits: { volt: 30, ampere: null, watt: null },
+  limits: { volt: 30, negative_volt: null, ampere: null, ampere_in: null, watt: null },
   ratings: null,
   state: {
     time: "2026-12-27T00:00:00Z",
@@ -26,6 +26,7 @@ const INSTRUMENT = {
     controls_locked: false,
   },
   warnings: [],
+  notes: [],
 };
 const TEST: Test = {
   name: "Board",
@@ -363,6 +364,46 @@ test("expected values and the model are entered apart from each other", async ()
   expect([step.expected!.length, step.model]).toEqual([1, {}]);
   await act(async () => fireEvent.click(screen.getByLabelText("This step has a model, for all signals")));
   expect((await saved()).steps[0]!.model).toBe(undefined);
+});
+
+/** @relation(TST-039, scope=function) */
+test("a wait point is added at the selected time and shown on the timeline", async () => {
+  await open();
+  await act(async () => {
+    fireEvent.doubleClick(screen.getByRole("article", { name: "supply" }));
+  });
+  await enter("Time", "5");
+  await click("Add wait point at 5 s");
+  expect(button("There is a wait point at 5 s").disabled).toBe(true);
+  await enter("At least", "11.5");
+  await enter("Must last", "200 ms");
+  await enter("Longest wait", "0");
+  const longest = screen.getByLabelText("Longest wait");
+  expect(longest.getAttribute("aria-invalid")).toBe("true");
+  await enter("Longest wait", "20");
+  screen.getByText("voltage of vin at least 11.5 V for 0.2 s, no longer than 20 s");
+  const point = { at: "5 s", signal: "vin", timeout: "20 s", for: "0.2 s" };
+  expect((await saved()).steps[0]!.wait_until).toEqual([{ ...point, voltage: { min: "11.5 V" } }]);
+
+  // Another one before it, for the current.
+  await enter("Time", "2");
+  await click("Add wait point at 2 s");
+  const measured = screen.getAllByLabelText("Measured")[0]!;
+  await act(async () => fireEvent.change(measured, { target: { value: "current" } }));
+  const most = screen.getAllByLabelText("At most")[0]!;
+  await act(async () => fireEvent.change(most, { target: { value: "50 mA" } }));
+  await act(async () => fireEvent.blur(most));
+  expect((await saved()).steps[0]!.wait_until).toEqual([
+    { at: "2 s", signal: "vin", timeout: "10 s", current: { max: "0.05 A" } },
+    { ...point, voltage: { min: "11.5 V" } },
+  ]);
+
+  await click("Next event");
+  await click("Next event");
+  expect(screen.getByLabelText<HTMLInputElement>("Time").value).toBe("5 s");
+  await click("Go to the wait point at 2 s");
+  await click("Delete wait point at 2 s");
+  expect((await saved()).steps[0]!.wait_until).toHaveLength(1);
 });
 
 test("problems are shown and changes can be undone", async () => {

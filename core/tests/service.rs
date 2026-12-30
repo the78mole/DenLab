@@ -900,6 +900,167 @@ fn test_compares_measurements_with_expected_values() {
     assert_eq!(view["state"]["ampere"], 1.0);
 }
 
+/// @relation(TST-008, TST-013, TST-039, TST-040, scope=function)
+#[test]
+fn test_waits_until_a_value_has_been_reached() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.directory.path().join("test.yaml");
+    let file = file.to_str().unwrap();
+    // The load is too much for the current limit, so there are only 2 V.
+    let limited = "model: {relay: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}";
+    let good = "model: {}";
+    let write = |timeout: &str, more: &str| {
+        let text = format!(
+            "name: Power-up\nsteps:\n- name: On\n  duration: 1 s\n  signals:\n    \
+             a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [\
+             {{at: 0 s, voltage: 5 V, current_limit: 200 mA, output: true}}, \
+             {{at: 600 ms, voltage: 3 V}}]}}\n    \
+             b: {{type: dc_supply, hi: dut.B, lo: dut.GND, events: [\
+             {{at: 0 s, voltage: 1 V, current_limit: 1 A, output: true}}]}}\n  \
+             wait_until: [{{at: 300 ms, signal: a, voltage: {{min: 4.9 V}}, for: 250 ms, \
+             timeout: {timeout}}}]\n  \
+             expected:\n  - {{signal: b, from: 200 ms, to: 400 ms, voltage: {{max: 1 V}}}}\n  \
+             - {{signal: a, from: 310 ms, to: 590 ms, voltage: {{min: 4.9 V}}}}\n  \
+             - {{signal: a, from: 750 ms, to: 1 s, voltage: {{min: 2.9 V, max: 3 V}}}}\n  {more}\n"
+        );
+        std::fs::write(file, text).unwrap();
+    };
+    let run = |code: i32, timeout: &str, more: &str| -> Value {
+        write(timeout, more);
+        let output = lab.run(&["--json", "test", "run", file]);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let now = || -> Value {
+        let answer = lab.get("/api/v1/test");
+        serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let waiting = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while now()["waiting"].is_null() {
+            assert!(Instant::now() < deadline, "the test does not wait");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // The load takes less after a while.
+    write("20 s", limited);
+    let test = lab.start_test(file);
+    waiting();
+    let what = "voltage of a at least 4.9 V for 0.25 s";
+    assert_eq!(now()["waiting"], what);
+    std::thread::sleep(Duration::from_millis(700));
+    let mut first = lab.instrument("first");
+    assert_eq!(first.set_volt, 5.0, "a later event does not wait");
+    first.set_ampere = 1.0;
+    lab.prepare("first", &first);
+    let output = test.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let passed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(passed["verdict"], "passed", "{passed}");
+    assert!(passed["waiting"].is_null());
+    let wait = &passed["waits"][0];
+    assert_eq!(wait["verdict"], "passed");
+    let waited = wait["waited"].as_f64().unwrap();
+    assert!((0.9..15.0).contains(&waited), "{wait}");
+    // Checked while waiting too, not only in its 0.2 s.
+    let measurements = passed["checks"][0]["measurements"].as_u64().unwrap();
+    assert!(measurements >= 4, "{passed}");
+
+    // Already met: only as long as the measurements take.
+    let at_once = run(0, "10 s", good);
+    let waited = at_once["waits"][0]["waited"].as_f64().unwrap();
+    assert!((0.25..5.0).contains(&waited), "{at_once}");
+
+    // Not met in time. The fault of the variant is found, and the test goes on.
+    let must = |must| format!("{good}\n  variants: {{short: {{must: {must}, {limited}}}}}");
+    let found = run(0, "1.5 s", &must("fail"));
+    assert_eq!(found["verdict"], "passed", "{found}");
+    let variant = &found["variants"][0];
+    assert_eq!(variant["verdict"], "passed");
+    assert_eq!(variant["waits"][0]["verdict"], "failed");
+    // The end of what is expected was never reached.
+    assert_eq!(variant["checks"], json!([]), "{variant}");
+    assert_eq!(run(7, "1.5 s", &must("pass"))["verdict"], "failed");
+    let failed = run(5, "600 ms", limited);
+    assert_eq!(
+        (&failed["progress"], &failed["verdict"]),
+        (&json!("aborted"), &json!("failed"))
+    );
+    assert_eq!(failed["outputs_off"], true);
+    assert_eq!(
+        failed["error"],
+        format!("step \"On\": waiting for {what}: not met within 0.6 s, last measured 2 V")
+    );
+    assert_eq!(failed["waits"][0]["last"], 2.0);
+
+    // Without a model, there is nothing to wait for.
+    let dry = run(0, "20 s", "");
+    assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
+    assert!(dry["waits"][0]["waited"].is_null(), "{dry}");
+
+    // Switching off ends the waiting.
+    write("20 s", limited);
+    let test = lab.start_test(file);
+    waiting();
+    lab.ok(&["off", "second"]);
+    assert_eq!(lab.aborted(test), "second was switched off");
+    let wait = &now()["waits"][0];
+    assert_eq!(wait["verdict"], "not_evaluated");
+    assert!(wait["waited"].as_f64().unwrap() < 10.0, "{wait}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    // The same if an output goes off by itself.
+    let test = lab.start_test(file);
+    waiting();
+    let mut second = lab.instrument("second");
+    second.output_on = false;
+    lab.prepare("second", &second);
+    let error = lab.aborted(test);
+    assert!(error.contains(&format!("s for {what}: ")), "{error}");
+    assert!(error.contains("second is off, but must be on"), "{error}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    write("20 s", &must("fail"));
+    let variant_waits = || {
+        let test = lab.start_test(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while now()["variant"].is_null() || now()["waiting"].is_null() {
+            assert!(Instant::now() < deadline, "the variant does not wait");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        test
+    };
+    // The waiting time stays in the result.
+    let aborted_wait = |run: &Value| {
+        let variant = &run["variants"][0];
+        assert_eq!(variant["name"], "short", "{run}");
+        assert_eq!(variant["verdict"], "not_evaluated", "{run}");
+        let wait = &variant["waits"][0];
+        assert_eq!(wait["verdict"], "not_evaluated", "{run}");
+        assert!(wait["waited"].as_f64().unwrap() < 20.0, "{run}");
+    };
+    // Somebody stops the test there.
+    let test = variant_waits();
+    lab.ok(&["test", "stop"]);
+    assert_eq!(lab.aborted(test), "the test was stopped");
+    let run = now();
+    aborted_wait(&run);
+    let report = lab.get(&format!("/api/v1/test/{}/html", run["id"]));
+    assert!(report.contains(": aborted after "), "{report}");
+
+    // If nothing can be measured, that is not the fault that was looked for. The
+    // connection stays lost, so this is the last one.
+    let test = variant_waits();
+    lab.fault("first", "crash");
+    let error = lab.aborted(test);
+    assert!(error.contains("connection to first was lost"), "{error}");
+    let run = now();
+    assert_eq!(run["verdict"], "not_evaluated", "{run}");
+    aborted_wait(&run);
+}
+
 /// @relation(TST-008, scope=function)
 #[test]
 fn test_with_an_error_switches_off() {
@@ -1315,38 +1476,44 @@ fn other_setup_is_not_mixed_up() {
 /// This test program is also a driver of its own, with another version of the
 /// protocol. The setup starts it with a command, like any foreign driver.
 ///
-/// @relation(ARCH-012, INS-004, scope=function)
-#[test]
-fn driver_with_another_protocol_version_is_rejected() {
+/// This program as a driver that the service rejects after its greeting.
+fn rejected_after(hello: denlab_core::protocol::Hello) {
     use denlab_core::{driver, protocol as pb};
     use prost::Message;
     use zeromq::{DealerSocket, Socket, SocketOptions, SocketRecv, SocketSend};
 
-    if std::env::var_os(driver::CONFIG).is_some() {
-        // Without a token, it is called as the switch-off function.
-        let Ok(token) = std::env::var(driver::TOKEN) else {
-            return;
+    // Without a token, it is called as the switch-off function.
+    let Ok(token) = std::env::var(driver::TOKEN) else {
+        return;
+    };
+    let answer = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut options = SocketOptions::default();
+        options.peer_identity(token.parse().unwrap());
+        let mut socket = DealerSocket::with_options(options);
+        let endpoint = std::env::var(driver::ENDPOINT).unwrap();
+        socket.connect(&endpoint).await.unwrap();
+        let hello = pb::ToService {
+            body: Some(pb::to_service::Body::Hello(hello)),
+            ..Default::default()
         };
-        let answer = tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let mut options = SocketOptions::default();
-            options.peer_identity(token.parse().unwrap());
-            let mut socket = DealerSocket::with_options(options);
-            let endpoint = std::env::var(driver::ENDPOINT).unwrap();
-            socket.connect(&endpoint).await.unwrap();
-            let hello = pb::ToService {
-                body: Some(pb::to_service::Body::Hello(pb::Hello {
-                    protocol_version: 99,
-                    instrument_class: "PowerSupply".into(),
-                    ..Default::default()
-                })),
-                ..Default::default()
-            };
-            socket.send(hello.encode_to_vec().into()).await.unwrap();
-            let answer = socket.recv().await.unwrap();
-            pb::ToDriver::decode(&answer.get(0).unwrap()[..]).unwrap()
+        socket.send(hello.encode_to_vec().into()).await.unwrap();
+        let answer = socket.recv().await.unwrap();
+        pb::ToDriver::decode(&answer.get(0).unwrap()[..]).unwrap()
+    });
+    let body = answer.body.unwrap();
+    assert!(matches!(body, pb::to_driver::Body::Reject(_)));
+}
+
+/// @relation(ARCH-012, INS-004, scope=function)
+#[test]
+fn driver_with_another_protocol_version_is_rejected() {
+    use denlab_core::{driver, protocol as pb};
+    if std::env::var_os(driver::CONFIG).is_some() {
+        rejected_after(pb::Hello {
+            protocol_version: 99,
+            instrument_class: "PowerSupply".into(),
+            ..Default::default()
         });
-        let body = answer.body.unwrap();
-        assert!(matches!(body, pb::to_driver::Body::Reject(_)));
         return;
     }
     let program = std::env::current_exe().unwrap();
@@ -1851,6 +2018,10 @@ connections:
     lab.ok(&["test", "run", &test(on, "")]);
     let voltage = "expected: [{signal: a, from: 0 s, to: 400 ms, voltage: {min: 4 V}}], ";
     let error = lab.fails(4, &["test", "run", &test(on, voltage)]);
+    assert!(error.contains("does not measure the voltage"), "{error}");
+    // Its set value is not a measurement either.
+    let wait = "model: {}, wait_until: [{at: 0 s, signal: a, voltage: {min: 4 V}, timeout: 1 s}], ";
+    let error = lab.fails(4, &["test", "run", &test(on, wait)]);
     assert!(error.contains("does not measure the voltage"), "{error}");
     let other = on.replace("5 V", "3 V");
     let error = lab.fails(4, &["test", "run", &test(&other, "")]);
@@ -2677,4 +2848,402 @@ fn functions_of_one_instrument_are_used_by_a_test() {
     assert_eq!(run["progress"], "completed", "{run}");
     assert_eq!(run["outputs_off"], true, "{run}");
     lab.ok(&["stop"]);
+}
+
+const UNITS: &str = "instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, negative_voltage: 5 V, current: 2 A, current_in: 1 A, power: 20 W}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, negative_voltage: 20 V}}
+  positive:
+    class: SourceMeasureUnit
+    driver: simulated
+  simple:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, power: 5 W}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, without_thresholds: true}}
+";
+
+/// @relation(INS-020, INS-022, SAF-025, OPS-006, scope=function)
+#[test]
+fn source_measure_unit_is_operated_like_a_power_supply() {
+    let lab = Lab::new(UNITS);
+    // The battery has 12 V, so the output absorbs 11 V * 1 A.
+    lab.ok(&["set", "smu", "--voltage", "11 V", "--current", "1 A"]);
+    let state = lab.ok(&["on", "smu"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(11.0), &json!(-1.0))
+    );
+    assert_eq!(state["watt"], -11.0);
+    let own = lab.instrument("smu");
+    assert_eq!(
+        (own.ovp_volt, own.ovp_negative_volt),
+        (Some(15.0), Some(5.0))
+    );
+    assert_eq!((own.ocp_ampere, own.ocp_in_ampere), (Some(2.0), Some(1.0)));
+    let status = lab.run(&["status", "smu"]).stdout;
+    let status = String::from_utf8(status).unwrap();
+    assert!(status.contains("the output absorbs power"), "{status}");
+    assert!(
+        status.contains("15 V, -5 V, 2 A, 1 A into +, 20 W"),
+        "{status}"
+    );
+    lab.ok(&["off", "smu"]);
+
+    lab.ok(&["set", "smu", "--voltage", "-5 V"]);
+    for (name, values, reason) in [
+        ("smu", ["--voltage", "-5.1 V"], "below the limit of -5 V"),
+        (
+            "smu",
+            ["--current", "1.5 A"],
+            "above the limit of 1 A into +",
+        ),
+        ("positive", ["--voltage", "-1 V"], "states no limit"),
+    ] {
+        let error = lab.fails(4, &["set", name, values[0], values[1]]);
+        assert!(error.contains(reason), "{error}");
+    }
+    // Without OPP, the source could bring the output up to the voltage limit.
+    lab.ok(&["set", "simple", "--voltage", "1 V", "--current", "300 mA"]);
+    // Also if the power that the set values allow becomes lower.
+    for set in [
+        &["set", "simple", "--current", "0.4 A"][..],
+        &["set", "simple", "--voltage", "0.5 V", "--current", "0.4 A"],
+    ] {
+        let error = lab.fails(4, set);
+        assert!(error.contains("can absorb 6 W with 0.4 A"), "{error}");
+    }
+    lab.ok(&["on", "simple"]);
+    lab.ok(&["off", "simple"]);
+    // Nothing negative may appear without a limit for it.
+    lab.ok(&["set", "positive", "--voltage", "1 V", "--current", "1 A"]);
+    lab.ok(&["on", "positive"]);
+    assert_eq!(lab.instrument("positive").ovp_negative_volt, Some(0.0));
+}
+
+/// @relation(SAF-026, scope=function)
+#[test]
+fn what_an_output_does_while_it_is_off_is_shown() {
+    let lab = Lab::new(
+        "instruments:
+  battery:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {no_external_voltage: true}}
+  short:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {when_off: zero_volt, no_external_voltage: true}}
+  free:
+    class: PowerSupply
+    driver: simulated
+    simulation: {ratings: {no_external_voltage: true, when_off: unknown}}
+  blind:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {no_external_voltage: true, not_measured: true}}
+  pair:
+    class: SourceMeasureUnit
+    driver: simulated
+    outputs: {a: {}, b: {}}
+    simulation:
+      outputs:
+        a: {ratings: {switched_with: [b]}}
+        b: {load: 2 Ohm, source: 12 V, ratings: {switched_with: [a], no_external_voltage: true}}
+  unnamed:
+    class: PowerSupply
+    driver: simulated
+    outputs: {a: {}}
+    simulation:
+      outputs: {a: {}, b: {ratings: {when_off: zero_volt, no_external_voltage: true}}}
+",
+    );
+    let status = |name: &str| String::from_utf8(lab.run(&["status", name]).stdout).unwrap();
+    // Without a voltage from outside, or if nobody can know it.
+    for name in ["free", "blind"] {
+        lab.ok(&["on", name]);
+        lab.ok(&["off", name]);
+    }
+    assert!(status("free").contains("may not be disconnected"));
+    assert!(status("blind").contains("may not notice it, so check this yourself"));
+    // Only the other output that switches together sees one.
+    let error = lab.fails(4, &["on", "pair.a"]);
+    assert!(error.contains("from outside"), "{error}");
+    // The voltage of the battery stays at the terminals.
+    let state = lab.ok(&["measure", "battery"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(12.0), &json!(0.0))
+    );
+    lab.ok(&["set", "battery", "--voltage", "12 V", "--current", "1 A"]);
+    let error = lab.fails(4, &["on", "battery"]);
+    assert!(error.contains("from outside"), "{error}");
+    let shown = status("battery");
+    assert!(!shown.contains("while it is off"), "{shown}");
+    assert!(shown.contains("The output stays on if the connection is lost."));
+    assert!(shown.contains("from outside is applied to the output.\n"));
+
+    // It short-circuits the battery.
+    let state = lab.ok(&["measure", "short"])["state"].take();
+    assert_eq!(state["ampere"], -6.0);
+    assert!(status("short").contains("holds 0 V while it is off"));
+    // It cannot see the battery then.
+    assert!(status("short").contains("check this yourself"));
+    let results = lab.ok(&["all-off"]);
+    let named = &results["not_disconnected"];
+    let names: Vec<_> = named
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| &n["name"])
+        .collect();
+    assert_eq!(names, ["free", "short", "unnamed.b"], "{results}");
+}
+
+const GENERATORS: &str = "instruments:
+  gen:
+    class: FunctionGenerator
+    driver: simulated
+    limits: {voltage: 10 V}
+    load: 50 Ohm
+    simulation: {ratings: {voltage: 30 V, frequency: 25 MHz}}
+  free: {class: FunctionGenerator, driver: simulated}
+";
+
+impl Lab {
+    fn generate(&self, name: &str, volts: [&str; 2], others: &[&str]) -> Output {
+        let [amplitude, offset] = volts;
+        let volts = ["--amplitude", amplitude, "--offset", offset];
+        let mut arguments = vec!["--json", "generate", name, "--frequency", "1 kHz"];
+        arguments.extend(volts.iter().chain(others));
+        self.run(&arguments)
+    }
+
+    /// Why a signal is rejected.
+    #[track_caller]
+    fn no_signal(&self, name: &str, volts: [&str; 2], others: &[&str]) -> String {
+        let output = self.generate(name, volts, others);
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+        error["error"]["message"].as_str().unwrap().to_string()
+    }
+
+    #[track_caller]
+    fn signal(&self, name: &str, volts: [&str; 2], others: &[&str]) -> Value {
+        let output = self.generate(name, volts, others);
+        assert!(output.status.success(), "{output:?}");
+        let mut view: Value = serde_json::from_slice(&output.stdout).unwrap();
+        view["state"].take()
+    }
+}
+
+/// @relation(INS-016, INS-031, OPS-006, scope=function)
+#[test]
+fn function_generator_is_operated_with_single_commands() {
+    let lab = Lab::new(GENERATORS);
+    lab.ok(&["record", "start"]);
+    let state = lab.signal("free", ["2 V", "-500 mV"], &["--shape", "square"]);
+    let set = json!({"shape": "square", "hertz": 1000.0, "peak_volt": 2.0,
+        "offset_volt": -0.5, "periods": null, "sample_count": 0});
+    assert_eq!(state["signal"], set);
+    assert_eq!(state["output_on"], false);
+    assert_eq!(state["volt"], Value::Null, "it does not measure");
+    assert_eq!(lab.ok(&["on", "free"])["state"]["output_on"], true);
+    assert_eq!(lab.instrument("free").ovp_volt, Some(42.0));
+
+    let file = lab.directory.path().join("own.csv");
+    std::fs::write(&file, "0\n1\n-0.5\n").unwrap();
+    let own = ["--samples", file.to_str().unwrap(), "--periods", "3"];
+    let state = lab.signal("free", ["2 V", "0 V"], &own);
+    assert_eq!(state["output_on"], true);
+    assert_eq!(state["signal"]["shape"], "samples");
+    assert_eq!(state["signal"]["periods"], 3);
+    assert_eq!(lab.instrument("free").samples, [0.0, 1.0, -0.5]);
+
+    // Somebody who has seen another signal must not set parts of it again.
+    let mut change = json!({"shape": "sine", "hertz": 50, "peak_volt": 2, "based_on": set});
+    let address = "/api/v1/instruments/free/generate";
+    let answer = lab.send("POST", address, &change);
+    assert!(answer.contains("has changed in the meantime"), "{answer}");
+    assert_eq!(lab.instrument("free").samples, [0.0, 1.0, -0.5]);
+    change["based_on"] = state["signal"].clone();
+    let answer = lab.send("POST", address, &change);
+    assert!(answer.contains("200 OK"), "{answer}");
+
+    // As many samples as possible, with as many digits as a browser sends.
+    let samples = vec![-0.012345678901234567; 100_000];
+    let long = json!({"shape": "samples", "hertz": 1, "peak_volt": 1, "samples": samples});
+    let answer = lab.send("POST", address, &long);
+    assert!(answer.contains("200 OK"), "{answer}");
+    lab.signal("free", ["2 V", "0 V"], &[]);
+
+    // Only its own command fits to it.
+    let error = lab.fails(4, &["set", "free", "--voltage", "1 V"]);
+    assert!(error.contains("denlab generate free"), "{error}");
+    assert_eq!(lab.ok(&["off", "free"])["state"]["output_on"], false);
+    assert!(!lab.instrument("free").output_on);
+
+    lab.within_15_s(|| {
+        let csv = lab.run(&["record", "export"]).stdout;
+        let csv = String::from_utf8(csv).unwrap();
+        csv.contains(",square,1000.0,2.0,-0.5,,") && csv.contains(",samples,1000.0,2.0,0.0,3,")
+    });
+    lab.ok(&["record", "stop"]);
+    let export = lab.run(&["record", "export", "--format", "json"]).stdout;
+    let recording: Value = serde_json::from_slice(&export).unwrap();
+    let events = recording["events"].as_array().unwrap();
+    assert_eq!(events.last().unwrap()["signal"]["samples"], Value::Null);
+    let own = |event: &&Value| event["signal"]["samples"] == json!([0.0, 1.0, -0.5]);
+    let own = events.iter().find(own).unwrap();
+    assert_eq!(
+        (&own["action"], &own["result"]),
+        (&json!("generate"), &json!("ok"))
+    );
+    let error = lab.fails(1, &["test", "from-recording"]);
+    assert!(error.contains("no output was on"), "{error}");
+}
+
+/// @relation(SAF-001, INS-019, INS-029, INS-031, scope=function)
+#[test]
+fn limits_of_a_signal_apply_to_its_highest_and_lowest_value() {
+    let lab = Lab::new(GENERATORS);
+    // With the load, the instrument has to generate twice as much.
+    let state = lab.signal("gen", ["4 V", "-6 V"], &[]);
+    assert_eq!(state["signal"]["offset_volt"], -6.0);
+    let actual = lab.instrument("gen").signal.unwrap();
+    assert_eq!((actual.peak_volt, actual.offset_volt), (8.0, -12.0));
+    let on = lab.ok(&["on", "gen"]);
+    assert_eq!(on["limits"]["load_ohm"], 50.0);
+    assert_eq!(on["state"]["signal"], state["signal"]);
+    assert_eq!(on["warnings"], json!([]));
+    assert_eq!(lab.instrument("gen").ovp_volt, Some(20.0));
+    for (volts, others, reason) in [
+        (["4 V", "-6.1 V"], &[][..], "reaches -10.1 V"),
+        (["10.1 V", "0 V"], &[], "reaches 10.1 V"),
+        (["1 V", "0 V"], &["--frequency", "26 MHz"], "25 MHz"),
+    ] {
+        let mut arguments = vec!["--json", "generate", "gen", "--amplitude", volts[0]];
+        arguments.extend(["--offset", volts[1]]);
+        arguments.extend(match others.is_empty() {
+            true => &["--frequency", "1 kHz"],
+            false => others,
+        });
+        let output = lab.run(&arguments);
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let error = String::from_utf8(output.stdout).unwrap();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(
+        lab.instrument("gen").signal,
+        Some(actual),
+        "nothing has changed"
+    );
+
+    // 42 V instead of 60 V without a limit in the setup.
+    let error = lab.no_signal("free", ["40 V", "3 V"], &[]);
+    assert!(error.contains("above the limit of 42 V"), "{error}");
+    lab.signal("free", ["40 V", "2 V"], &[]);
+    // As inexact as a sum such as 0.1 V + 0.2 V: OVP must not trip.
+    lab.signal("free", ["42.00001 V", "0 V"], &[]);
+    lab.ok(&["on", "free"]);
+    assert_eq!(lab.ok(&["measure", "free"])["state"]["output_on"], true);
+}
+
+/// Somebody has changed the signal on the instrument.
+///
+/// @relation(SAF-001, SAF-014, INS-016, INS-029, scope=function)
+#[test]
+fn signal_above_the_limit_is_neither_switched_on_nor_hidden() {
+    let lab = Lab::new(GENERATORS);
+    lab.signal("free", ["2 V", "0 V"], &[]);
+    let mut changed = lab.instrument("free");
+    let signal = changed.signal.as_mut().unwrap();
+    signal.offset_volt = -41.0;
+    lab.prepare("free", &changed);
+    let error = lab.fails(4, &["on", "free"]);
+    assert!(error.contains("reaches -43 V"), "{error}");
+    assert!(!lab.instrument("free").output_on);
+    changed.output_on = true;
+    lab.prepare("free", &changed);
+    let view = lab.ok(&["measure", "free"]);
+    let warning = view["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.contains("is on, but the signal reaches -43 V"),
+        "{warning}"
+    );
+    // Going back to a permitted one is possible while it is on.
+    lab.signal("free", ["2 V", "0 V"], &[]);
+    assert_eq!(lab.ok(&["measure", "free"])["warnings"], json!([]));
+
+    // Nobody knows what the instrument generates.
+    changed.output_on = false;
+    changed.signal.as_mut().unwrap().shape = denlab_core::signal::Shape::Other;
+    lab.prepare("free", &changed);
+    let error = lab.fails(4, &["on", "free"]);
+    assert!(error.contains("the signal is unknown"), "{error}");
+
+    lab.fault("free", "ignore-set");
+    let output = lab.generate("free", ["1 V", "0 V"], &[]);
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    let error = String::from_utf8(output.stdout).unwrap();
+    assert!(error.contains("set to another signal"), "{error}");
+}
+
+const GENERATOR_IN_COMBO: &str = "instruments:
+  combo:
+    driver: simulated
+    functions:
+      gen: {class: FunctionGenerator}
+      supply: {class: PowerSupply}
+      scope: {class: Oscilloscope}
+    simulation: {total_power: 1 W}
+connections:
+  signal: [combo.gen.OUT, combo.scope.CH1, dut.IN]
+  ground: [combo.gen.GND, combo.supply.-, combo.scope.GND, dut.GND]
+  vin: [combo.supply.+, dut.VIN]
+";
+
+/// @relation(INS-019, INS-028, INS-031, scope=function)
+#[test]
+fn function_generator_is_one_of_several_functions() {
+    let lab = Lab::new(GENERATOR_IN_COMBO);
+    // 5 V and 0.1 A allow 0.5 W.
+    lab.switch_on(&["combo.supply"]);
+    // 10 V without a load are at most 5 V at 50 Ohm, which are 0.5 W.
+    lab.signal("combo.gen", ["10 V", "0 V"], &[]);
+    lab.ok(&["on", "combo.gen"]);
+    let error = lab.no_signal("combo.gen", ["10.1 V", "0 V"], &[]);
+    assert!(error.contains("more than the 1 W"), "{error}");
+    // Lowering it is always possible.
+    lab.signal("combo.gen", ["9 V", "0 V"], &[]);
+    lab.ok(&["off", "combo"]);
+    assert!(!lab.instrument("combo.gen").output_on);
+    assert!(!lab.instrument("combo.supply").output_on);
+}
+
+/// @relation(INS-031, scope=function)
+#[test]
+fn load_in_the_setup_needs_the_impedance_of_the_output() {
+    use denlab_core::{driver, protocol as pb};
+    if std::env::var_os(driver::CONFIG).is_some() {
+        rejected_after(pb::Hello {
+            protocol_version: pb::VERSION,
+            instrument_class: "FunctionGenerator".into(),
+            ..Default::default()
+        });
+        return;
+    }
+    let program = std::env::current_exe().unwrap();
+    let name = "load_in_the_setup_needs_the_impedance_of_the_output";
+    let command = serde_json::to_string(&[program.to_str().unwrap(), "--exact", name]).unwrap();
+    let lab = Lab::new(&format!(
+        "instruments:\n  gen: {{class: FunctionGenerator, load: 50 Ohm, driver: {command}}}\n"
+    ));
+    let view = lab.ok(&["status", "gen"]);
+    assert_eq!(view["connection"], "rejected");
+    let error = view["error"].as_str().unwrap();
+    assert!(error.contains("does not state the impedance"), "{error}");
 }

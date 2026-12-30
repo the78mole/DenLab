@@ -266,6 +266,32 @@ main > .warning {
   color: #98a39f;
 }
 
+.signal-display {
+  grid-template-columns: 7.5rem 1fr;
+  align-items: center;
+}
+
+.signal-display .time {
+  grid-column: 1 / -1;
+}
+
+.curve {
+  width: 100%;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+}
+
+.signal-lcd .curve {
+  grid-column: 1 / -1;
+  height: 3rem;
+}
+
+.signal-lcd strong {
+  font-size: 0.875rem;
+  text-wrap: balance;
+}
+
 .lamps {
   display: flex;
   grid-row: 3;
@@ -334,11 +360,32 @@ form {
   background: var(--ground);
 }
 
+.field select {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--ground);
+}
+
+.field.wide {
+  grid-column: 1 / -1;
+}
+
+.field input[type="file"] {
+  padding: 0.5rem 0.625rem;
+  text-align: left;
+}
+
 .field input:disabled {
   border-style: dashed;
 }
 
-.field[data-entered="true"] input {
+.field[data-entered="true"] input,
+.field[data-entered="true"] select {
   border-color: var(--changed);
 }
 
@@ -973,6 +1020,15 @@ dialog > button:first-child {
   border-radius: 0;
   background: #aab3af;
   transform: rotate(45deg);
+}
+
+.timeline .marks button.wait {
+  top: 0;
+  width: 0.375rem;
+  min-height: 1.25rem;
+  margin-left: -0.1875rem;
+  background: #ffd24a;
+  transform: none;
 }
 
 .timeline .marks button[data-chosen="true"] {

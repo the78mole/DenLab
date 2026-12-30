@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { brief, parse, show } from "../src/quantity";
+import { brief, frequency, parse, show } from "../src/quantity";
 
 test.each([
   ["5", "V", 5],
@@ -12,6 +12,7 @@ test.each([
   ["0", "V", 0],
   ["48", "Ohm", 48],
   ["4,7 kOhm", "Ohm", 4700],
+  ["2.5 MHz", "Hz", 2.5e6],
 ] as const)("%s in %s is %d", (text, unit, value) => {
   expect(parse(text, unit)).toBe(value);
 });
@@ -28,6 +29,9 @@ test("values are shown without needless digits or signs", () => {
   expect(show(-0.0001, 3)).toBe("0.000");
   expect(show(-0.5, 3)).toBe("-0.500");
   expect(show(undefined, 3)).toBe("–––");
+  expect(parse("-1,5 V", "V", true)).toBe(-1.5);
+  expect(frequency(999)).toBe("999 Hz");
+  expect(frequency(2.5e6)).toBe("2.5 MHz");
   expect(brief(5)).toBe("5");
   expect(brief(0.00025)).toBe("0.00025");
   expect(brief(0.1000000015)).toBe("0.1");

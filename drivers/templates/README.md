@@ -17,7 +17,7 @@ In another language, follow the [driver protocol](../../docs/driver-protocol.md)
 
 1. Copy the folder and rename the driver.
 2. Look for `CHANGE`: release of DenLab, identification, commands, highest
-   set values and thresholds, resolution.
+   set values, power and thresholds, resolution.
 3. Let the simulated instrument behave like yours and run the tests:
 
    ```sh
@@ -67,6 +67,8 @@ differ between instruments, and manuals often do not mention them:
 - `switch` only returns when the instrument has confirmed the state.
 - `check` checks set values without the instrument, while a test is edited. It
   is optional.
+- `ratings` states the highest voltage, current and power. DenLab rejects set
+  values and tests beyond them.
 - `set_protection` reads the thresholds back. DenLab compares voltage and
   current itself.
 - If an answer is missing or makes no sense, the driver reports `Lost`. The

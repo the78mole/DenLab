@@ -1,8 +1,8 @@
 import { useId } from "react";
 
 import { brief, show } from "./quantity";
-import type { Instrument } from "./service";
-import { limitsText, useSupply } from "./supply";
+import { isUnit, type Instrument } from "./service";
+import { direction, limitsText, useSupply, type Output } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -11,41 +11,26 @@ export const CONNECTION = {
   rejected: "Driver rejected",
 };
 const LAMPS = ["CV", "CC", "OVP", "OCP", "OPP"];
+const DIRECTIONS = ["Delivers", "Absorbs"];
 
 /**
  * Panel of one power supply.
  *
- * @relation(OPS-004, OPS-005, INS-012, INS-018, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
+ * @relation(OPS-004, OPS-005, INS-012, INS-018, INS-022, SAF-014, SAF-015, SAF-017, SAF-018, scope=function)
  */
 export function Panel({ instrument }: { instrument: Instrument }) {
-  const { name, info, limits, state } = instrument;
+  const { limits, state } = instrument;
   const title = useId();
   const supply = useSupply(instrument);
   const { volt, ampere, busy, error, entered, valid } = supply;
 
-  const output = !supply.switchable
-    ? "may be on, DenLab cannot switch it"
-    : state
-      ? state.output_on
-        ? "on"
-        : "off"
-      : "unknown";
-  const lit = [state?.regulation, state?.tripped].filter((lamp) => !!lamp);
-  const lamps = [...LAMPS, ...lit.filter((lamp) => !LAMPS.includes(lamp!))];
+  const lit = [state?.regulation, state?.tripped, direction(instrument)].filter((lamp) => !!lamp);
+  const known = isUnit(instrument) ? [...LAMPS, ...DIRECTIONS] : LAMPS;
+  const lamps = [...known, ...lit.filter((lamp) => !known.includes(lamp!))];
 
   return (
-    <section className="panel" data-output={supply.switchable ? output : "on"} aria-labelledby={title}>
-      <header>
-        <h2 id={title}>{name}</h2>
-        <p>
-          {info
-            ? `${info.manufacturer} ${info.model} ${info.serial_number}`.trim()
-            : "Unknown instrument"}
-        </p>
-        <p className="connection" data-connection={instrument.connection}>
-          {CONNECTION[instrument.connection]}
-        </p>
-      </header>
+    <section className="panel" data-output={!supply.switchable || state?.output_on ? "on" : "off"} aria-labelledby={title}>
+      <Head instrument={instrument} title={title} />
 
       <div className="display">
         <p className="value">
@@ -62,7 +47,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
             <li
               key={lamp}
               className={lit.includes(lamp!) ? "lit" : undefined}
-              data-protection={lamp !== "CV" && lamp !== "CC"}
+              data-protection={!["CV", "CC", ...DIRECTIONS].includes(lamp!)}
               aria-hidden={!lit.includes(lamp!)}
             >
               {lamp}
@@ -76,22 +61,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         </p>
       </div>
 
-      {instrument.error && (
-        <p className="warning">
-          {instrument.error}
-          {state === null && ". The output may still be on."}
-        </p>
-      )}
-      {state?.tripped && (
-        <p className="warning">
-          {state.tripped} has switched off the output.
-        </p>
-      )}
-      {instrument.warnings.map((warning) => (
-        <p className="warning" key={warning}>
-          {warning}
-        </p>
-      ))}
+      <Messages instrument={instrument} />
 
       <form onSubmit={supply.set}>
         <Field
@@ -121,55 +91,9 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <p className="limits">Limits: {limitsText(limits)}</p>
       </form>
 
-      {/* Shown before the output is switched on. */}
-      {info?.output_stays_on && (
-        <p className="note">
-          The output stays on if the connection to this instrument is lost.
-        </p>
-      )}
-
-      <div className="output">
-        <p className={supply.switchable ? undefined : "wide"}>
-          Output <strong>{output}</strong>
-        </p>
-        {supply.switchable && (
-          <>
-          <button
-            type="button"
-            className="on"
-            disabled={!supply.canSwitchOn}
-            title={entered ? "Set or discard the entered values first" : undefined}
-            onClick={supply.on}
-          >
-            On
-          </button>
-          {/* Always possible, also while another command is still running. */}
-          <button
-            type="button"
-            className="off"
-            onClick={supply.off}
-          >
-            Off
-          </button>
-          {supply.together && (
-            <p className="wide">Only switches together with {supply.together}</p>
-          )}
-          </>
-        )}
-      </div>
-
-      {state?.controls_locked && (
-        <p className="locked">
-          DenLab has locked the controls on the instrument.{" "}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={supply.release}
-          >
-            Release
-          </button>
-        </p>
-      )}
+      <Notes instrument={instrument} />
+      <OutputSwitch instrument={instrument} output={supply} />
+      <Locked instrument={instrument} output={supply} />
       {error && (
         <p className="warning" role="alert">
           {error}
@@ -179,7 +103,123 @@ export function Panel({ instrument }: { instrument: Instrument }) {
   );
 }
 
+/** Name, model and connection of an instrument. */
+export function Head({ instrument, title }: { instrument: Instrument; title: string }) {
+  const { name, info } = instrument;
+  return (
+    <header>
+      <h2 id={title}>{name}</h2>
+      <p>
+        {info
+          ? `${info.manufacturer} ${info.model} ${info.serial_number}`.trim()
+          : "Unknown instrument"}
+      </p>
+      <p className="connection" data-connection={instrument.connection}>
+        {CONNECTION[instrument.connection]}
+      </p>
+    </header>
+  );
+}
+
+/** Errors, protections and warnings. */
+export function Messages({ instrument }: { instrument: Instrument }) {
+  const { state } = instrument;
+  return (
+    <>
+      {instrument.error && (
+        <p className="warning">
+          {instrument.error}
+          {state === null && ". The output may still be on."}
+        </p>
+      )}
+      {state?.tripped && (
+        <p className="warning">
+          {state.tripped} has switched off the output.
+        </p>
+      )}
+      {instrument.warnings.map((warning) => (
+        <p className="warning" key={warning}>
+          {warning}
+        </p>
+      ))}
+    </>
+  );
+}
+
+export function Notes({ instrument }: { instrument: Instrument }) {
+  // Shown before the output is switched on.
+  return instrument.notes.map((note) => (
+    <p className="note" key={note}>
+      {note}
+    </p>
+  ));
+}
+
+/** @relation(SAF-017, SAF-018, scope=function) */
+export function OutputSwitch(props: { instrument: Instrument; output: Output }) {
+  const { output } = props;
+  const { state } = props.instrument;
+  const text = !output.switchable
+    ? "may be on, DenLab cannot switch it"
+    : state
+      ? state.output_on
+        ? "on"
+        : "off"
+      : "unknown";
+  return (
+    <div className="output">
+      <p className={output.switchable ? undefined : "wide"}>
+        Output <strong>{text}</strong>
+      </p>
+      {output.switchable && (
+        <>
+        <button
+          type="button"
+          className="on"
+          disabled={!output.canSwitchOn}
+          title={output.entered ? "Set or discard the entered values first" : undefined}
+          onClick={output.on}
+        >
+          On
+        </button>
+        {/* Always possible, also while another command is still running. */}
+        <button
+          type="button"
+          className="off"
+          onClick={output.off}
+        >
+          Off
+        </button>
+        {output.together && (
+          <p className="wide">Only switches together with {output.together}</p>
+        )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** @relation(INS-012, scope=function) */
+export function Locked({ instrument, output }: { instrument: Instrument; output: Output }) {
+  return (
+    instrument.state?.controls_locked && (
+      <p className="locked">
+        DenLab has locked the controls on the instrument.{" "}
+        <button
+          type="button"
+          disabled={output.busy}
+          onClick={output.release}
+        >
+          Release
+        </button>
+      </p>
+    )
+  );
+}
+
 export function Field(props: {
+  /** That the current value is shown with. */
+  digits?: number;
   label: string;
   unit: string;
   entry: string | null;
@@ -198,9 +238,9 @@ export function Field(props: {
         <input
           inputMode="decimal"
           autoComplete="off"
-          aria-label={`${label} in ${unit}`}
+          aria-label={unit ? `${label} in ${unit}` : label}
           aria-invalid={invalid}
-          value={entry ?? (current == null ? "" : brief(current))}
+          value={entry ?? (current == null ? "" : brief(current, props.digits))}
           placeholder={current === null ? "–" : undefined}
           disabled={fixed || current === undefined}
           onChange={(event) => props.onChange(event.target.value)}
@@ -210,9 +250,11 @@ export function Field(props: {
       </span>
       <small>
         {invalid
-          ? `Not a value in ${unit}`
+          ? unit
+            ? `Not a value in ${unit}`
+            : "Not a number above 0"
           : entry !== null && current !== undefined
-            ? `Now ${brief(current)} ${unit}`
+            ? `Now ${brief(current, props.digits)} ${unit}`
             : hint}
       </small>
     </label>

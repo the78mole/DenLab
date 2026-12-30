@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 use serde_json::Value;
 
 use crate::recording::{header, read_lines, Events, Lines};
-use crate::setup::{Setup, DUT};
+use crate::setup::{Class, Setup, DUT};
 use crate::test_file::{Event, Kind, Signal, Step, Test, Transition};
 use crate::units::{Ampere, Second, Volt};
 
@@ -102,8 +102,15 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
 
     let mut signals = BTreeMap::new();
     for (name, session) in &sessions {
-        if !setup.outputs.contains_key(name) {
+        let Some(output) = setup.outputs.get(name) else {
             return Err(format!("the setup in the recording has no {name}"));
+        };
+        if !output.class.is_a(Class::PowerSupply) {
+            notes.push(format!(
+                "{name} is a {}. Tests cannot use it yet, so its signals are missing in the test",
+                output.class
+            ));
+            continue;
         }
         if switched_off_unseen(session) {
             notes.push(format!(
@@ -123,7 +130,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         signals.insert(name.clone(), signal(name, events, &setup));
     }
     if signals.is_empty() {
-        return Err("no output was on in the recording".into());
+        return Err("no output was on in the recording that a test can use".into());
     }
     let id = header["id"].as_str().unwrap_or_default();
     let test = Test {
@@ -132,6 +139,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             name: "Recorded session".into(),
             duration: seconds(end.max(1)),
             signals,
+            wait_until: Vec::new(),
             expected: Vec::new(),
             model: None,
             variants: Default::default(),
@@ -317,6 +325,21 @@ connections:
         let path = folder.path().join("7.jsonl");
         std::fs::write(&path, text).unwrap();
         to_test(File::open(path).unwrap())
+    }
+
+    /// @relation(TST-005, INS-022, scope=function)
+    #[test]
+    fn negative_voltage_is_reported() {
+        let (_, notes) = converted(&[
+            measured(100, "main", false, 5.0, None),
+            done(1, 200, "main", "set", Some(-5.0)),
+            done(2, 300, "main", "on", None),
+        ])
+        .unwrap();
+        assert!(
+            notes.iter().any(|note| note.contains("negative voltages")),
+            "{notes:?}"
+        );
     }
 
     /// @relation(TST-005, scope=function)

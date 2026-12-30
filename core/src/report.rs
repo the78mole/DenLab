@@ -71,7 +71,8 @@ fn problems(run: &TestRun) -> Vec<String> {
 /// check. So an aborted test is never green, although all checks until then have
 /// passed.
 fn junit(run: &TestRun) -> String {
-    let verdicts = run.checks.iter().map(|check| check.verdict);
+    let verdicts = run.waits.iter().map(|wait| wait.verdict);
+    let verdicts = verdicts.chain(run.checks.iter().map(|check| check.verdict));
     let verdicts = verdicts.chain(run.variants.iter().map(|variant| variant.verdict));
     let count = |verdict| verdicts.clone().filter(|v| *v == verdict).count();
     let problems = problems(run);
@@ -102,6 +103,26 @@ fn junit(run: &TestRun) -> String {
             let message = escaped(&problems.join(". "));
             let _ = writeln!(xml, "><error message=\"{message}\"/></testcase>");
         }
+    }
+    for wait in &run.waits {
+        let result = match wait.verdict {
+            Verdict::Passed => String::new(),
+            Verdict::Failed => format!("<failure message=\"{}\"/>", escaped(&wait.result())),
+            Verdict::NotEvaluated => format!("<skipped message=\"{}\"/>", wait.result()),
+        };
+        let _ = writeln!(
+            xml,
+            "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
+            escaped(&step(wait.step, &wait.step_name)),
+            escaped(&format!("wait at {} for {}", Second(wait.at), wait.condition())),
+            escaped(&format!(
+                "{}, at most {} with {} ({})",
+                wait.result(),
+                Second(wait.timeout),
+                wait.instrument,
+                wait.mode
+            )),
+        );
     }
     for check in &run.checks {
         let result = match check.verdict {
@@ -149,8 +170,12 @@ fn step(number: usize, name: &str) -> String {
     format!("{number} {name}")
 }
 
-/// All checks with one of the other models, in one line.
+/// All wait points and checks with one of the other models, in one line.
 fn measured(variant: &VariantResult) -> String {
+    let waits = variant.waits.iter().map(|wait| {
+        let (at, condition) = (Second(wait.at), wait.condition());
+        format!("wait at {at} for {condition}: {}", wait.result())
+    });
     let checks = variant.checks.iter().map(|check| {
         format!(
             "{} of {} {}: expected {}, measured {}",
@@ -161,7 +186,7 @@ fn measured(variant: &VariantResult) -> String {
             check.measured()
         )
     });
-    checks.collect::<Vec<_>>().join("; ")
+    waits.chain(checks).collect::<Vec<_>>().join("; ")
 }
 
 fn time(check: &Check) -> String {
@@ -208,10 +233,41 @@ fn html(run: &TestRun) -> String {
         run.delay * 1e3,
         crate::VERSION,
     );
-    if run.checks.is_empty() {
-        html.push_str("<p>No expected value was evaluated.</p>\n");
-        return html;
+    if !run.waits.is_empty() {
+        html.push_str(
+            "<h2>Wait points</h2>\n<table>\n<thead><tr><th>Step<th>Time<th>Waiting for\
+             <th>At most<th>Instrument<th>Result</thead>\n<tbody>\n",
+        );
     }
+    for wait in &run.waits {
+        let _ = writeln!(
+            html,
+            "<tr><td>{}<td>{}<td>{}<td>{}<td>{} ({})<td class=\"{}\"><strong>{}</strong>: {}",
+            escaped(&step(wait.step, &wait.step_name)),
+            Second(wait.at),
+            escaped(&wait.condition()),
+            Second(wait.timeout),
+            escaped(&wait.instrument),
+            wait.mode,
+            class(wait.verdict),
+            wait.verdict,
+            wait.result(),
+        );
+    }
+    if !run.waits.is_empty() {
+        html.push_str("</tbody>\n</table>\n<h2>Expected values</h2>\n");
+    }
+    match run.checks.is_empty() {
+        true => html.push_str("<p>No expected value was evaluated.</p>\n"),
+        false => checks(run, &mut html),
+    }
+    if !run.variants.is_empty() {
+        variants(run, &mut html);
+    }
+    html
+}
+
+fn checks(run: &TestRun, html: &mut String) {
     html.push_str(
         "<table>\n<thead><tr><th>Step<th>Signal<th>Time<th>Expected<th>Measured\
          <th>Measurements<th>Instrument<th>Result</thead>\n<tbody>\n",
@@ -234,9 +290,9 @@ fn html(run: &TestRun) -> String {
         );
     }
     html.push_str("</tbody>\n</table>\n");
-    if run.variants.is_empty() {
-        return html;
-    }
+}
+
+fn variants(run: &TestRun, html: &mut String) {
     html.push_str(
         "<h2>Other models of the device under test</h2>\n<table>\n\
          <thead><tr><th>Step<th>Model<th>Measured<th>Result</thead>\n<tbody>\n",
@@ -253,7 +309,7 @@ fn html(run: &TestRun) -> String {
             variant.result(),
         );
     }
-    html + "</tbody>\n</table>\n"
+    html.push_str("</tbody>\n</table>\n");
 }
 
 fn class(verdict: Verdict) -> &'static str {
@@ -267,7 +323,7 @@ fn class(verdict: Verdict) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::{Mode, Quantity};
+    use crate::player::{Mode, Quantity, WaitResult};
     use crate::test_file::Must;
 
     fn run(verdict: Verdict) -> TestRun {
@@ -279,6 +335,7 @@ mod tests {
             steps: 2,
             step_name: "Off".into(),
             variant: None,
+            waiting: None,
             delay: 0.002,
             error: None,
             outputs_off: Some(true),
@@ -301,6 +358,7 @@ mod tests {
                 measurements: 5,
                 verdict,
             }],
+            waits: vec![],
             variants: vec![],
         }
     }
@@ -316,6 +374,7 @@ mod tests {
             must: Must::Fail,
             verdict: Verdict::Failed,
             checks: run.checks.clone(),
+            waits: vec![],
         }];
         let xml = Format::Junit.report(&run);
         for part in [
@@ -349,6 +408,63 @@ mod tests {
         );
         let xml = Format::Junit.report(&run(Verdict::NotEvaluated));
         assert!(xml.contains("<skipped"), "{xml}");
+    }
+
+    /// @relation(TST-039, scope=function)
+    #[test]
+    fn waiting_time_is_in_the_reports() {
+        let wait = |verdict, waited| WaitResult {
+            step: 1,
+            step_name: "On".into(),
+            mode: Mode::Simulation,
+            signal: "<vin>".into(),
+            instrument: "supply".into(),
+            quantity: Quantity::Voltage,
+            min: Some(4.5),
+            max: None,
+            at: 0.5,
+            hold: Some(0.2),
+            timeout: 10.0,
+            waited,
+            last: Some(3.0),
+            verdict,
+        };
+        let mut run = run(Verdict::Passed);
+        run.waits = vec![
+            wait(Verdict::Passed, Some(1.25)),
+            wait(Verdict::Failed, Some(10.0)),
+            wait(Verdict::NotEvaluated, None),
+        ];
+        run.checks.clear();
+        let xml = Format::Junit.report(&run);
+        for part in [
+            "tests=\"4\" failures=\"1\" errors=\"0\" skipped=\"1\"",
+            "name=\"wait at 0.5 s for voltage of &lt;vin&gt; at least 4.5 V for 0.2 s\"",
+            "met after 1.2 s, at most 10 s with supply",
+            "<failure message=\"not met within 10.0 s, last measured 3 V\"/>",
+        ] {
+            assert!(xml.contains(part), "{part} is missing in {xml}");
+        }
+        let html = Format::Html.report(&run);
+        for part in [
+            "&lt;vin&gt;",
+            "met after 1.2 s",
+            "skipped, ",
+            "No expected value",
+        ] {
+            assert!(html.contains(part), "{part} is missing in {html}");
+        }
+        run.variants = vec![VariantResult {
+            step: 1,
+            step_name: "On".into(),
+            name: "open".into(),
+            must: Must::Fail,
+            verdict: Verdict::Passed,
+            checks: vec![],
+            waits: vec![wait(Verdict::Failed, Some(10.0))],
+        }];
+        let html = Format::Html.report(&run);
+        assert!(html.contains("for 0.2 s: not met within 10.0 s"), "{html}");
     }
 
     #[test]

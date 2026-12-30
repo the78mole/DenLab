@@ -25,10 +25,11 @@ use crate::driver;
 use crate::messages::{Messages, Sent};
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::ratings::{above, same, InstrumentRatings, Ratings};
-use crate::recording::{Action, Clock, Recorder, Running};
+use crate::ratings::{above, same, InstrumentRatings, Ratings, WhenOff};
+use crate::recording::{Action, Clock, Recorder, Running, Values};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
-use crate::units::{Ampere, Volt, Watt};
+use crate::signal::{self, Generate, Signal};
+use crate::units::{Ampere, Ohm, Volt, Watt};
 
 /// Time between two measurements, 10 per second (OPS-007).
 ///
@@ -143,6 +144,12 @@ pub struct InstrumentView {
     /// `null` if the state is unknown, and for an oscilloscope.
     pub state: Option<State>,
     pub warnings: Vec<String>,
+    /// What the user must know, but which is always so. For the command line and
+    /// the web UI, so that both say the same.
+    ///
+    /// @relation(SAF-015, SAF-026, scope=line)
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 /// One output, or a list if the instrument has several ones.
@@ -185,12 +192,26 @@ pub struct Info {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct LimitsView {
     pub volt: f64,
+    /// For negative voltages, without the sign. `null`: none is allowed.
+    ///
+    /// @relation(SAF-025, scope=line)
+    #[serde(default)]
+    pub negative_volt: Option<f64>,
     pub ampere: Option<f64>,
+    /// For the current into `+`.
+    #[serde(default)]
+    pub ampere_in: Option<f64>,
     pub watt: Option<f64>,
+    /// Load of a function generator that all its voltages apply to. `null`: they
+    /// are those without a load.
+    ///
+    /// @relation(INS-031, scope=line)
+    #[serde(default)]
+    pub load_ohm: Option<f64>,
 }
 
-/// Measurement and status of a power supply. A value that the instrument does
-/// not state or measure is `null`.
+/// Measurement and status of a power supply or a function generator. A value that
+/// the instrument does not state or measure is `null`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// Time of the measurement on the clock of the service.
@@ -211,6 +232,11 @@ pub struct State {
     ///
     /// @relation(INS-012, scope=line)
     pub controls_locked: bool,
+    /// Only for a function generator, which has no other values.
+    ///
+    /// @relation(INS-031, scope=line)
+    #[serde(default)]
+    pub signal: Option<Signal>,
     #[serde(skip)]
     pub(crate) time_ns: u64,
 }
@@ -262,7 +288,13 @@ impl State {
             pb::Protection::OverTemperature => Some("OTP"),
             pb::Protection::Other => Some("other"),
         };
-        let known = |value: f64| Some(value).filter(|value| !value.is_nan());
+        // One without a number is as good as unknown.
+        let is_number = |signal: &Signal| signal.hertz.is_finite() && signal.volts_are_numbers();
+        let signal = state.signal.as_ref().map(Signal::from);
+        let has_values = signal.is_none();
+        let signal = signal.filter(is_number);
+        // A driver might leave 0 in the fields that such an output does not have.
+        let known = |value: f64| Some(value).filter(|value| !value.is_nan() && has_values);
         Self {
             time: time_text(time_ns),
             output_on: state.output_on,
@@ -270,30 +302,59 @@ impl State {
             set_ampere: known(state.set_ampere),
             volt: known(state.volt),
             ampere: known(state.ampere),
-            watt: known(state.volt * state.ampere),
-            regulation: regulation.map(Into::into),
+            // Otherwise, 0 V * -1 A would be shown as -0 W.
+            watt: known(state.volt * state.ampere + 0.0),
+            regulation: regulation.filter(|_| has_values).map(Into::into),
             tripped: tripped.map(Into::into),
             controls_locked: state.controls_locked,
+            signal,
             time_ns,
         }
     }
 }
 
+/// Around 0 V, a measured voltage may be a little negative.
+const AROUND_ZERO: f64 = 0.1;
+
 impl Limits {
-    /// Checks set values. The power is the highest that they allow.
+    /// Checks set values. The current limit applies to both directions, and the
+    /// power is the highest that the values allow.
     ///
-    /// @relation(SAF-001, scope=function)
+    /// @relation(SAF-001, SAF-025, scope=function)
     pub fn check(&self, volt: Option<f64>, ampere: Option<f64>) -> std::result::Result<(), String> {
         if let Some(volt) = volt.filter(|v| above(*v, self.voltage.0)) {
             let (volt, limit) = (Volt(volt), self.voltage);
             return Err(format!("{volt} is above the limit of {limit}"));
         }
-        if let (Some(ampere), Some(limit)) = (ampere, self.current) {
-            if above(ampere, limit.0) {
-                return Err(format!("{} is above the limit of {limit}", Ampere(ampere)));
+        if let Some(volt) = volt.filter(|v| *v < 0.0) {
+            let Some(limit) = self.negative_voltage else {
+                return Err(format!(
+                    "{} is negative, but the setup states no limit \"negative_voltage\"",
+                    Volt(volt)
+                ));
+            };
+            if above(-volt, limit.0) {
+                let (volt, limit) = (Volt(volt), Volt(-limit.0));
+                return Err(format!("{volt} is below the limit of {limit}"));
+            }
+        }
+        // It would pass every check for values above a limit.
+        // @relation(INS-020, scope=line)
+        if let Some(ampere) = ampere.filter(|a| *a < 0.0) {
+            return Err(format!("the set current {} is negative", Ampere(ampere)));
+        }
+        for (limit, direction) in [(self.current, ""), (self.current_in, " into +")] {
+            if let (Some(ampere), Some(limit)) = (ampere, limit) {
+                if above(ampere, limit.0) {
+                    return Err(format!(
+                        "{} is above the limit of {limit}{direction}",
+                        Ampere(ampere)
+                    ));
+                }
             }
         }
         if let (Some(volt), Some(ampere), Some(limit)) = (volt, ampere, self.power) {
+            let volt = volt.abs();
             if above(volt * ampere, limit.0) {
                 return Err(format!(
                     "{} and {} allow {}, which is above the limit of {limit}",
@@ -341,7 +402,7 @@ impl Limits {
         ratings: Option<&Ratings>,
     ) -> std::result::Result<(), String> {
         let fixed = ratings.filter(|ratings| ratings.fixed_ampere);
-        match (state.set_ampere, self.current) {
+        match (state.set_ampere, self.current.or(self.current_in)) {
             (_, Some(_)) if fixed.is_some_and(|ratings| ratings.has_ocp) => Ok(()),
             (None, None) if fixed.is_some() => Ok(()),
             (None, _) => Err("the current is unknown, so it counts as above the limit".into()),
@@ -364,10 +425,13 @@ impl Limits {
         };
         let power = Self {
             voltage: Volt(f64::MAX),
+            negative_voltage: Some(Volt(f64::MAX)),
             current: None,
-            power: self.power,
+            current_in: None,
+            ..self.clone()
         };
         let unknown = || "the power is unknown, so it counts as above the limit".to_string();
+        self.check_absorbed(ampere, limit, ratings)?;
         let Some(ratings) = ratings.filter(|ratings| ratings.fixed_ampere) else {
             let (volt, ampere) = volt.zip(ampere).ok_or_else(unknown)?;
             return power.check(Some(volt), Some(ampere));
@@ -386,6 +450,39 @@ impl Limits {
         }
     }
 
+    /// While an output absorbs power, a source determines its voltage, which can be
+    /// higher than the set one. Without OPP, only OVP limits it then.
+    ///
+    /// @relation(SAF-025, scope=function)
+    fn check_absorbed(
+        &self,
+        ampere: Option<f64>,
+        limit: Watt,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<(), String> {
+        if !self.absorbs || ratings.is_some_and(|ratings| ratings.has_opp) {
+            return Ok(());
+        }
+        let threshold = self
+            .current_in
+            .filter(|_| ratings.is_some_and(|r| r.has_ocp));
+        let Some(ampere) = ampere.or(threshold.map(|limit| limit.0)) else {
+            return Err("the power is unknown, so it counts as above the limit".into());
+        };
+        let volt = self.negative_voltage.map_or(0.0, |limit| limit.0);
+        let volt = volt.max(self.voltage.0);
+        match above(volt * ampere, limit.0) {
+            true => Err(format!(
+                "the output can absorb {} with {} and the voltage limit of {}, which is above \
+                 the limit of {limit}. The driver does not state that the instrument has OPP",
+                Watt(volt * ampere),
+                Ampere(ampere),
+                Volt(volt)
+            )),
+            false => Ok(()),
+        }
+    }
+
     /// The highest power that an output can have with these set values, as far
     /// as it is known. `ratings` must only have the thresholds that DenLab sets.
     ///
@@ -399,7 +496,9 @@ impl Limits {
         let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
         let threshold = self.current.filter(|_| is(|r| r.fixed_ampere && r.has_ocp));
         let ampere = ampere.into_iter().chain(threshold.map(|l| l.0));
-        let allowed = volt.zip(ampere.reduce(f64::min)).map(|(v, a)| v * a);
+        let allowed = volt
+            .zip(ampere.reduce(f64::min))
+            .map(|(v, a)| (v * a).abs());
         // Otherwise, the output may deliver more than it is made for.
         let rated = ratings.and_then(|r| r.max_watt.filter(|_| r.limits_power));
         let threshold = self.power.filter(|_| is(|r| r.fixed_ampere && r.has_opp));
@@ -447,12 +546,45 @@ impl Limits {
         let (fixed_volt, fixed_ampere) = (is(|r| r.fixed_volt), is(|r| r.fixed_ampere));
         warnings.extend(self.fixed_warnings(state, ratings));
         let (no_volt, no_ampere) = (is(|r| r.unmeasured_volt), is(|r| r.unmeasured_ampere));
-        let (volts, amperes) = (Some(self.voltage.0), self.current.map(|l| l.0));
+        let of_sign = |value: Option<f64>, positive: Option<f64>, negative| match value {
+            Some(value) if value < 0.0 => negative,
+            _ => positive,
+        };
+        let (current, current_in) = (self.current.map(|l| l.0), self.current_in.map(|l| l.0));
+        let volts = |value, inaccuracy: f64| {
+            let negative = self.negative_voltage.map_or(inaccuracy, |limit| limit.0);
+            of_sign(value, Some(self.voltage.0), Some(negative))
+        };
+        let amperes = |value| of_sign(value, current, current_in);
         for (what, value, scale, limit, left_out) in [
-            ("set voltage", state.set_volt, 1.0, volts, fixed_volt),
-            ("set current", state.set_ampere, 1.0, amperes, fixed_ampere),
-            ("voltage", state.volt, 1.01, volts, no_volt),
-            ("current", state.ampere, 1.01, amperes, no_ampere),
+            (
+                "set voltage",
+                state.set_volt,
+                1.0,
+                volts(state.set_volt, 0.0),
+                fixed_volt,
+            ),
+            (
+                "set current",
+                state.set_ampere,
+                1.0,
+                amperes(state.set_ampere),
+                fixed_ampere,
+            ),
+            (
+                "voltage",
+                state.volt,
+                1.01,
+                volts(state.volt, AROUND_ZERO),
+                no_volt,
+            ),
+            (
+                "current",
+                state.ampere,
+                1.01,
+                amperes(state.ampere),
+                no_ampere,
+            ),
             (
                 "power",
                 state.watt,
@@ -462,7 +594,7 @@ impl Limits {
             ),
         ] {
             // A value that is missing although it should be there may be anything.
-            let value = value.unwrap_or(f64::NAN) / scale;
+            let value = value.unwrap_or(f64::NAN).abs() / scale;
             if !left_out && limit.is_some_and(|limit| above(value, limit)) {
                 warnings.push(format!(
                     "The output is on and its {what} is above the limit"
@@ -523,6 +655,52 @@ pub struct OffResults {
     /// @relation(SAF-018, scope=line)
     #[serde(default)]
     pub not_switchable: Vec<String>,
+    /// Outputs that are perhaps not disconnected although they are off.
+    ///
+    /// @relation(SAF-026, scope=line)
+    #[serde(default)]
+    pub not_disconnected: Vec<NotDisconnected>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NotDisconnected {
+    pub name: String,
+    /// Such as "holds 0 V while it is off".
+    pub detail: String,
+}
+
+/// What the user must know about an output of a power supply while it is off.
+///
+/// @relation(SAF-026, scope=function)
+fn note_when_off(ratings: Option<&Ratings>) -> Option<&'static str> {
+    if ratings.is_some_and(|ratings| ratings.unswitchable) {
+        return None;
+    }
+    ratings.map_or(WhenOff::Unknown, |r| r.when_off).note()
+}
+
+impl InstrumentView {
+    fn all_notes(&self) -> Vec<String> {
+        let ratings = self.ratings.as_ref();
+        let mut notes = Vec::new();
+        if self.info.as_ref().is_some_and(|info| info.output_stays_on) {
+            notes.push("The output stays on if the connection is lost.".into());
+        }
+        if self.class.is_a(Class::PowerSupply) {
+            let note = note_when_off(ratings);
+            notes.extend(note.map(|note| format!("The output {note}.")));
+        }
+        if let Some(ratings) = ratings.filter(|ratings| ratings.no_external_voltage) {
+            let measured = match ratings.always_sees_external_voltage() {
+                true => "",
+                false => " DenLab may not notice it, so check this yourself.",
+            };
+            notes.push(format!(
+                "Do not switch on while a voltage from outside is applied to the output.{measured}"
+            ));
+        }
+        notes
+    }
 }
 
 /// Result of switching off one instrument.
@@ -545,6 +723,8 @@ struct Output {
     function: String,
     class: Class,
     limits: Limits,
+    /// Load of a function generator that its voltages apply to.
+    load: Option<Ohm>,
     view: Mutex<InstrumentView>,
     /// Warnings of the last measurement that come from the rest of the instrument.
     others: Mutex<Vec<String>>,
@@ -559,7 +739,9 @@ struct Output {
 
 impl Output {
     fn view(&self) -> InstrumentView {
-        self.view.lock().unwrap().clone()
+        let mut view = self.view.lock().unwrap().clone();
+        view.notes = view.all_notes();
+        view
     }
 
     /// Keeps a measurement and its warnings, and says whether it is a new one.
@@ -581,7 +763,7 @@ impl Output {
             false => without_thresholds(view.ratings.as_ref()),
         };
         let kept = view.state.as_ref().unwrap_or(state);
-        let mut warnings = self.limits.warnings(kept, ratings.as_ref());
+        let mut warnings = self.warnings(kept, ratings.as_ref());
         warnings.extend(self.contradiction(view.ratings.as_ref()));
         warnings.extend_from_slice(&self.others.lock().unwrap());
         view.warnings = warnings;
@@ -601,9 +783,25 @@ impl Output {
     fn checked_on(&self, state: &State) -> std::result::Result<pb::SwitchOn, String> {
         let ratings = self.view().ratings;
         let limits = &self.limits;
+        if self.class == Class::FunctionGenerator {
+            return self.checked_signal_on(state, ratings.as_ref());
+        }
+        let is_bipolar = self.class.is_a(Class::SourceMeasureUnit);
         limits.check_on(state, ratings.as_ref())?;
         let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
         let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        // @relation(SAF-026, scope=line)
+        let is_checked = fixed(|r| r.no_external_voltage && r.sees_external_voltage());
+        if is_checked && !state.output_on {
+            let volt = state.volt.unwrap_or(f64::NAN);
+            if above(volt.abs(), AROUND_ZERO) {
+                return Err(format!(
+                    "the output must not be switched on while a voltage from outside is \
+                     applied to it, and it measures {}",
+                    state.volt.map_or("nothing".into(), |v| Volt(v).to_string())
+                ));
+            }
+        }
         if let Some(ratings) = &ratings {
             let settable = state.set_ampere.filter(|_| !fixed_ampere);
             ratings.check(state.set_volt, None)?;
@@ -624,9 +822,75 @@ impl Output {
             ovp_volt: Some(limits.voltage.0),
             ocp_ampere: limits.current.map(|limit| limit.0),
             opp_watt: limits.power.map(|limit| limit.0),
+            // Without a limit, no negative voltage may appear.
+            ovp_negative_volt: is_bipolar
+                .then(|| limits.negative_voltage.map_or(0.0, |limit| limit.0)),
+            ocp_in_ampere: limits.current_in.filter(|_| is_bipolar).map(|l| l.0),
             output: self.output.clone(),
             together: Vec::new(),
+            signal: None,
         })
+    }
+
+    /// The same for a function generator.
+    ///
+    /// @relation(SAF-001, INS-016, INS-029, INS-031, scope=function)
+    fn checked_signal_on(
+        &self,
+        state: &State,
+        ratings: Option<&Ratings>,
+    ) -> std::result::Result<pb::SwitchOn, String> {
+        let signal = state.signal.ok_or(signal::UNKNOWN)?;
+        signal.check(&self.limits)?;
+        let share = self.share(ratings)?;
+        let signal = signal.scaled(1.0 / share);
+        if let Some(ratings) = ratings.and_then(|ratings| ratings.signals.as_ref()) {
+            ratings.check(&signal)?;
+        }
+        Ok(pb::SwitchOn {
+            set_volt: f64::NAN,
+            set_ampere: f64::NAN,
+            ovp_volt: Some(self.limits.voltage.0 / share),
+            output: self.output.clone(),
+            signal: Some(signal.into()),
+            ..Default::default()
+        })
+    }
+
+    /// The part of the voltage without a load that is left with the load in the
+    /// setup. The instrument only knows the first one.
+    ///
+    /// @relation(INS-031, scope=function)
+    fn share(&self, ratings: Option<&Ratings>) -> std::result::Result<f64, String> {
+        let signals = ratings.and_then(|ratings| ratings.signals.clone());
+        let share = signals.unwrap_or_default().share(self.load);
+        share.ok_or_else(|| {
+            format!(
+                "the setup states a load for {}, but the driver does not state the impedance of \
+                 this output",
+                self.name
+            )
+        })
+    }
+
+    /// Warnings for the state of the output, see [`Limits::warnings`].
+    ///
+    /// @relation(SAF-014, SAF-018, INS-029, scope=function)
+    fn warnings(&self, state: &State, ratings: Option<&Ratings>) -> Vec<String> {
+        if self.class != Class::FunctionGenerator {
+            return self.limits.warnings(state, ratings);
+        }
+        let is_on = match ratings.is_some_and(|ratings| ratings.unswitchable) {
+            true => "DenLab cannot switch the output, which may be on",
+            false => "The output is on",
+        };
+        let checked = match &state.signal {
+            _ if !state.output_on => return Vec::new(),
+            Some(signal) => signal.check(&self.limits),
+            None => Err(signal::UNKNOWN.into()),
+        };
+        let reason = checked.err();
+        Vec::from_iter(reason.map(|reason| format!("{is_on}, but {reason}")))
     }
 
     /// Warnings that do not need the state of the output.
@@ -642,7 +906,10 @@ impl Output {
             };
             let ratings = without_thresholds(ratings);
             let state = State::of(&unknown, 0, ratings.as_ref());
-            warnings.extend(self.limits.fixed_warnings(&state, ratings.as_ref()));
+            warnings.extend(match self.class {
+                Class::FunctionGenerator => self.warnings(&state, ratings.as_ref()),
+                _ => self.limits.fixed_warnings(&state, ratings.as_ref()),
+            });
         }
         warnings
     }
@@ -849,7 +1116,34 @@ fn stated_outputs(hello: &pb::Hello) -> std::result::Result<OutputRatings, Strin
         ));
     }
     check_groups(hello.protocol_version, &outputs)?;
+    check_directions(hello, &outputs)?;
     Ok(outputs)
+}
+
+/// Only an output of a source measure unit can have a negative voltage or absorb
+/// power. For another class, the service would not protect against it.
+///
+/// @relation(ARCH-012, INS-022, scope=function)
+fn check_directions(hello: &pb::Hello, outputs: &OutputRatings) -> std::result::Result<(), String> {
+    let class = |output: &str| {
+        let mut functions = hello.functions.iter();
+        let function = functions.find(|function| function.name == function_of(output));
+        let class = function.map_or(&hello.instrument_class, |own| &own.instrument_class);
+        Class::named(class)
+    };
+    for (name, ratings) in outputs {
+        let Some(ratings) = ratings else { continue };
+        let is_bipolar = ratings.min_volt.is_some_and(|volt| volt < 0.0)
+            || ratings.max_ampere_in.is_some()
+            || ratings.max_watt_in.is_some();
+        if is_bipolar && !class(name).is_some_and(|class| class.is_a(Class::SourceMeasureUnit)) {
+            return Err(format!(
+                "the driver states a negative voltage or a current into + for the output \
+                 \"{name}\", which only a SourceMeasureUnit can have"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks what a driver says about outputs that only switch together. Each of
@@ -993,7 +1287,9 @@ impl Instrument {
         let own = self.outputs.iter();
         let mut own = own.filter(|own| own.class.has_output() || own.function.is_empty());
         let Some(missing) = own.find(missing) else {
-            return Ok(());
+            let ratings = |own: &Output| outputs.get(&own.output).cloned().flatten();
+            let mut own = self.outputs.iter();
+            return own.try_for_each(|own| own.share(ratings(own).as_ref()).map(drop));
         };
         let function = &missing.function;
         if !function.is_empty() {
@@ -1053,8 +1349,12 @@ impl Instrument {
             .into_iter()
             .map(|state| {
                 let ratings = ratings.get(&state.output).cloned().flatten();
+                let mut now = State::of(&state, answer.service_time_ns, ratings.as_ref());
+                let own = self.outputs.iter().find(|own| own.output == state.output);
+                let share = own.map_or(Ok(1.0), |own| own.share(ratings.as_ref()));
+                now.signal = now.signal.zip(share.ok()).map(|(s, share)| s.scaled(share));
                 Measured {
-                    state: State::of(&state, answer.service_time_ns, ratings.as_ref()),
+                    state: now,
                     output: state.output,
                     coupled_with: state.coupled_with,
                 }
@@ -1151,6 +1451,33 @@ impl Instrument {
         }
     }
 
+    /// Outputs of power supplies that are perhaps not disconnected while they are
+    /// off, also those that the setup does not name: they are switched off too.
+    ///
+    /// @relation(SAF-026, scope=function)
+    fn not_disconnected(&self) -> Vec<NotDisconnected> {
+        let supplies = self.outputs.iter();
+        let supplies = supplies.filter(|own| own.class.is_a(Class::PowerSupply));
+        let mut all: BTreeMap<_, _> = supplies
+            .map(|own| (own.output.clone(), own.view().ratings))
+            .collect();
+        let is_named = |name: &String| self.outputs.iter().any(|own| own.output == *name);
+        let is_generator = |ratings: &Option<Ratings>| {
+            let mut classes = self.outputs.iter().map(|own| own.class);
+            ratings.as_ref().is_some_and(|r| r.signals.is_some())
+                || (!self.has_functions() && classes.all(|c| c == Class::FunctionGenerator))
+        };
+        let ratings = self.ratings.lock().unwrap().clone().into_iter();
+        all.extend(ratings.filter(|(name, own)| !is_named(name) && !is_generator(own)));
+        let note = |(name, ratings): (String, Option<Ratings>)| {
+            Some(NotDisconnected {
+                detail: note_when_off(ratings.as_ref())?.into(),
+                name: self.address(&name),
+            })
+        };
+        all.into_iter().filter_map(note).collect()
+    }
+
     fn greeting(&self) -> Option<Greeting> {
         self.greeting.lock().unwrap().clone()
     }
@@ -1211,14 +1538,14 @@ impl Instrument {
     }
 
     /// Checks the power of all outputs together. `switched_on` are those that are
-    /// to be on as well, `changed` has new set values for one output.
+    /// to be on as well, `changed` has the new state of one output.
     ///
     /// @relation(INS-019, scope=function)
     fn check_total(
         &self,
         states: &[Measured],
         switched_on: &[&Output],
-        changed: Option<(&Output, Option<f64>, Option<f64>)>,
+        changed: Option<(&Output, &State)>,
     ) -> std::result::Result<(), String> {
         let all_ratings = self.ratings.lock().unwrap().clone();
         let mut watts = Vec::new();
@@ -1235,12 +1562,25 @@ impl Instrument {
                 true => ratings,
                 false => without_thresholds(ratings.as_ref()),
             };
-            let (volt, ampere) = match changed.filter(|(own, ..)| own.output == *output) {
-                Some((_, volt, ampere)) => (volt, ampere),
-                None => highest(state, ratings.as_ref()),
+            let state = match changed.filter(|(own, _)| own.output == *output) {
+                Some((_, new)) => new,
+                None => state,
             };
-            let limits = own.map_or_else(Limits::default, |own| own.limits.clone());
-            let watt = limits.highest_power(volt, ampere, ratings.as_ref());
+            let signals = ratings
+                .as_ref()
+                .and_then(|ratings| ratings.signals.as_ref());
+            let watt = match &state.signal {
+                Some(signal) => {
+                    let share = own.map_or(Ok(1.0), |own| own.share(ratings.as_ref()));
+                    let share = share.map_err(|_| signal::UNKNOWN)?;
+                    signals.and_then(|r| r.highest_power(&signal.scaled(1.0 / share)))
+                }
+                None => {
+                    let limits = own.map_or_else(Limits::default, |own| own.limits.clone());
+                    let (volt, ampere) = highest(state, ratings.as_ref());
+                    limits.highest_power(volt, ampere, ratings.as_ref())
+                }
+            };
             watts.push((self.address(output), watt));
         }
         self.rated.lock().unwrap().check(&watts)
@@ -1411,6 +1751,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
         function: supply.function.clone(),
         class: supply.class,
         limits: limits.clone(),
+        load: supply.signal_load,
         view: Mutex::new(InstrumentView {
             name: address.into(),
             instrument: supply.instrument.clone(),
@@ -1422,13 +1763,17 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             info: None,
             limits: LimitsView {
                 volt: limits.voltage.0,
+                negative_volt: limits.negative_voltage.map(|l| l.0),
+                ampere_in: limits.current_in.map(|l| l.0),
                 ampere: limits.current.map(|l| l.0),
                 watt: limits.power.map(|l| l.0),
+                load_ohm: supply.signal_load.map(|load| load.0),
             },
             ratings: None,
             total_watt: None,
             state: None,
             warnings: Vec::new(),
+            notes: Vec::new(),
         }),
         others: Mutex::default(),
         switched_off: AtomicU64::new(0),
@@ -1781,6 +2126,7 @@ impl Service {
             }
             _ => output_ratings(info.outputs),
         };
+        let actual = actual.and_then(|actual| check_directions(&hello, &actual).map(|()| actual));
         let actual = actual.map_err(ConnectError::Rejected)?;
         if let Some(name) = actual.keys().find(|name| !model.contains_key(*name)) {
             let reason = format!("the driver has not stated the output \"{name}\" before");
@@ -2171,9 +2517,12 @@ impl Service {
             let names = instrument.unswitchable().into_iter();
             names.map(|name| instrument.address(&name))
         });
+        let instruments = self.instruments.values();
+        let not_disconnected = instruments.flat_map(|own| own.not_disconnected());
         OffResults {
             outputs: results,
             not_switchable: not_switchable.collect(),
+            not_disconnected: not_disconnected.collect(),
         }
     }
 
@@ -2219,7 +2568,7 @@ impl Service {
         &self,
         output: &Output,
         action: Action,
-        values: (Option<f64>, Option<f64>),
+        values: impl Into<Values<'_>>,
         work: impl Future<Output = Result<InstrumentView>>,
     ) -> Result<InstrumentView> {
         let number = self.recorder.begin(&output.name, action, values);
@@ -2300,6 +2649,19 @@ impl Service {
                     names.join(", ")
                 )))
             }
+        }
+    }
+
+    /// Like `target`, only for this class.
+    fn target_of(&self, name: &str, class: Class) -> Result<Target<'_>> {
+        let target = self.target(name)?;
+        let name = &target.output.name;
+        match target.output.class {
+            own if own.is_a(class) => Ok(target),
+            Class::FunctionGenerator => Err(rejected(format!(
+                "{name} is a function generator, use \"denlab generate {name}\""
+            ))),
+            own => Err(rejected(format!("{name} is not a {class}, but a {own}"))),
         }
     }
 
@@ -2482,7 +2844,7 @@ impl Service {
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
-        let target = self.target(name)?;
+        let target = self.target_of(name, Class::PowerSupply)?;
         let work = self.set_values(target, User::Client, volt, ampere);
         self.recorded(target.output, Action::Set, (volt, ampere), work)
             .await
@@ -2495,7 +2857,7 @@ impl Service {
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
-        let target = self.target(name)?;
+        let target = self.target_of(name, Class::PowerSupply)?;
         let work = self.set_values(target, User::Test, volt, ampere);
         self.recorded(target.output, Action::Set, (volt, ampere), work)
             .await
@@ -2532,11 +2894,15 @@ impl Service {
         volt: Option<f64>,
         ampere: Option<f64>,
     ) -> Result<InstrumentView> {
-        let valid = |value: Option<f64>| value.is_none_or(|v| v.is_finite() && v >= 0.0);
-        if !valid(volt) || !valid(ampere) {
+        let Target { instrument, output } = target;
+        // @relation(INS-020, scope=line)
+        let bipolar = output.class.is_a(Class::SourceMeasureUnit);
+        let is = |value: Option<f64>, bipolar| {
+            value.is_none_or(|value| value.is_finite() && (bipolar || value >= 0.0))
+        };
+        if !is(volt, bipolar) || !is(ampere, false) {
             return Err(rejected("a set value must not be negative"));
         }
-        let Target { instrument, output } = target;
         let limits = &output.limits;
         limits.check(volt, ampere).map_err(rejected)?;
         let _command = instrument.commands.lock().await;
@@ -2568,7 +2934,7 @@ impl Service {
         // A fixed one stays the same, so it does not matter if it is unknown.
         let or = |fixed: bool| if fixed { 1.0 } else { f64::NAN };
         let power = |volt: Option<f64>, ampere: Option<f64>| {
-            volt.unwrap_or(or(fixed_volt)) * ampere.unwrap_or(or(fixed_ampere))
+            volt.unwrap_or(or(fixed_volt)).abs() * ampere.unwrap_or(or(fixed_ampere))
         };
         // A test sets one value after the other while the output is off. The old
         // other one does not matter then: switching on checks both again.
@@ -2576,6 +2942,16 @@ impl Service {
         let old_power = power(old_volt, old_ampere);
         // An unknown power may have been lower.
         let rises = old_power.is_nan() || above(power(new_volt, new_ampere), old_power);
+        // The power that an output absorbs does not depend on the set voltage.
+        let absorbs_more = limits.absorbs
+            && ampere.is_some_and(|new| old_ampere.is_none_or(|old| above(new, old)));
+        if matters && absorbs_more {
+            if let Some(limit) = limits.power {
+                limits
+                    .check_absorbed(new_ampere, limit, ratings.as_ref())
+                    .map_err(rejected)?;
+            }
+        }
         if matters && rises {
             limits
                 .check_power(new_volt, new_ampere, ratings.as_ref())
@@ -2585,14 +2961,18 @@ impl Service {
             }
             // Lowering one value is possible, also if the other one is unknown.
             let rises = |new: Option<f64>, old: Option<f64>| match (new, old) {
-                (Some(new), Some(old)) => above(new, old),
+                (Some(new), Some(old)) => above(new.abs(), old.abs()),
                 (new, _) => new.is_some(),
             };
             let rises = rises(new_volt, old_volt) || rises(new_ampere, old_ampere);
             if state.output_on && rises {
-                let changed = Some((output, new_volt, new_ampere));
+                let new = State {
+                    set_volt: new_volt,
+                    set_ampere: new_ampere,
+                    ..state.clone()
+                };
                 instrument
-                    .check_total(&states, &[], changed)
+                    .check_total(&states, &[], Some((output, &new)))
                     .map_err(rejected)?;
             }
         }
@@ -2602,6 +2982,65 @@ impl Service {
             output: output.output.clone(),
         });
         self.command_to(target, &token, set).await
+    }
+
+    /// Sets the signal of a function generator, if it is within the limits.
+    ///
+    /// @relation(SAF-001, INS-016, INS-029, INS-031, scope=function)
+    pub async fn generate(&self, name: &str, wanted: &Generate) -> Result<InstrumentView> {
+        let target = self.target_of(name, Class::FunctionGenerator)?;
+        let work = self.set_signal(target, wanted);
+        self.recorded(target.output, Action::Generate, wanted, work)
+            .await
+    }
+
+    async fn set_signal(&self, target: Target<'_>, wanted: &Generate) -> Result<InstrumentView> {
+        wanted.check().map_err(rejected)?;
+        let Target { instrument, output } = target;
+        let signal = wanted.signal();
+        signal.check(&output.limits).map_err(rejected)?;
+        let _command = instrument.commands.lock().await;
+        self.may_change(output, User::Client)?;
+        let token = self.ready(instrument).await?;
+        // Now that it is connected, these are the ratings of the instrument.
+        let ratings = output.view().ratings;
+        let share = output.share(ratings.as_ref()).map_err(rejected)?;
+        let unloaded = signal.scaled(1.0 / share);
+        if let Some(ratings) = ratings.and_then(|ratings| ratings.signals) {
+            ratings.check(&unloaded).map_err(rejected)?;
+        }
+        let states = self.current(instrument, &token).await?;
+        let state = states.iter().find(|state| state.output == output.output);
+        let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+        if let Some(seen) = wanted.based_on {
+            let now = state.state.signal;
+            if !now.is_some_and(|now| now.is_like(&seen)) {
+                return Err(rejected(
+                    "the signal has changed in the meantime, so nothing was set. Check it and \
+                     try again",
+                ));
+            }
+        }
+        let old = state.state.signal.and_then(|signal| signal.extreme());
+        let rises = old.is_none_or(|old| {
+            let new = signal.extreme().map_or(f64::NAN, f64::abs);
+            above(new, old.abs())
+        });
+        if state.state.output_on && rises {
+            let new = State {
+                signal: Some(signal),
+                ..state.state.clone()
+            };
+            instrument
+                .check_total(&states, &[], Some((output, &new)))
+                .map_err(rejected)?;
+        }
+        let generate = Request::Generate(pb::Generate {
+            signal: Some(unloaded.into()),
+            samples: wanted.samples.clone(),
+            output: output.output.clone(),
+        });
+        self.command_to(target, &token, generate).await
     }
 
     async fn current(&self, instrument: &Instrument, token: &str) -> Result<Vec<Measured>> {
@@ -2986,8 +3425,108 @@ mod tests {
     fn limits() -> Limits {
         Limits {
             voltage: Volt(12.0),
+            negative_voltage: None,
             current: Some(Ampere(1.0)),
+            current_in: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
+            absorbs: false,
+        }
+    }
+
+    /// @relation(SAF-025, scope=function)
+    #[test]
+    fn limits_apply_to_both_signs() {
+        let both = Limits {
+            negative_voltage: Some(Volt(5.0)),
+            current_in: Some(Ampere(0.5)),
+            ..limits()
+        };
+        for (limits, volt, ampere, reason) in [
+            (&both, Some(-5.0), Some(0.5), ""),
+            (&both, Some(-5.1), None, "-5.1 V is below the limit of -5 V"),
+            (&both, None, Some(0.6), "above the limit of 0.5 A into +"),
+            (&limits(), Some(-0.1), None, "states no limit"),
+        ] {
+            match limits.check(volt, ampere) {
+                Ok(()) => assert_eq!(reason, ""),
+                Err(error) => assert!(!reason.is_empty() && error.contains(reason), "{error}"),
+            }
+        }
+        // The power counts in every quadrant.
+        let wide = Limits {
+            negative_voltage: Some(Volt(12.0)),
+            ..limits()
+        };
+        assert!(wide.check(Some(-12.0), Some(0.6)).is_err());
+        // An instrument could report a set current with the wrong sign.
+        assert!(both.check(None, Some(-0.4)).is_err());
+
+        let warned = |limits: &Limits, volt: f64, ampere: f64| {
+            let state = pb::PowerSupplyState {
+                output_on: true,
+                volt,
+                ampere,
+                ..Default::default()
+            };
+            let warnings = limits.warnings(&State::of(&state, 0, None), None);
+            warnings.join(";")
+        };
+        assert_eq!(warned(&both, -5.0, -0.5), "");
+        assert!(warned(&both, -5.1, 0.0).contains("its voltage is above"));
+        assert!(warned(&both, 1.0, -0.6).contains("its current is above"));
+        assert_eq!(warned(&both, 1.0, 0.6), "");
+        assert_eq!(warned(&limits(), -0.05, 0.0), "", "only inaccurate");
+        assert!(warned(&limits(), -0.2, 0.0).contains("its voltage is above"));
+        assert!(warned(&wide, 10.0, -0.7).contains("its power is above"));
+    }
+
+    /// @relation(SAF-025, scope=function)
+    #[test]
+    fn absorbed_power_does_not_depend_on_the_set_voltage() {
+        let state = pb::PowerSupplyState {
+            set_volt: 1.0,
+            set_ampere: 1.0,
+            ..Default::default()
+        };
+        let state = State::of(&state, 0, None);
+        let unit = Limits {
+            absorbs: true,
+            ..limits()
+        };
+        // A source could bring the output up to 12 V.
+        let error = unit.check_on(&state, None).unwrap_err();
+        assert!(error.contains("can absorb 12 W with 1 A"), "{error}");
+        let opp = Ratings {
+            has_opp: true,
+            ..Default::default()
+        };
+        assert_eq!(unit.check_on(&state, Some(&opp)), Ok(()));
+        assert_eq!(limits().check_on(&state, None), Ok(()));
+    }
+
+    /// @relation(ARCH-012, INS-022, scope=function)
+    #[test]
+    fn only_a_source_measure_unit_states_both_directions() {
+        let negative = pb::Ratings {
+            min_volt: Some(-1.0),
+            ..Default::default()
+        };
+        let absorbing = pb::Ratings {
+            max_ampere_in: Some(1.0),
+            ..Default::default()
+        };
+        for ratings in [negative, absorbing] {
+            for (class, accepted) in [("PowerSupply", false), ("SourceMeasureUnit", true)] {
+                let hello = pb::Hello {
+                    protocol_version: 1,
+                    instrument_class: class.into(),
+                    ratings: Some(ratings.clone()),
+                    ..Default::default()
+                };
+                let error = stated_outputs(&hello).err().unwrap_or_default();
+                assert_eq!(error.is_empty(), accepted, "{class}: {error}");
+                assert!(accepted || error.contains("which only a SourceMeasureUnit can have"));
+            }
         }
     }
 
@@ -3108,8 +3647,11 @@ mod tests {
         let check = |volt, ampere: Option<f64>, watt: Option<f64>, ratings: Ratings| {
             let limits = Limits {
                 voltage: Volt(volt),
+                negative_voltage: None,
                 current: ampere.map(Ampere),
+                current_in: ampere.map(Ampere),
                 power: watt.map(Watt),
+                absorbs: false,
             };
             let state = State::of(&unknown, 0, Some(&ratings));
             let problem = limits.check_on(&state, Some(&ratings)).err();

@@ -1,7 +1,9 @@
 """What every driver in Python has in common.
 
 A driver implements :class:`PowerSupply`, or :class:`PowerSupplies` for several
-outputs, and calls :func:`main`. This module takes care of the driver protocol, the sign of life and the switch-off
+outputs, and calls :func:`main`. If the outputs can also have a negative voltage or
+absorb power, it is :class:`SourceMeasureUnit` or :class:`SourceMeasureUnits`. This
+module takes care of the driver protocol, the sign of life and the switch-off
 function. ``docs/driver-protocol.md`` describes the rules.
 
 @relation(ARCH-008, ARCH-009, INS-004, SAF-009, scope=file)
@@ -37,6 +39,15 @@ COUPLINGS = {
     "detected": "COUPLING_DETECTED",
 }
 
+#: Values of :attr:`Ratings.when_off` and their names in the protocol. Another one is
+#: an error, so that no typing mistake hides that a battery is short-circuited.
+WHEN_OFF = {
+    "unknown": "WHEN_OFF_UNSPECIFIED",
+    "disconnected": "WHEN_OFF_DISCONNECTED",
+    "zero_volt": "WHEN_OFF_ZERO_VOLT",
+    "other": "WHEN_OFF_OTHER",
+}
+
 #: Seconds until the service has answered the greeting.
 WELCOME_TIMEOUT = 10.0
 #: Seconds after which the driver starts its switch-off function instead of
@@ -67,6 +78,12 @@ class Ratings:
     max_volt: float | None = None
     max_ampere: float | None = None
     max_watt: float | None = None
+    #: Only for a :class:`SourceMeasureUnit`: the highest current into ``+`` and the
+    #: highest power that the output can absorb. ``min_volt`` can be negative then.
+    #:
+    #: @relation(INS-022, scope=line)
+    max_ampere_in: float | None = None
+    max_watt_in: float | None = None
     #: The instrument itself keeps the power below ``max_watt``, for example by
     #: lowering the voltage. Switching off because of too much power does not
     #: count.
@@ -81,8 +98,10 @@ class Ratings:
     unmeasured_volt: bool = False
     unmeasured_ampere: bool = False
     #: The instrument switches the output off by itself above the thresholds for
-    #: the current and the power in ``set_protection``. Only matters if
-    #: ``fixed_ampere`` is stated (SAF-019).
+    #: the current and the power in ``set_protection``. Matters if
+    #: ``fixed_ampere`` is stated (SAF-019), and for a :class:`SourceMeasureUnit`:
+    #: with ``has_opp``, the service need not assume that a source brings the output
+    #: up to the voltage limit while it absorbs power (SAF-025).
     has_ocp: bool = False
     has_opp: bool = False
     #: DenLab cannot switch the output, so it may always be on (SAF-018). This
@@ -92,6 +111,16 @@ class Ratings:
     #: this one (SAF-017). Each of them states all others, in the ratings of the
     #: model. ``switch`` for one of them switches all.
     switched_with: list[str] = field(default_factory=list)
+    #: What the output does while it is switched off, a key of :data:`WHEN_OFF`.
+    #: DenLab shows it unless it is "disconnected" (SAF-026).
+    when_off: str = "unknown"
+    #: The output must not be switched on while a voltage from outside is applied to
+    #: it. DenLab then refuses this, if the instrument measures the voltage.
+    no_external_voltage: bool = False
+    #: While the output is switched off, the instrument does not measure the voltage
+    #: at the terminals, for example because its relay is open. DenLab then only shows
+    #: the restriction.
+    unmeasured_when_off: bool = False
 
 
 @dataclass
@@ -182,6 +211,9 @@ class PowerSupply:
     @relation(INS-001, scope=class)
     """
 
+    #: Class of the instrument in the protocol. Drivers do not change it, they
+    #: choose the base class.
+    CLASS = "PowerSupply"
     #: Resolution of the set values in volts and amperes. Values read back may
     #: differ by half of it.
     RESOLUTION = (0.001, 0.001)
@@ -231,6 +263,31 @@ class PowerSupply:
         """Unlocks the controls on the instrument."""
 
 
+class SourceMeasureUnit(PowerSupply):
+    """Driver for an instrument with one output that can have negative voltages or
+    absorb power, or both.
+
+    In :class:`State`, voltage and current have signs: the current is positive if it
+    flows out of ``+``. The set current is without a sign and applies to both
+    directions.
+
+    @relation(INS-022, scope=class)
+    """
+
+    CLASS = "SourceMeasureUnit"
+
+    def set_negative_protection(self, volt: float, ampere: float | None) -> None:
+        """Sets the thresholds for negative voltages, without the sign, and for the
+        current into ``+``, as far as the instrument has them. With 0 V, no negative
+        voltage may appear.
+
+        It runs after :meth:`set_protection`, before the output is switched on.
+
+        @relation(SAF-025, scope=function)
+        """
+        raise NotImplementedError
+
+
 class PowerSupplies:
     """Driver for a power supply with several outputs. Every output has a name.
 
@@ -244,6 +301,9 @@ class PowerSupplies:
     #: ``State.coupled_with``, "impossible" if the instrument cannot couple them.
     #: Otherwise, DenLab shows a warning.
     COUPLING: str = "unspecified"
+
+    #: See :class:`PowerSupply`.
+    CLASS = "PowerSupply"
 
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -316,11 +376,25 @@ class PowerSupplies:
         """Unlocks the controls on the instrument."""
 
 
-class Single(PowerSupplies):
+class SourceMeasureUnits(PowerSupplies):
+    """Like :class:`SourceMeasureUnit`, but with several outputs.
+
+    @relation(INS-022, scope=class)
+    """
+
+    CLASS = "SourceMeasureUnit"
+
+    def set_negative_protection(self, output: str, volt: float, ampere: float | None) -> None:
+        """See :meth:`SourceMeasureUnit.set_negative_protection`."""
+        raise NotImplementedError
+
+
+class Single(SourceMeasureUnits):
     """An instrument with one output, which has no name."""
 
     def __init__(self, driver: PowerSupply) -> None:
         self.driver = driver
+        self.CLASS = driver.CLASS
         super().__init__(driver.config)
 
     @property
@@ -356,6 +430,9 @@ class Single(PowerSupplies):
 
     def set_protection(self, output: str, volt: float | None, ampere: float | None, watt: float | None) -> None:
         self.driver.set_protection(volt, ampere, watt)
+
+    def set_negative_protection(self, output: str, volt: float, ampere: float | None) -> None:
+        self.driver.set_negative_protection(volt, ampere)
 
     def switch(self, output: str, on: bool) -> None:
         self.driver.switch(on)
@@ -440,6 +517,10 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
         for on in outputs:
             ovp, ocp, opp = (value(key, on) for key in ("ovp_volt", "ocp_ampere", "opp_watt"))
             driver.set_protection(on.output, ovp, ocp, opp)
+            # @relation(SAF-025, scope=line)
+            negative = value("ovp_negative_volt", on)
+            if negative is not None:
+                driver.set_negative_protection(on.output, negative, value("ocp_in_ampere", on))
         states = driver.read()
         for on in outputs:
             uncoupled(states, on.output)
@@ -612,7 +693,9 @@ class Runner:
         return [self.pb.Output(name=name, ratings=self.ratings(ratings)) for name, ratings in outputs.items()]
 
     def ratings(self, ratings: Ratings | None) -> Any:
-        return None if ratings is None else self.pb.Ratings(**asdict(ratings))
+        if ratings is None:
+            return None
+        return self.pb.Ratings(**asdict(ratings) | {"when_off": WHEN_OFF[ratings.when_off]})
 
     def instrument(self, ratings: InstrumentRatings | None) -> Any:
         if ratings is None:
@@ -667,7 +750,7 @@ class Runner:
         outputs = self.driver.outputs()
         hello = pb.Hello(
             protocol_version=PROTOCOL_VERSION,
-            instrument_class="PowerSupply",
+            instrument_class=self.driver.CLASS,
             checks_values=self.driver.checks_values(),
             coupling=COUPLINGS[self.driver.COUPLING],
             instrument=self.instrument(self.driver.instrument()),

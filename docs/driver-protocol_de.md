@@ -128,6 +128,23 @@ auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dan
 beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
 noch eingeschaltet.
 
+## Ausgeschaltete Ausgänge
+
+Gib in `when_off` der Nenndaten an, was ein Ausgang eines Netzteils tut, während er
+ausgeschaltet ist: `WHEN_OFF_DISCONNECTED` (getrennt), `WHEN_OFF_ZERO_VOLT`, wenn er
+0 V hält und damit einen angeschlossenen Akku kurzschließt, oder `WHEN_OFF_OTHER`.
+Ist er nicht getrennt, zeigt DenLab das an, auch nach `denlab all-off`. Weißt Du es
+nicht, lass es weg: DenLab zeigt dann, dass der Ausgang vielleicht nicht getrennt ist.
+
+Misst das Gerät bei ausgeschaltetem Ausgang, melde diese Werte. Darf der Ausgang nicht
+eingeschaltet werden, während eine fremde Spannung an ihm anliegt, gib
+`no_external_voltage` an. DenLab lehnt das Einschalten dann oberhalb von 0,1 V ab,
+und auch, wenn die Spannung fehlt. Ein noch geladener Kondensator zählt mit. Misst das
+Gerät bei ausgeschaltetem Ausgang nicht die Spannung an den Klemmen, zum Beispiel weil
+sein Relais offen ist, gib `unmeasured_when_off` an. DenLab zeigt die Einschränkung
+dann nur an. Ein Ausgang, der 0 V hält, sieht eine solche Spannung nie. Prüfe deshalb
+im Treiber den Strom.
+
 ## Ausgänge, die nur gemeinsam schalten
 
 Kann das Gerät mehrere Ausgänge nur gemeinsam schalten, nennen die Nenndaten jedes
@@ -136,6 +153,54 @@ sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
 `together`: Der Treiber setzt die Schwellen aller, vergleicht die Sollwerte aller
 und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
 auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
+
+## Source-Measure-Units
+
+Die Klasse `SourceMeasureUnit` ist für ein Netzteil, dessen Ausgänge eine negative
+Spannung haben, Leistung aufnehmen oder beides können. Alle Regeln für ein Netzteil
+gelten. Dazu kommt:
+
+- Eine Spannung ist positiv, wenn `+` das höhere Potential hat, ein Strom, wenn er
+  aus `+` herausfließt. Der Treiber rechnet die Werte um, wenn das Gerät es anders
+  macht.
+- In den Nenndaten kann `min_volt` negativ sein. `max_ampere_in` und `max_watt_in`
+  sind der höchste Strom in `+` hinein und die höchste Leistung, die er aufnehmen
+  kann. Der Dienst lehnt einen Treiber einer anderen Klasse ab, der sie angibt.
+  Der Sollstrom muss innerhalb beider Nennwerte liegen. `max_watt_in` wird bisher nur
+  angezeigt.
+- Gib an, ob das Gerät OPP hat (`has_opp`). Während ein Ausgang Leistung aufnimmt,
+  bestimmt eine Quelle seine Spannung. Ohne OPP prüft der Dienst die Leistung deshalb
+  mit dem Spannungslimit statt mit der Sollspannung.
+- Der Sollstrom hat kein Vorzeichen und gilt für beide Richtungen. Hat das Gerät
+  dafür getrennte Werte, stellt der Treiber beide ein.
+- `SwitchOn` enthält auch `ovp_negative_volt`, ohne Vorzeichen, und `ocp_in_ampere`
+  für den Strom in `+` hinein. Der Treiber stellt sie ein, soweit das Gerät sie hat.
+  Bei 0 V darf keine negative Spannung auftreten.
+
+## Funktionsgeneratoren
+
+Die Klasse `FunctionGenerator` bekommt dieselben Anfragen wie `PowerSupply`, mit
+`Generate` statt `Set`. Auch die Regeln zum Abschalten und zum Lebenszeichen gelten.
+Der Treiber
+
+- gibt in `signals` der Nenndaten an, was seine Ausgänge können, mindestens die
+  Impedanz `output_ohm`. Ohne sie kann der Aufbau keine Last nennen.
+- **rechnet alle Spannungen in die an den Klemmen ohne Last um.** Ein Gerät, das auf
+  eine Last von 50 Ohm eingestellt ist, erzeugt das Doppelte der angezeigten Spannung.
+- beantwortet jede Anfrage mit dem Signal, das er aus dem Gerät gelesen hat, auch bei
+  ausgeschaltetem Ausgang. Ein Signal, das das Protokoll nicht kennt, etwa Rauschen,
+  meldet er mit `SHAPE_UNSPECIFIED`.
+- rundet einen Wert auf die nächste Stufe des Geräts und lehnt einen Wert außerhalb
+  seines Bereichs oder eine Form ab, die es nicht hat.
+- wählt die Reihenfolge seiner Befehle so, dass bei eingeschaltetem Ausgang **kein
+  Wert auf dem Weg außerhalb des alten und des neuen Signals liegt**. Er senkt zum
+  Beispiel erst die Amplitude und erhöht dann den Offset.
+- beantwortet `Generate` innerhalb von 1 Sekunde, auch bei vielen Abtastwerten.
+- vergleicht vor dem Einschalten das Signal mit dem in `SwitchOn`. Hat das Gerät einen
+  Schutz gegen zu hohe Spannung, ist `ovp_volt` der höchste Wert für beide Polaritäten.
+
+In Rust hat der Trait `PowerSupplies` dafür die Methode `generate`. Die Bibliothek für
+Python unterstützt diese Klasse noch nicht.
 
 ## Mehrere Funktionen
 

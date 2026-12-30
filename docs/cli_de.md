@@ -31,6 +31,7 @@ denlab stop
 | `denlab status [NAME]` | zeigt den Zustand aller Geräte oder eines Geräts |
 | `denlab measure NAME` | misst Spannung und Strom sofort |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | stellt einen oder beide Werte ein |
+| `denlab generate NAME --frequency "1 kHz" --amplitude "2 V"` | stellt das Signal eines [Funktionsgenerators](#funktionsgenerator) ein |
 | `denlab on NAME`, `denlab off NAME` | schaltet den Ausgang |
 | `denlab all-off` | schaltet alle Ausgänge aller Geräte im Aufbau ab |
 | `denlab capture NAME --channel 1 --time "500 us"` | [zeichnet Signale](#oszilloskop) mit einem Oszilloskop auf |
@@ -64,8 +65,8 @@ Name wie `combo.scope` oder `combo.supply.ch1`.
 
 Solange der Dienst läuft, bietet er auf diesem Rechner unter
 <http://localhost:7370> die Weboberfläche an. **Test bench** zeigt den Prüfling,
-die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte links, Oszilloskope
-rechts. Die Geräte lassen sich dort
+die Geräte und ihre Verbindungen mit Live-Werten: Netzgeräte und
+Funktionsgeneratoren links, Oszilloskope rechts. Die Geräte lassen sich dort
 bedienen, ein Doppelklick öffnet alle Einstellungen. **Panels** zeigt für jedes
 Gerät ein Bedienfeld:
 
@@ -111,6 +112,12 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 
   ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
 
+- Dort gibt es auch **Add wait point**. Der Schritt wartet dann zum gewählten
+  Zeitpunkt, bis ein Messwert in seinen Grenzen liegt. Die Zeitleiste zeigt
+  Wartepunkte als gelbe Balken.
+
+  ![Wartepunkt im Editor](images/wait-point.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
   ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
@@ -154,6 +161,40 @@ denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger 
 Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich. Sie
 ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
 zeigt nur, ob das Oszilloskop verbunden ist.
+
+## Funktionsgenerator
+
+Ein Gerät der Klasse `FunctionGenerator` erzeugt Signalverläufe:
+
+```sh
+denlab generate generator --shape square --frequency "1 kHz" --amplitude "2 V" --offset "500 mV"
+denlab on generator
+```
+
+- `--shape` ist `sine`, `square`, `triangle` oder `ramp`, ohne Angabe `sine`.
+- `--amplitude` ist der **Spitzenwert**: Dieses Signal geht von -1,5 V bis 2,5 V.
+- `--samples DATEI` erzeugt statt einer Standardform einen eigenen Verlauf. Die
+  Datei enthält für eine Periode eine Zahl zwischen -1 und 1 pro Zeile, höchstens
+  100 000. Die Amplitude skaliert sie.
+- `--periods 5` erzeugt fünf Perioden nach dem Einschalten. Der Ausgang bleibt
+  danach an. Ohne Angabe läuft das Signal dauernd.
+- Jeder Befehl stellt das ganze Signal ein, auch bei eingeschaltetem Ausgang. Was
+  fehlt, bekommt den Standardwert, nicht den letzten Wert.
+- Der Treiber lehnt Werte ab, die außerhalb des Bereichs des Geräts liegen.
+
+**Alle Spannungen gelten ohne Last**, außer der
+[Aufbau](#funktionsgenerator-im-aufbau) nennt die Last. Viele Generatoren zeigen
+stattdessen die Spannung mit einer Last von 50 Ohm an: Ohne diese Last ist sie
+doppelt so hoch.
+
+![Prüfplatz mit Funktionsgenerator, Netzgerät, Verstärker und Oszilloskop](images/function-generator.png)
+
+Das Bedienfeld in der Weboberfläche hat alle Einstellungen, auch die Datei mit
+einem eigenen Verlauf. Der Prüfplatz zeigt Frequenz und Amplitude. DenLab zeigt das
+Signal, das am Gerät eingestellt ist. Es misst das Signal nicht.
+
+Eine [Aufzeichnung](#aufzeichnungen) enthält das Signal. [Tests](#test-datei)
+können einen Funktionsgenerator noch nicht verwenden.
 
 ## Aufzeichnungen
 
@@ -247,8 +288,8 @@ connections:        # Netze mit Namen, jedes verbindet mindestens zwei Anschlüs
   ground: [supply.-, dut.GND]
 ```
 
-Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Oszilloskop `CH1` bis `CH4`
-und `GND`. Der gezeichnete Prüfplatz zeigt ein Oszilloskop noch nicht. Die Namen der Anschlüsse am
+Ein Netzgerät hat die Anschlüsse `+` und `-`, ein Funktionsgenerator `OUT` und
+`GND`, ein Oszilloskop `CH1` bis `CH4` und `GND`. Die Namen der Anschlüsse am
 Prüfadapter und am Prüfling (DUT) sind frei. Der Prüfadapter leitet nur weiter:
 Seine Anschlüsse in einem Netz sind miteinander verbunden. Ein
 Anschluss gehört nur zu einem Netz.
@@ -319,6 +360,14 @@ ist. Sieh für ihn einen Schalter in Hardware vor. In der Simulation heißt das
 `not_switchable: true` in den Nenndaten.
 
 ![Prüfplatz nach dem Abschalten aller Ausgänge; einen davon kann DenLab nicht schalten](images/not-switchable.png)
+
+Manche Ausgänge sind ausgeschaltet nicht getrennt, sondern halten zum Beispiel 0 V.
+Ein angeschlossener Akku wird dann kurzgeschlossen. `denlab status`, die
+Weboberfläche und `denlab all-off` (`not_disconnected` in JSON) zeigen das, auch wenn
+der Treiber es nicht weiß. In der Simulation ist es `when_off: zero_volt` in den
+Nenndaten. Sonst misst ein ausgeschalteter simulierter Ausgang die Spannung seiner
+`source`. Mit `no_external_voltage: true` schaltet DenLab einen Ausgang nicht ein, der
+schon eine fremde Spannung misst.
 
 Manche Geräte können mehrere Ausgänge nur gemeinsam schalten. DenLab zeigt, welche
 das sind, und `on` und `off` für einen davon gelten für alle. Es schaltet sie nur
@@ -424,6 +473,79 @@ instruments:
     driver: simulated   # oder ein Befehl, siehe drivers/hantek-6254bc
 ```
 
+#### Funktionsgenerator im Aufbau
+
+```yaml
+instruments:
+  generator:
+    class: FunctionGenerator
+    driver: simulated
+    limits: {voltage: 5 V}  # ohne Angabe 42 V
+    load: 50 Ohm            # was angeschlossen ist, falls bekannt
+    simulation:             # nur für den Treiber "simulated"
+      ratings: {voltage: 20 V, frequency: 25 MHz, output_impedance: 50 Ohm}
+```
+
+- Die Spannungsgrenze gilt für **den höchsten und den niedrigsten Wert des
+  Signals**, also für Offset und Amplitude zusammen: Mit 5 V ist eine Amplitude von
+  3 V bei einem Offset bis 2 V möglich. Auch bei einem eigenen Verlauf zählt die
+  Amplitude, selbst wenn seine Abtastwerte sie nicht erreichen.
+- Grenzen für Strom und Leistung gibt es nicht, weil DenLab beides an einem
+  Generator weder einstellen noch messen kann.
+- Mit `load` gelten alle Spannungen dieses Ausgangs mit dieser Last, auch die
+  Grenze. DenLab rechnet sie mit der Ausgangsimpedanz um, die der Treiber angibt.
+  Fehlt die Last in Wirklichkeit, ist die Spannung höher als die Grenze, bei 50 Ohm
+  doppelt so hoch. Gib sie deshalb nur an, wenn sie immer angeschlossen ist.
+- Ein Generator kann [mehrere Ausgänge](#mehrere-ausgänge) haben und
+  [eine von mehreren Funktionen](#mehrere-funktionen) eines Geräts sein. Die
+  Anschlüsse heißen dann zum Beispiel `combo.generator.OUT`.
+
+Das simulierte Oszilloskop sieht das Signal des simulierten Generators noch nicht.
+[`examples/generator.yaml`](../examples/generator.yaml) ist ein Aufbau zum
+Ausprobieren.
+
+#### Source-Measure-Unit im Aufbau
+
+Eine Source-Measure-Unit (SMU) ist ein Netzteil, dessen Ausgänge auch eine negative
+Spannung haben, Leistung aufnehmen oder beides können. Ihre Klasse ist
+`SourceMeasureUnit`. Sie funktioniert überall wie ein Netzteil, auch in der
+Weboberfläche und in einem Test, und hat mehr Limits:
+
+```yaml
+instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits:
+      voltage: 15 V
+      negative_voltage: 5 V  # erlaubt bis -5 V; ohne Angabe keine negative Spannung
+      current: 2 A           # aus + heraus
+      current_in: 1 A        # in + hinein, ohne Angabe wie current
+      power: 20 W            # für Abgeben und Aufnehmen
+    simulation:
+      load: 1 Ohm            # Innenwiderstand der Quelle
+      source: 12 V           # zum Beispiel ein Akku
+      ratings: {voltage: 20 V, negative_voltage: 20 V, current: 3 A, current_in: 3 A, power_in: 12 W}
+```
+
+- `denlab set smu --voltage "-5 V"` stellt eine negative Spannung ein. In einem
+  Test können Spannungen noch nicht negativ sein.
+- Ein gemessener Strom ist negativ, wenn er in `+` hineinfließt. `denlab status` und
+  die Weboberfläche zeigen, ob der Ausgang Leistung abgibt oder aufnimmt.
+- Der eingestellte Strom ist der höchste in beiden Richtungen. DenLab kann die
+  Richtungen noch nicht getrennt einstellen. Ein Sollstrom muss deshalb innerhalb
+  beider Limits liegen.
+- Während der Ausgang Leistung aufnimmt, bestimmt die Quelle die Spannung. Sie kann
+  höher sein als die eingestellte. Hat das Gerät kein OPP, prüft DenLab das
+  Leistungslimit deshalb mit dem Spannungslimit. Gib ein Spannungslimit an, das zu
+  Deiner Quelle passt.
+- Beim Einschalten stellt der Treiber OVP und OCP für beide Vorzeichen ein, soweit
+  das Gerät sie hat.
+
+![Prüfplatz mit einer Source-Measure-Unit, die Leistung aus einem Akku aufnimmt](images/source-measure-unit.png)
+
+[`examples/smu.yaml`](../examples/smu.yaml) ist ein Aufbau zum Ausprobieren.
+
 #### Echte Geräte
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
@@ -484,9 +606,13 @@ steps:
   bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
   gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
   Spannung von 12 V bei 10 s auf 24 V bei 20 s.
+- **Wartepunkte** (`wait_until`): Der Schritt wartet, bis ein Messwert in seinem
+  Bereich liegt, zum Beispiel bis die Versorgungsspannung erreicht ist. Siehe
+  [Auf einen Messwert warten](#auf-einen-messwert-warten).
 - **Erwartungswerte:** Jede Messung zwischen `from` und `to` muss zwischen `min`
   und `max` liegen, und es muss mindestens eine geben. Die Spannung ist die am
-  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind.
+  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind. Misst eine
+  Source-Measure-Unit einen negativen Wert, gilt `max` für seinen Betrag.
 - **Modell:** beschreibt, wie sich der Prüfling in einer Simulation verhält, bisher
   als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
   Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
@@ -514,10 +640,40 @@ nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommenta
 am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
 JSON kennt keine Kommentare, dort wird es nur angezeigt.
 
+### Auf einen Messwert warten
+
+Oft kommt es nur auf die Reihenfolge an: einschalten, warten, bis die Spannung
+erreicht ist, dann weiter. Das macht ein Wartepunkt:
+
+```yaml
+    wait_until:
+      - {at: 5 s, signal: eingang, voltage: {min: 11.5 V}, for: 200 ms, timeout: 10 s}
+```
+
+- `voltage` oder `current` nennt den Bereich, mit `min`, `max` oder beiden. Mit
+  `for` müssen alle Messungen so lange darin liegen, und mindestens zwei. Ohne
+  `for` genügt eine. Ist die Bedingung schon erfüllt, geht es nach der nächsten
+  Messung weiter. Wie bei den Erwartungswerten gilt `max` für den Betrag.
+- **Solange der Schritt wartet, steht seine Zeit still**, und die Ausgänge
+  behalten ihre Werte. Ereignisse zur Zeit des Wartepunkts kommen vorher, alle
+  späteren erst danach. Eine lineare Rampe darf nicht über einen Wartepunkt gehen.
+- Erwartungswerte werden auch beim Warten geprüft, wenn der Wartepunkt zwischen
+  ihrem `from` und `to` liegt. Beginnen oder enden sie genau am Wartepunkt, werden
+  sie nur danach oder davor geprüft.
+- `timeout` ist die längste Wartezeit. Ist die Bedingung bis dahin nicht erfüllt,
+  ist der Schritt fehlgeschlagen, DenLab schaltet ab, und der Test bricht ab. Bei
+  einer der `variants` gilt der Fehler damit als gefunden, und der Test läuft
+  weiter.
+- Ohne Modell gibt es in einer Simulation nichts, worauf man warten könnte.
+  DenLab überspringt den Wartepunkt dann und sagt das.
+- DenLab wertet dafür die Messungen aus, etwa 5 je Sekunde. Für einen genauen
+  gemeinsamen Beginn zweier Signale ist das nicht gedacht.
+
 ### Einen Test ausführen
 
 `denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
-beendet ihn. Das Ergebnis nennt zu jedem Erwartungswert, was gemessen wurde, und
+beendet ihn. Das Ergebnis nennt zu jedem Wartepunkt, wie lange der Test gewartet
+hat, zu jedem Erwartungswert, was gemessen wurde, und
 ob das ein Trockenlauf, eine Simulation oder ein echtes Gerät war. Der Exit-Code
 ist 0, wenn nichts falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5,
 wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus sein.
@@ -582,6 +738,7 @@ in Volt, Ampere und Watt.
 | `GET /api/v1/instruments/NAME` | ein Gerät oder ein Ausgang wie `supply.ch1`; eine Liste bei einem Gerät oder einer Funktion mit mehreren Ausgängen, auch bei `/read`, `/off` und `/release` |
 | `POST /api/v1/instruments/NAME/read` | sofort messen |
 | `POST /api/v1/instruments/NAME/set` | `{"volt": 5, "ampere": 0.1}`, einer oder beide Werte |
+| `POST /api/v1/instruments/NAME/generate` | `{"shape": "sine", "hertz": 1000, "peak_volt": 2, "offset_volt": 0.5, "periods": 5}`, die letzten beiden sind optional. Für einen eigenen Verlauf `"shape": "samples"` und `"samples": [0, 1, 0, -1]`. Mit dem zuletzt gesehenen Signal in `based_on` wird nichts eingestellt, wenn es sich seitdem geändert hat |
 | `POST /api/v1/instruments/NAME/on`, `/off`, `/release` | wie die Befehle |
 | `POST /api/v1/instruments/NAME/capture` | `{"channels": [{"number": 1, "volt_per_div": 1}], "second_per_div": 0.0005, "trigger": {"channel": 1, "volt": 1.5}}`, `trigger` auch mit `falling` und `timeout_second` |
 | `GET /api/v1/recordings` | alle Aufzeichnungen und die laufende |
