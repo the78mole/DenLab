@@ -557,7 +557,8 @@ struct Pause {
 impl Timeline {
     /// Time in the step in seconds, for a time on the clock of the measurements.
     /// It is negative before the step.
-    fn time(&self, clock_ns: u64) -> f64 {
+    /// The second value says whether the step was waiting then.
+    fn time(&self, clock_ns: u64) -> (f64, bool) {
         let mut before = 0;
         for pause in &self.pauses {
             if clock_ns < pause.begin_ns {
@@ -565,21 +566,31 @@ impl Timeline {
             }
             match pause.end_ns {
                 Some(end) if clock_ns >= end => before += end - pause.begin_ns,
-                _ => return pause.at,
+                _ => return (pause.at, true),
             }
         }
-        (clock_ns as f64 - self.started_ns as f64 - before as f64) / 1e9
+        let time = clock_ns as f64 - self.started_ns as f64 - before as f64;
+        (time / 1e9, false)
     }
 
-    /// Whether something is expected of a measurement.
+    /// Whether something is expected of a measurement. What only begins or ends
+    /// at a wait point is not expected while the step waits there. Otherwise, it
+    /// would already fail because of what the step waits for, or because of an
+    /// event at the same time.
     fn is_in(&self, expected: &Expected, state: &State) -> bool {
-        (expected.from.0..=expected.to.0).contains(&self.time(state.time_ns))
+        let (from, to) = (expected.from.0, expected.to.0);
+        match self.time(state.time_ns) {
+            (at, true) => from < at && at < to,
+            (time, false) => (from..=to).contains(&time),
+        }
     }
 }
 
 /// What a step has shown.
 struct Played {
     checks: Vec<Check>,
+    /// Only with another model. Those of the step itself are already in the run,
+    /// also if it ends with an error later.
     waits: Vec<WaitResult>,
     /// Why the step has ended before its time. Its outputs are off then.
     failed: Option<String>,
@@ -1056,10 +1067,7 @@ impl Service {
             aborted(abort)?;
             let error = |e| format!("step \"{}\": {e}", step.name);
             let played = result.map_err(error)?;
-            run.send_modify(|run| {
-                run.checks.extend(played.checks);
-                run.waits.extend(played.waits);
-            });
+            run.send_modify(|run| run.checks.extend(played.checks));
             // The next steps would begin without what this one has waited for.
             // @relation(TST-008, TST-039, scope=line)
             played.failed.map_or(Ok(()), |e| Err(error(e)))?;
@@ -1171,11 +1179,17 @@ impl Service {
         };
         let number = run.borrow().step;
         let mut waits = Vec::new();
-        let mut failed = None;
+        let mut failed: Option<(f64, String)> = None;
         let mut started = Instant::now();
         let mut timeline = Timeline {
             started_ns: self.now_ns(),
             pauses: Vec::new(),
+        };
+        let mut record = |wait| {
+            if run.borrow().variant.is_some() {
+                return waits.push(wait);
+            }
+            run.send_modify(|run| run.waits.push(wait));
         };
         // A long step has many measurements.
         let needed = |timeline: &Timeline, signal: &str, state: &State| {
@@ -1256,15 +1270,12 @@ impl Service {
                     let waited = self
                         .wait_for(&mut result, &mut measurements, look, abort)
                         .await;
-                    run.send_modify(|run| {
-                        run.waiting = None;
+                    run.send_modify(|run| run.waiting = None);
+                    if let Err(error) = waited {
                         // Otherwise, nothing would say how long it has waited.
-                        if waited.is_err() && run.variant.is_none() {
-                            run.waits.append(&mut waits);
-                            run.waits.push(result.clone());
-                        }
-                    });
-                    waited?;
+                        record(result);
+                        return Err(error);
+                    }
                     let pause = due.elapsed();
                     started += pause;
                     let pauses = timeline.pauses.last_mut();
@@ -1272,9 +1283,9 @@ impl Service {
                 }
                 if result.verdict == Verdict::Failed {
                     let (condition, result) = (result.condition(), result.result());
-                    failed = Some(format!("waiting for {condition}: {result}"));
+                    failed = Some((time, format!("waiting for {condition}: {result}")));
                 }
-                waits.push(result);
+                record(result);
                 if failed.is_some() {
                     break;
                 }
@@ -1290,14 +1301,17 @@ impl Service {
             measurements.values_mut().try_for_each(receive)?;
         }
         let mut checks = checks(step, number, &timeline, &measurements, mode);
-        if let (true, Some(last)) = (failed.is_some(), waits.last()) {
-            // The others were never reached.
-            checks.retain(|check| check.from <= last.at);
+        if let Some((at, _)) = &failed {
+            // The end of the others was never reached, so they cannot pass.
+            checks.retain(|check| {
+                let is_bad = check.measurements > 0 && check.verdict == Verdict::Failed;
+                check.to <= *at || is_bad
+            });
         }
         Ok(Played {
             checks,
             waits,
-            failed,
+            failed: failed.map(|(_, reason)| reason),
         })
     }
 
@@ -1634,17 +1648,31 @@ mod tests {
             pauses: vec![pause(2.0, 12, Some(15)), pause(4.0, 17, None)],
         };
         for (clock, time) in [
-            (9, -1.0),
-            (11, 1.0),
-            (12, 2.0),
-            (14, 2.0),
-            (15, 2.0),
-            (16, 3.0),
-            (17, 4.0),
-            (99, 4.0),
+            (9, (-1.0, false)),
+            (11, (1.0, false)),
+            (12, (2.0, true)),
+            (14, (2.0, true)),
+            (15, (2.0, false)),
+            (16, (3.0, false)),
+            (17, (4.0, true)),
+            (99, (4.0, true)),
         ] {
             assert_eq!(timeline.time(clock * S), time, "{clock}");
         }
+        let is_in = |from, to, clock: u64| {
+            let expected = Expected {
+                signal: "a".into(),
+                from: Second(from),
+                to: Second(to),
+                voltage: None,
+                current: None,
+            };
+            timeline.is_in(&expected, &state(clock * 1000, None))
+        };
+        assert!(is_in(1.0, 3.0, 11) && is_in(1.0, 3.0, 14) && is_in(1.0, 3.0, 16));
+        // The point is only at the end or at the beginning.
+        assert!(is_in(1.0, 2.0, 11) && !is_in(1.0, 2.0, 14) && !is_in(1.0, 2.0, 16));
+        assert!(!is_in(2.0, 3.0, 11) && !is_in(2.0, 3.0, 14) && is_in(2.0, 3.0, 16));
     }
 
     fn state(ms: u64, volt: Option<f64>) -> State {

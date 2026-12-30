@@ -588,8 +588,9 @@ reached, then go on. A wait point does that:
 - **While the step waits, its time stands still** and the outputs keep their
   values. Events at the same time as the wait point come first, all later ones
   only after it. A linear ramp must not go across a wait point.
-- Expected values whose time contains the wait point are also checked during the
-  wait. For values that are only reached then, let `from` begin a little later.
+- Expected values are also checked during the wait if the wait point is between
+  their `from` and `to`. Those that begin or end exactly at the wait point are
+  only checked after or before it.
 - `timeout` is the longest waiting time. If the condition is not met by then, the
   step has failed, DenLab switches off, and the test is aborted. With one of the
   `variants`, that counts as a fault that was found, and the test goes on.

@@ -980,8 +980,8 @@ fn test_waits_until_a_value_has_been_reached() {
     let variant = &found["variants"][0];
     assert_eq!(variant["verdict"], "passed");
     assert_eq!(variant["waits"][0]["verdict"], "failed");
-    // The other two are only expected later.
-    assert_eq!(variant["checks"].as_array().unwrap().len(), 1, "{variant}");
+    // The end of what is expected was never reached.
+    assert_eq!(variant["checks"], json!([]), "{variant}");
     assert_eq!(run(7, "1.5 s", &must("pass"))["verdict"], "failed");
     let failed = run(5, "600 ms", limited);
     assert_eq!(
@@ -1009,6 +1009,35 @@ fn test_waits_until_a_value_has_been_reached() {
     let wait = &now()["waits"][0];
     assert_eq!(wait["verdict"], "not_evaluated");
     assert!(wait["waited"].as_f64().unwrap() < 10.0, "{wait}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    // The same if an output goes off by itself.
+    let test = lab.start_test(file);
+    waiting();
+    let mut second = lab.instrument("second");
+    second.output_on = false;
+    lab.prepare("second", &second);
+    let error = lab.aborted(test);
+    assert!(error.contains(&format!("s for {what}: ")), "{error}");
+    assert!(error.contains("second is off, but must be on"), "{error}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    // If nothing can be measured, that is not the fault that was looked for.
+    write("20 s", &must("fail"));
+    let test = lab.start_test(file);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while now()["variant"].is_null() || now()["waiting"].is_null() {
+        assert!(Instant::now() < deadline, "the variant does not wait");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    lab.fault("first", "crash");
+    let error = lab.aborted(test);
+    assert!(error.contains("connection to first was lost"), "{error}");
+    let run = now();
+    assert_eq!(
+        (&run["variants"], &run["verdict"]),
+        (&json!([]), &json!("not_evaluated"))
+    );
 }
 
 /// @relation(TST-008, scope=function)

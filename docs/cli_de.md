@@ -606,9 +606,9 @@ erreicht ist, dann weiter. Das macht ein Wartepunkt:
 - **Solange der Schritt wartet, steht seine Zeit still**, und die Ausgänge
   behalten ihre Werte. Ereignisse zur Zeit des Wartepunkts kommen vorher, alle
   späteren erst danach. Eine lineare Rampe darf nicht über einen Wartepunkt gehen.
-- Erwartungswerte, in deren Zeit der Wartepunkt liegt, werden auch beim Warten
-  geprüft. Bei Werten, die erst dann erreicht werden, `from` etwas später
-  beginnen lassen.
+- Erwartungswerte werden auch beim Warten geprüft, wenn der Wartepunkt zwischen
+  ihrem `from` und `to` liegt. Beginnen oder enden sie genau am Wartepunkt, werden
+  sie nur danach oder davor geprüft.
 - `timeout` ist die längste Wartezeit. Ist die Bedingung bis dahin nicht erfüllt,
   ist der Schritt fehlgeschlagen, DenLab schaltet ab, und der Test bricht ab. Bei
   einer der `variants` gilt der Fehler damit als gefunden, und der Test läuft

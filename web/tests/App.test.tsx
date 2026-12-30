@@ -584,14 +584,15 @@ test("a running test can be stopped and its result is shown", async () => {
   live({
     id: 2, progress: "completed", outputs_off: true, verdict: "failed",
     variants: [
-      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check] },
-      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check] },
-      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }] },
+      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check], waits: [wait] },
+      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check], waits: [] },
+      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }], waits: [] },
     ],
   });
   const items = within(result()).getAllByRole("listitem").map((item) => item.textContent);
   expect(items).toEqual([
-    "Step 1 with the model open: Passed, it fails, as it must",
+    "Step 1 with the model open: Passed, it fails, as it must" +
+      ". Waiting at 1 s: not met within 10.0 s, last measured 3 V",
     "Step 1 with the model short: Failed, it passes, but it must fail",
     "Step 2 with the model open: Failed, a measurement is missing",
   ]);

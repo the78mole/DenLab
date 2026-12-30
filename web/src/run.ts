@@ -56,6 +56,7 @@ export interface Variant {
   /** Passed if the step does what it must with this model. */
   verdict: Verdict;
   checks: Check[];
+  waits: Wait[];
 }
 export type Verdict = "passed" | "failed" | "not_evaluated";
 

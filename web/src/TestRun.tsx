@@ -147,7 +147,7 @@ export function TestStatus({ run }: { run: TestRun }) {
       )}
       {run.variants.length > 0 && (
         <ul aria-label="Other models">
-          {run.variants.map(({ step, name, must, verdict, checks }) => (
+          {run.variants.map(({ step, name, must, verdict, checks, waits }) => (
             <li key={`${step} ${name}`} data-verdict={verdict}>
               Step {step} with the model {name}:{" "}
               <strong>{VERDICTS[verdict]}</strong>
@@ -156,6 +156,10 @@ export function TestStatus({ run }: { run: TestRun }) {
                   ? "a measurement is missing"
                   : variantResult(must, verdict)
               }`}
+              {waits.map(
+                (wait) =>
+                  `. Waiting at ${brief(wait.at)} s: ${waitResult(wait)}`,
+              )}
             </li>
           ))}
         </ul>
