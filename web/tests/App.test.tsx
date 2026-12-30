@@ -5,6 +5,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -59,6 +60,7 @@ function supply(
     ratings: null,
     state: state && { ...STATE, ...state },
     warnings: [],
+    notes: [],
     ...rest,
   };
 }
@@ -130,6 +132,10 @@ test("a fixed value cannot be entered, and possible ones are shown", () => {
     unswitchable: false,
     switched_with: [],
     signals: null,
+    when_off: "disconnected" as const,
+    no_external_voltage: false,
+    unmeasured_volt: false,
+    unmeasured_when_off: false,
   };
   render(<App />);
   send(supply({ volt: null }, { ratings }));
@@ -203,6 +209,26 @@ test("set values are sent and the output is switched", async () => {
   expect(requests.at(-1)).toEqual(["POST /api/v1/instruments/supply/off", null]);
 });
 
+/** @relation(SAF-026, scope=function) */
+test("shows what an output does while it is off", async () => {
+  render(<App />);
+  const note = "The output holds 0 V while it is off.";
+  send(supply({}, { notes: [note] }));
+  screen.getByText(note);
+  const detail = "holds 0 V while it is off";
+  answer = () =>
+    Response.json({
+      outputs: [{ name: "supply", off: true }],
+      not_switchable: [],
+      not_disconnected: [{ name: "supply", detail }],
+    });
+  await click("All Outputs Off");
+  const status = screen.getByText(/supply holds 0 V while it is off\./);
+  expect(status.textContent).toContain("All outputs are off.");
+  // Only that is no longer certain after some time.
+  await waitFor(() => expect(status.textContent).toBe("supply holds 0 V while it is off."), { timeout: 6000 });
+}, 10000);
+
 /** @relation(INS-022, SAF-025, scope=function) */
 test("a source measure unit has negative voltages and shows its direction", async () => {
   render(<App />);
@@ -268,8 +294,7 @@ test("shows before switching on that the output stays on", () => {
   send(supply());
   const note = /stays on if the connection/;
   expect(screen.queryByText(note)).toBeNull();
-  const info = { ...supply().info!, output_stays_on: true };
-  send(supply({ output_on: false }, { info }));
+  send(supply({ output_on: false }, { notes: ["The output stays on if the connection is lost."] }));
   screen.getByText(note);
 });
 
@@ -335,7 +360,7 @@ test("all outputs off reports what may still be on", async () => {
         { name: "supply", off: true, detail: "driver" },
         { name: "second", off: false, detail: "no answer" },
       ],
-      not_switchable: [],
+      not_switchable: [], not_disconnected: [],
     });
   await click("All Outputs Off");
   expect(requests).toEqual([["POST /api/v1/all-off", null]]);
@@ -348,7 +373,7 @@ test("all outputs off reports what may still be on", async () => {
   );
 
   vi.useFakeTimers();
-  answer = () => Response.json({ outputs: [{ name: "supply", off: true }], not_switchable: [] });
+  answer = () => Response.json({ outputs: [{ name: "supply", off: true }], not_switchable: [], not_disconnected: [] });
   await click("All Outputs Off");
   expect(status.textContent).toBe("All outputs are off.");
   // It is wrong as soon as someone switches an output on.
@@ -417,10 +442,10 @@ test("a device on the bench shows that its output stays on", async () => {
   withLayout();
   setup = { ...parts, dut: { name: "" }, connections: { a: ["supply.+", "dut.A"] } };
   render(<App />);
-  const info = { ...supply().info!, output_stays_on: true };
+  const notes = ["The output stays on if the connection is lost."];
   // Also next to another message.
-  send(supply({}, { info, warnings: ["15 V is above the limit"] }));
-  await screen.findByText("Output stays on if the connection is lost.");
+  send(supply({}, { notes, warnings: ["15 V is above the limit"] }));
+  await screen.findByText("The output stays on if the connection is lost.");
   screen.getByText("15 V is above the limit");
 });
 
@@ -643,13 +668,17 @@ test("an output that cannot be switched is never shown as off", async () => {
     unswitchable: true,
     switched_with: [],
     signals: null,
+    when_off: "disconnected" as const,
+    no_external_voltage: false,
+    unmeasured_volt: false,
+    unmeasured_when_off: false,
   };
   render(<App />);
   send(supply({ output_on: true }, { ratings }));
   screen.getByText("may be on, DenLab cannot switch it");
   expect(screen.queryByRole("button", { name: "On" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Off" })).toBeNull();
-  answer = () => Response.json({ outputs: [], not_switchable: ["supply"] });
+  answer = () => Response.json({ outputs: [], not_switchable: ["supply"], not_disconnected: [] });
   await click("All Outputs Off");
   screen.getByText(/All other outputs are off.*cannot switch supply/s);
   // That is wrong as soon as another one is switched on.
@@ -676,6 +705,10 @@ test("shows which outputs switch together", async () => {
     unswitchable: false,
     switched_with: ["ch2", "ch3"],
     signals: null,
+    when_off: "disconnected" as const,
+    no_external_voltage: false,
+    unmeasured_volt: false,
+    unmeasured_when_off: false,
   };
   render(<App />);
   send(supply({}, { ratings }));

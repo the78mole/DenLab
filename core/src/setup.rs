@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::ratings::WhenOff;
 use crate::units::{Ampere, Hertz, Ohm, Volt, Watt};
 
 /// Limit for the voltage if the setup states none.
@@ -791,6 +792,13 @@ pub struct SimulatedRatings {
     pub without_thresholds: bool,
     /// The output is always on, because DenLab cannot switch it.
     pub not_switchable: bool,
+    /// What the output does while it is switched off. Disconnected if not stated.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "stated")]
+    #[schemars(with = "WhenOff")]
+    pub when_off: Option<WhenOff>,
+    /// The output must not be switched on while a voltage from outside is applied
+    /// to it.
+    pub no_external_voltage: bool,
     /// Names of the other outputs that only switch together with this one. Each
     /// of them must name all others.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -819,6 +827,8 @@ impl SimulatedRatings {
             (self.fixed_current, "fixed_current"),
             (self.not_measured, "not_measured"),
             (self.without_thresholds, "without_thresholds"),
+            (self.when_off.is_some(), "when_off"),
+            (self.no_external_voltage, "no_external_voltage"),
         ]
         .into_iter()
         .find_map(|(stated, name)| stated.then_some(name))

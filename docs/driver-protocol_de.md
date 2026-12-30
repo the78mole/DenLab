@@ -128,6 +128,23 @@ auch wenn die Ausgänge keine Namen haben. Der Treiber lässt diesen Ausgang dan
 beim Abschalten aus, auch in der Funktion `switch-off`, und zählt ihn nicht als
 noch eingeschaltet.
 
+## Ausgeschaltete Ausgänge
+
+Gib in `when_off` der Nenndaten an, was ein Ausgang eines Netzteils tut, während er
+ausgeschaltet ist: `WHEN_OFF_DISCONNECTED` (getrennt), `WHEN_OFF_ZERO_VOLT`, wenn er
+0 V hält und damit einen angeschlossenen Akku kurzschließt, oder `WHEN_OFF_OTHER`.
+Ist er nicht getrennt, zeigt DenLab das an, auch nach `denlab all-off`. Weißt Du es
+nicht, lass es weg: DenLab zeigt dann, dass der Ausgang vielleicht nicht getrennt ist.
+
+Misst das Gerät bei ausgeschaltetem Ausgang, melde diese Werte. Darf der Ausgang nicht
+eingeschaltet werden, während eine fremde Spannung an ihm anliegt, gib
+`no_external_voltage` an. DenLab lehnt das Einschalten dann oberhalb von 0,1 V ab,
+und auch, wenn die Spannung fehlt. Ein noch geladener Kondensator zählt mit. Misst das
+Gerät bei ausgeschaltetem Ausgang nicht die Spannung an den Klemmen, zum Beispiel weil
+sein Relais offen ist, gib `unmeasured_when_off` an. DenLab zeigt die Einschränkung
+dann nur an. Ein Ausgang, der 0 V hält, sieht eine solche Spannung nie. Prüfe deshalb
+im Treiber den Strom.
+
 ## Ausgänge, die nur gemeinsam schalten
 
 Kann das Gerät mehrere Ausgänge nur gemeinsam schalten, nennen die Nenndaten jedes

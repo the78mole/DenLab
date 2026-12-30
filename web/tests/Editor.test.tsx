@@ -26,6 +26,7 @@ const INSTRUMENT = {
     controls_locked: false,
   },
   warnings: [],
+  notes: [],
 };
 const TEST: Test = {
   name: "Board",

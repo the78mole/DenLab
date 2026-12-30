@@ -307,6 +307,7 @@ def test_source_measure_unit(tmp_path, state, output):
     try:
         ratings = lab.ok("status", name)["ratings"]
         assert (ratings["min_volt"], ratings["max_ampere_in"], ratings["max_watt_in"]) == (-10, 3, 12)
+        assert ratings["when_off"] == "zero_volt"
         for volt, reason in (("-6 V", "limit"), ("13 V", "limit")):
             result = lab.run("set", name, "--voltage", volt)
             assert result.returncode == 4, result

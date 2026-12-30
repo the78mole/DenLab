@@ -326,7 +326,8 @@ function Editor(props: {
       connection: "connected",
       error: null,
       warnings: [],
-      info: instrument.info && { ...instrument.info, output_stays_on: false },
+      // They matter to somebody who operates it.
+      notes: [],
       state: {
         time: "",
         output_on: on,

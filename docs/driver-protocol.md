@@ -122,6 +122,23 @@ If an output cannot be switched remotely, state `unswitchable` in its ratings, i
 names. The driver then leaves this output out when it switches off, also in the
 function `switch-off`, and does not count it as an output that is still on.
 
+## Outputs that are switched off
+
+State in `when_off` of the ratings what an output of a power supply does while it is
+switched off: `WHEN_OFF_DISCONNECTED`, `WHEN_OFF_ZERO_VOLT` if it holds 0 V, which
+short-circuits a connected battery, or `WHEN_OFF_OTHER`. Unless it is disconnected,
+DenLab shows it, also after `denlab all-off`. If you do not know it, leave it out:
+DenLab then shows that the output may not be disconnected.
+
+If the instrument measures while the output is off, report these values. If the
+output must not be switched on while a voltage from outside is applied to it, state
+`no_external_voltage`. DenLab then refuses to switch on above 0.1 V, or if the
+voltage is missing. A capacitor that is still charged counts too. If the instrument
+does not measure the voltage at the terminals while the output is off, for example
+because its relay is open, state `unmeasured_when_off`. DenLab then only shows the
+restriction. An output that holds 0 V never sees such a voltage, so check the current
+in the driver.
+
 ## Outputs that only switch together
 
 If the instrument can only switch several outputs together, the ratings of each of

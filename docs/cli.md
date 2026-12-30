@@ -350,6 +350,14 @@ is `not_switchable: true` in the ratings.
 
 ![Test bench after switching off all outputs; DenLab cannot switch one of them](images/not-switchable.png)
 
+Some outputs are not disconnected while they are off, but hold 0 V, for example. A
+connected battery is then short-circuited. `denlab status`, the web UI and `denlab
+all-off` (`not_disconnected` in JSON) show this, also if the driver does not know it.
+In the simulation, it is `when_off: zero_volt` in the ratings. Otherwise, a simulated output that is off
+measures the voltage of its `source`. With
+`no_external_voltage: true`, DenLab does not switch on an output that already measures
+a voltage from outside.
+
 Some instruments can only switch several outputs together. DenLab shows which ones
 these are, and `on` and `off` for one of them apply to all. It only switches them
 on if the setup names all of them and the set values of all are within their

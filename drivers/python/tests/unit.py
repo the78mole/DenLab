@@ -10,7 +10,15 @@ from pathlib import Path
 
 from denlab_drivers.driver import Info, Ratings, SourceMeasureUnit, SourceMeasureUnits, State, main
 
-RATINGS = Ratings(min_volt=-10.0, max_volt=20.0, max_ampere=3.0, max_ampere_in=3.0, max_watt=20.0, max_watt_in=12.0)
+RATINGS = Ratings(
+    min_volt=-10.0,
+    max_volt=20.0,
+    max_ampere=3.0,
+    max_ampere_in=3.0,
+    max_watt=20.0,
+    max_watt_in=12.0,
+    when_off="zero_volt",
+)
 
 
 class Unit(SourceMeasureUnit):

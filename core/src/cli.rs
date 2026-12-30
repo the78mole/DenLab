@@ -1202,7 +1202,8 @@ fn print_limits(view: &InstrumentView) {
             None => println!("  Load:     not stated, all voltages are those without a load"),
         }
     }
-    if let Some(ratings) = &view.ratings {
+    let ratings = view.ratings.as_ref();
+    if let Some(ratings) = ratings.filter(|ratings| !ratings.is_unknown()) {
         println!("  Ratings:  {ratings}");
     }
     if let Some(watt) = view.total_watt {
@@ -1211,8 +1212,9 @@ fn print_limits(view: &InstrumentView) {
             Watt(watt)
         );
     }
-    if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
-        println!("  Note:     the output stays on if the connection is lost");
+    // @relation(SAF-015, SAF-026, scope=line)
+    for note in &view.notes {
+        println!("  Note:     {note}");
     }
 }
 
@@ -1243,6 +1245,9 @@ fn off_results(options: &Options, results: OffResults) -> Result<()> {
         }
         for name in &results.not_switchable {
             println!("{name}: NOT SWITCHABLE, the output may still be on");
+        }
+        for output in &results.not_disconnected {
+            println!("Note: the output of {} {}", output.name, output.detail);
         }
     });
     match results.outputs.iter().all(|output| output.off) {

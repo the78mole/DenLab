@@ -39,6 +39,15 @@ COUPLINGS = {
     "detected": "COUPLING_DETECTED",
 }
 
+#: Values of :attr:`Ratings.when_off` and their names in the protocol. Another one is
+#: an error, so that no typing mistake hides that a battery is short-circuited.
+WHEN_OFF = {
+    "unknown": "WHEN_OFF_UNSPECIFIED",
+    "disconnected": "WHEN_OFF_DISCONNECTED",
+    "zero_volt": "WHEN_OFF_ZERO_VOLT",
+    "other": "WHEN_OFF_OTHER",
+}
+
 #: Seconds until the service has answered the greeting.
 WELCOME_TIMEOUT = 10.0
 #: Seconds after which the driver starts its switch-off function instead of
@@ -102,6 +111,16 @@ class Ratings:
     #: this one (SAF-017). Each of them states all others, in the ratings of the
     #: model. ``switch`` for one of them switches all.
     switched_with: list[str] = field(default_factory=list)
+    #: What the output does while it is switched off, a key of :data:`WHEN_OFF`.
+    #: DenLab shows it unless it is "disconnected" (SAF-026).
+    when_off: str = "unknown"
+    #: The output must not be switched on while a voltage from outside is applied to
+    #: it. DenLab then refuses this, if the instrument measures the voltage.
+    no_external_voltage: bool = False
+    #: While the output is switched off, the instrument does not measure the voltage
+    #: at the terminals, for example because its relay is open. DenLab then only shows
+    #: the restriction.
+    unmeasured_when_off: bool = False
 
 
 @dataclass
@@ -674,7 +693,9 @@ class Runner:
         return [self.pb.Output(name=name, ratings=self.ratings(ratings)) for name, ratings in outputs.items()]
 
     def ratings(self, ratings: Ratings | None) -> Any:
-        return None if ratings is None else self.pb.Ratings(**asdict(ratings))
+        if ratings is None:
+            return None
+        return self.pb.Ratings(**asdict(ratings) | {"when_off": WHEN_OFF[ratings.when_off]})
 
     def instrument(self, ratings: InstrumentRatings | None) -> Any:
         if ratings is None:

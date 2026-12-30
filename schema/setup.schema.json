@@ -419,6 +419,11 @@
           "description": "Of a source measure unit: highest negative voltage without the sign, highest\ncurrent into `+` and highest power that it can absorb.",
           "$ref": "#/$defs/Volt"
         },
+        "no_external_voltage": {
+          "description": "The output must not be switched on while a voltage from outside is applied\nto it.",
+          "type": "boolean",
+          "default": false
+        },
         "not_measured": {
           "description": "The instrument does not measure this output.",
           "type": "boolean",
@@ -455,6 +460,10 @@
           "items": {
             "$ref": "#/$defs/Volt"
           }
+        },
+        "when_off": {
+          "description": "What the output does while it is switched off. Disconnected if not stated.",
+          "$ref": "#/$defs/WhenOff"
         },
         "without_thresholds": {
           "description": "The instrument has no thresholds for OCP and OPP.",
@@ -539,6 +548,24 @@
       "description": "Value with the unit W, such as \"5 W\"",
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?W\\s*$"
+    },
+    "WhenOff": {
+      "description": "What an output does while it is switched off.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "disconnected",
+            "other"
+          ]
+        },
+        {
+          "description": "It holds 0 V, which short-circuits a connected battery.",
+          "type": "string",
+          "const": "zero_volt"
+        }
+      ]
     }
   }
 }

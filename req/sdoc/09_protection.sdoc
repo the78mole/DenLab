@@ -551,7 +551,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 38d78d9520d544b98ac7b81c4ab7e66e
 UID: SAF-026
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: State of an output that is switched off
 STATEMENT: >>>

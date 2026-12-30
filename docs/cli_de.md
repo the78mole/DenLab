@@ -361,6 +361,14 @@ ist. Sieh für ihn einen Schalter in Hardware vor. In der Simulation heißt das
 
 ![Prüfplatz nach dem Abschalten aller Ausgänge; einen davon kann DenLab nicht schalten](images/not-switchable.png)
 
+Manche Ausgänge sind ausgeschaltet nicht getrennt, sondern halten zum Beispiel 0 V.
+Ein angeschlossener Akku wird dann kurzgeschlossen. `denlab status`, die
+Weboberfläche und `denlab all-off` (`not_disconnected` in JSON) zeigen das, auch wenn
+der Treiber es nicht weiß. In der Simulation ist es `when_off: zero_volt` in den
+Nenndaten. Sonst misst ein ausgeschalteter simulierter Ausgang die Spannung seiner
+`source`. Mit `no_external_voltage: true` schaltet DenLab einen Ausgang nicht ein, der
+schon eine fremde Spannung misst.
+
 Manche Geräte können mehrere Ausgänge nur gemeinsam schalten. DenLab zeigt, welche
 das sind, und `on` und `off` für einen davon gelten für alle. Es schaltet sie nur
 ein, wenn der Aufbau alle nennt und die Sollwerte aller innerhalb ihrer Grenzen

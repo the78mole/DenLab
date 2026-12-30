@@ -2924,6 +2924,85 @@ fn source_measure_unit_is_operated_like_a_power_supply() {
     assert_eq!(lab.instrument("positive").ovp_negative_volt, Some(0.0));
 }
 
+/// @relation(SAF-026, scope=function)
+#[test]
+fn what_an_output_does_while_it_is_off_is_shown() {
+    let lab = Lab::new(
+        "instruments:
+  battery:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {no_external_voltage: true}}
+  short:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {when_off: zero_volt, no_external_voltage: true}}
+  free:
+    class: PowerSupply
+    driver: simulated
+    simulation: {ratings: {no_external_voltage: true, when_off: unknown}}
+  blind:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 2 Ohm, source: 12 V, ratings: {no_external_voltage: true, not_measured: true}}
+  pair:
+    class: SourceMeasureUnit
+    driver: simulated
+    outputs: {a: {}, b: {}}
+    simulation:
+      outputs:
+        a: {ratings: {switched_with: [b]}}
+        b: {load: 2 Ohm, source: 12 V, ratings: {switched_with: [a], no_external_voltage: true}}
+  unnamed:
+    class: PowerSupply
+    driver: simulated
+    outputs: {a: {}}
+    simulation:
+      outputs: {a: {}, b: {ratings: {when_off: zero_volt, no_external_voltage: true}}}
+",
+    );
+    let status = |name: &str| String::from_utf8(lab.run(&["status", name]).stdout).unwrap();
+    // Without a voltage from outside, or if nobody can know it.
+    for name in ["free", "blind"] {
+        lab.ok(&["on", name]);
+        lab.ok(&["off", name]);
+    }
+    assert!(status("free").contains("may not be disconnected"));
+    assert!(status("blind").contains("may not notice it, so check this yourself"));
+    // Only the other output that switches together sees one.
+    let error = lab.fails(4, &["on", "pair.a"]);
+    assert!(error.contains("from outside"), "{error}");
+    // The voltage of the battery stays at the terminals.
+    let state = lab.ok(&["measure", "battery"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(12.0), &json!(0.0))
+    );
+    lab.ok(&["set", "battery", "--voltage", "12 V", "--current", "1 A"]);
+    let error = lab.fails(4, &["on", "battery"]);
+    assert!(error.contains("from outside"), "{error}");
+    let shown = status("battery");
+    assert!(!shown.contains("while it is off"), "{shown}");
+    assert!(shown.contains("The output stays on if the connection is lost."));
+    assert!(shown.contains("from outside is applied to the output.\n"));
+
+    // It short-circuits the battery.
+    let state = lab.ok(&["measure", "short"])["state"].take();
+    assert_eq!(state["ampere"], -6.0);
+    assert!(status("short").contains("holds 0 V while it is off"));
+    // It cannot see the battery then.
+    assert!(status("short").contains("check this yourself"));
+    let results = lab.ok(&["all-off"]);
+    let named = &results["not_disconnected"];
+    let names: Vec<_> = named
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| &n["name"])
+        .collect();
+    assert_eq!(names, ["free", "short", "unnamed.b"], "{results}");
+}
+
 const GENERATORS: &str = "instruments:
   gen:
     class: FunctionGenerator
