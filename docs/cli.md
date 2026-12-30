@@ -29,6 +29,7 @@ denlab stop
 | `denlab status [NAME]` | shows the state of all instruments or of one |
 | `denlab measure NAME` | measures voltage and current now |
 | `denlab set NAME --voltage "5 V" --current "100 mA"` | sets one or both values |
+| `denlab hold NAME --current "1 A" --highest-voltage "5 V"` | sets a current instead of a voltage, only for a [source measure unit](#source-measure-unit-in-the-setup) |
 | `denlab generate NAME --frequency "1 kHz" --amplitude "2 V"` | sets the signal of a [function generator](#function-generator) |
 | `denlab on NAME`, `denlab off NAME` | switches the output |
 | `denlab all-off` | switches off all outputs of all instruments in the setup |
@@ -526,6 +527,26 @@ instruments:
 - When switching on, the driver sets OVP and OCP for both signs, as far as the
   instrument has them.
 
+**Set a current instead of a voltage**, for example to charge a battery or to test a
+diode, with `denlab hold`:
+
+```sh
+denlab hold smu --current "500 mA" --highest-voltage "14 V"
+denlab on smu
+denlab hold smu --current "-500 mA"   # into +: discharges a battery
+```
+
+- The output changes its voltage to reach the current. It stays between the lowest
+  voltage, 0 V if you do not state `--lowest-voltage`, and the highest one. **If nothing is
+  connected, the voltage reaches one of them.** The driver sets both in the instrument.
+- Both voltages must be within the limits in the setup. An instrument that only has one
+  limit for both polarities needs a `negative_voltage` there that allows it.
+- `denlab set` changes back to a set voltage. DenLab only changes between them while the
+  output is off.
+- A current into `+` needs a `lowest_voltage`, see below.
+- `denlab status` and the web UI show whether the output has reached a limit. Tests cannot
+  use set currents yet, and the web UI only shows them.
+
 **A battery that is discharged too far is damaged and can catch fire later.** So
 state its `lowest_voltage`, without the sign. DenLab then
 
@@ -535,6 +556,8 @@ state its `lowest_voltage`, without the sign. DenLab then
 - refuses a set voltage below `lowest_voltage` if the output stays on after a lost
   connection and the instrument does not stop discharging by itself. At or above it,
   the set voltage ends the discharge anyway.
+- refuses a set current into `+` in the same case, because it would discharge the battery
+  down to 0 V.
 - refuses to switch on if the output is not disconnected while it is off, because it
   could then discharge the battery.
 - switches off if it cannot read voltage and current for 1 s.
@@ -543,8 +566,8 @@ Without a `lowest_voltage`, DenLab switches off the output as soon as it absorbs
 also if it was already on when DenLab connected. This also happens with a capacitor that
 is discharged because you lower the set voltage. It can happen at the
 end of charging too. A current of up to 1 % of the set one, but at least 0.1 mA and at
-most 10 mA, does not count, because no instrument measures 0 A exactly. The
-reason is shown until you switch on again.
+most 10 mA, does not count, because no instrument measures 0 A exactly. DenLab also
+refuses a set current into `+` then. The reason is shown until you switch on again.
 
 To try this without a battery that can be damaged, a simulated instrument has
 `undervoltage_protection: true` in its `ratings`: it then stops discharging by itself.
@@ -555,7 +578,7 @@ You can allow each of these with `allow` in the `limits`, if you know that it is
 | --- | --- |
 | `absorb_without_lowest_voltage` | absorbing power down to 0 V, only for a source that this cannot damage, such as a capacitor |
 | `not_disconnected_when_off` | switching on although the output is not disconnected while it is off |
-| `discharge_without_own_protection` | a set voltage below `lowest_voltage` although nothing stops the discharge if the connection is lost |
+| `discharge_without_own_protection` | a set voltage below `lowest_voltage` or a set current into `+` although nothing stops the discharge if the connection is lost |
 
 ![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
 

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from denlab_drivers.driver import Info, Ratings, SourceMeasureUnit, SourceMeasureUnits, State, main
+from denlab_drivers.driver import Held, Info, Ratings, Refused, SourceMeasureUnit, SourceMeasureUnits, State, main
 
 RATINGS = Ratings(
     min_volt=-10.0,
@@ -19,6 +19,7 @@ RATINGS = Ratings(
     max_watt_in=12.0,
     when_off="zero_volt",
     has_uvp=True,
+    holds_current=True,
 )
 
 
@@ -39,10 +40,14 @@ class Unit(SourceMeasureUnit):
     def read(self):
         state = self.load()
         on = state["on"]
-        return State(on, state["volt"], state["ampere"], state["volt"] if on else 0.0, 0.5 if on else 0.0)
+        held = Held(*state["held"]) if state.get("held") else None
+        volt = held.highest_volt if held else state["volt"]
+        return State(on, state["volt"], state["ampere"], volt if on else 0.0, 0.5 if on else 0.0, held=held)
 
     def set(self, volt, ampere):
-        self.change(**{key: value for key, value in (("volt", volt), ("ampere", ampere)) if value is not None})
+        if self.load().get("held") and self.load()["on"]:
+            raise Refused("it holds a current")
+        self.change(held=None, **{key: value for key, value in (("volt", volt), ("ampere", ampere)) if value is not None})
 
     def set_protection(self, volt, ampere, watt):
         self.change(protection=[volt, ampere, watt])
@@ -52,6 +57,9 @@ class Unit(SourceMeasureUnit):
 
     def set_lowest_voltage(self, volt):
         self.change(lowest_voltage=volt)
+
+    def hold(self, held):
+        self.change(held=[held.ampere, held.highest_volt, held.lowest_volt])
 
     def switch(self, on):
         self.change(on=on)
@@ -82,6 +90,9 @@ class Units(SourceMeasureUnits):
 
     def set_lowest_voltage(self, output, volt):
         self.unit.set_lowest_voltage(volt)
+
+    def hold(self, output, held):
+        self.unit.hold(held)
 
     def switch(self, output, on):
         self.unit.switch(on)

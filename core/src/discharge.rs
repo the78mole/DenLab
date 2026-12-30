@@ -15,7 +15,9 @@ const INACCURACY_LIMITS: (f64, f64) = (0.0001, 0.01);
 /// Whether an output absorbs power, or delivers a current that only a source can
 /// cause.
 fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
-    let set_ampere = state.set_ampere.unwrap_or(f64::INFINITY);
+    let held = state.held.map(|held| held.ampere);
+    let set_ampere = held.map(f64::abs).or(state.set_ampere);
+    let set_ampere = set_ampere.unwrap_or(f64::INFINITY);
     let (lowest, highest) = INACCURACY_LIMITS;
     if ampere.abs() <= (set_ampere * INACCURACY).clamp(lowest, highest) {
         return false;
@@ -23,7 +25,12 @@ fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
     if volt.abs() > AROUND_ZERO {
         return volt * ampere < 0.0;
     }
-    // The sign of the measured voltage says nothing here. The output drives a
+    // The sign of the measured voltage says nothing here. A set current into "+" may
+    // come from an empty source.
+    if let Some(held) = held {
+        return held < 0.0 && ampere < 0.0;
+    }
+    // The output drives a
     // current in the direction of its set voltage. With 0 V, it drives none.
     match state.set_volt {
         Some(set) => set == 0.0 || set * ampere < 0.0,
@@ -92,13 +99,31 @@ impl Limits {
                     .into(),
             );
         }
-        let Some(lowest) = self.lowest_voltage else {
+        let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
+        // @relation(INS-023, scope=line)
+        let discharges = state.held.map(|held| match is_negative {
+            // A source that is connected the wrong way round.
+            true => held.ampere != 0.0,
+            false => held.ampere < 0.0,
+        });
+        if discharges == Some(false) {
             return Ok(());
+        }
+        let Some(lowest) = self.lowest_voltage else {
+            return match discharges {
+                Some(_) => Err(
+                    "the set current can discharge a source, but the setup states no \
+                     \"lowest_voltage\" of it. \"allow: [absorb_without_lowest_voltage]\" in the \
+                     limits allows it for one that this cannot damage"
+                        .into(),
+                ),
+                None => Ok(()),
+            };
         };
         // A source only becomes empty down to the set voltage.
-        let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
         let sign = if is_negative { -1.0 } else { 1.0 };
         let ends_above = |set: f64| !above(lowest.0, set * sign);
+        // With a set current, it becomes empty down to 0 V.
         if state.set_volt.is_some_and(ends_above) {
             return Ok(());
         }
@@ -106,11 +131,14 @@ impl Limits {
         if stops || self.allows(Permission::DischargeWithoutOwnProtection) {
             return Ok(());
         }
+        let refused = match discharges {
+            Some(_) => "the set current could discharge a source too far".to_string(),
+            None => format!("the set voltage must be at least the lowest voltage of {lowest}"),
+        };
         Err(format!(
-            "the set voltage must be at least the lowest voltage of {lowest}, because the output \
-             stays on if the connection is lost, and the driver does not state that the \
-             instrument then stops discharging. \"allow: [discharge_without_own_protection]\" in \
-             the limits allows it"
+            "{refused}, because the output stays on if the connection is lost, and the driver \
+             does not state that the instrument then stops discharging. \"allow: \
+             [discharge_without_own_protection]\" in the limits allows it"
         ))
     }
 

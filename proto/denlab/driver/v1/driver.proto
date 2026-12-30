@@ -188,6 +188,11 @@ message Ratings {
   // instrument switches it off by itself below the threshold uvp_volt in
   // SwitchOn (SAF-028).
   bool has_uvp = 21;
+  // Only for the class SourceMeasureUnit: the output can hold a set current, see
+  // HeldCurrent, and the instrument has separate limits for positive and negative
+  // voltages then (INS-023, SAF-027). Not for an instrument that only has one limit
+  // for both polarities.
+  bool holds_current = 22;
 }
 
 enum WhenOff {
@@ -276,6 +281,23 @@ message Set {
   optional double volt = 1;
   optional double ampere = 2;
   string output = 3;
+  // Only with holds_current in the ratings: the output holds this current, and volt
+  // and ampere are not stated. Without it, the output holds the voltage again. The
+  // driver must refuse to change between both while the output is on.
+  HeldCurrent held = 4;
+}
+
+// The output holds a current with a limit for the voltage (INS-023). While the output
+// is on, no value on the way may be outside of the old and the new ones.
+message HeldCurrent {
+  // Positive if the current flows out of "+".
+  double ampere = 1;
+  // The output does not leave these voltages to reach the current (SAF-027). If
+  // nothing is connected, it reaches one of them. The lowest one is 0 or negative. If
+  // it is 0, the driver sets it as close to 0 V as the instrument allows, and
+  // reports what it reads back.
+  double highest_volt = 2;
+  double lowest_volt = 3;
 }
 
 message SwitchOn {
@@ -311,6 +333,10 @@ message SwitchOn {
   // threshold for the absolute value of the voltage while the output absorbs
   // power (SAF-028).
   optional double uvp_volt = 11;
+  // If the output holds a current: the values that the service has checked. The
+  // driver must not switch on if the instrument has other ones. set_volt and
+  // set_ampere are then "not a number".
+  HeldCurrent held = 12;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
@@ -358,6 +384,10 @@ message PowerSupplyState {
   // the signal that is set, read from the instrument. The fields for voltage and
   // current are then not used.
   Signal signal = 11;
+  // Stated if the output is set to hold a current, also while it is off. set_volt and
+  // set_ampere are then "not a number". If the output has reached a limit for the
+  // voltage, the regulation is REGULATION_CONSTANT_VOLTAGE.
+  HeldCurrent held = 12;
 }
 
 // All outputs of the instrument, also those that the setup does not use.

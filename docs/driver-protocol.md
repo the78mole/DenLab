@@ -171,6 +171,13 @@ voltage, absorb power or both. All rules for a power supply apply. In addition:
   output absorbs power, such as at the end of discharging. `SwitchOn` then contains this
   voltage in `uvp_volt`, without the sign, if the setup states one. The driver must set
   it. Do not state `has_uvp` if this only works while the driver is connected.
+- State `holds_current` if the output can hold a set current and the instrument has
+  separate limits for positive and negative voltages then. `Set` can then contain `held`
+  instead of `volt` and `ampere`: a current with a sign, a highest and a lowest voltage.
+  The driver sets all three and reports them in `held` as read back, also while the
+  output is off. `set_volt` and `set_ampere` are then "not a number". A `Set` without
+  `held` changes back to a set voltage. The driver refuses such a change while the output
+  is on. `SwitchOn` contains `held` with the checked values, which the driver compares.
 - The instrument must measure voltage and current. If it does not, the
   service refuses to switch on. If a value is missing or cannot be read for 1 s, it
   switches off, because a source could be discharged unnoticed.

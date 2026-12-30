@@ -22,6 +22,7 @@ use zeromq::ZmqMessage;
 
 use crate::capture::{Capture, Waveforms};
 use crate::driver;
+use crate::held::{self, Held, Hold};
 use crate::messages::{Messages, Sent};
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
@@ -245,6 +246,18 @@ pub struct State {
     /// @relation(INS-031, scope=line)
     #[serde(default)]
     pub signal: Option<Signal>,
+    /// Only for a source measure unit that is set to hold a current. `set_volt` and
+    /// `set_ampere` are then `null`.
+    ///
+    /// @relation(INS-023, scope=line)
+    #[serde(default)]
+    pub held: Option<Held>,
+    /// Whether the value that the output does not hold has reached its limit
+    /// (compliance). `null` if it is unknown or the output is off.
+    ///
+    /// @relation(INS-023, scope=line)
+    #[serde(default)]
+    pub at_limit: Option<bool>,
     #[serde(skip)]
     pub(crate) time_ns: u64,
 }
@@ -264,14 +277,14 @@ impl State {
         // It may always be on.
         state.output_on |= ratings.unswitchable;
         // A driver might send 0 for what it does not know.
-        if ratings.fixed_volt {
+        if ratings.fixed_volt && state.held.is_none() {
             let reported = state.set_volt.filter(|volt| *volt > 0.0);
             state.set_volt = match ratings.volts[..] {
                 [volt] => reported.or(Some(volt)),
                 _ => reported,
             };
         }
-        if ratings.fixed_ampere {
+        if ratings.fixed_ampere && state.held.is_none() {
             let reported = state.set_ampere.filter(|ampere| *ampere > 0.0);
             let known = reported.into_iter().chain(ratings.max_ampere);
             state.set_ampere = known.reduce(f64::max);
@@ -304,11 +317,19 @@ impl State {
         let signal = signal.filter(is_number);
         // A driver might leave 0 in the fields that such an output does not have.
         let known = |value: f64| Some(value).filter(|value| !value.is_nan() && has_values);
+        // Without a number, nothing is known about its set values.
+        let held = state.held.as_ref().map(Held::from);
+        let set = |value: f64| known(value).filter(|_| held.is_none());
+        let at_limit = match state.regulation() {
+            pb::Regulation::Unspecified => None,
+            pb::Regulation::ConstantVoltage => Some(held.is_some()),
+            pb::Regulation::ConstantCurrent => Some(held.is_none()),
+        };
         Self {
             time: time_text(time_ns),
             output_on: state.output_on,
-            set_volt: known(state.set_volt),
-            set_ampere: known(state.set_ampere),
+            set_volt: set(state.set_volt),
+            set_ampere: set(state.set_ampere),
             volt: known(state.volt),
             ampere: known(state.ampere),
             // Otherwise, 0 V * -1 A would be shown as -0 W.
@@ -317,6 +338,8 @@ impl State {
             tripped: tripped.map(Into::into),
             controls_locked: state.controls_locked,
             signal,
+            held: held.filter(|held| held.is_finite() && has_values),
+            at_limit: at_limit.filter(|_| has_values && state.output_on),
             time_ns,
         }
     }
@@ -401,8 +424,14 @@ impl Limits {
         state: &State,
         ratings: Option<&Ratings>,
     ) -> std::result::Result<(), String> {
-        self.check_voltage(state, ratings)?;
-        self.check_current(state, ratings)?;
+        match &state.held {
+            // @relation(SAF-027, scope=line)
+            Some(held) => self.check_held(held)?,
+            None => {
+                self.check_voltage(state, ratings)?;
+                self.check_current(state, ratings)?;
+            }
+        }
         let (volt, ampere) = highest(state, ratings);
         self.check_power(volt, ampere, ratings)
     }
@@ -569,7 +598,14 @@ impl Limits {
         let mut warnings = Vec::new();
         let is = |what: fn(&Ratings) -> bool| ratings.is_some_and(what);
         let (fixed_volt, fixed_ampere) = (is(|r| r.fixed_volt), is(|r| r.fixed_ampere));
-        warnings.extend(self.fixed_warnings(state, ratings));
+        let is_held = state.held.is_some();
+        match &state.held {
+            Some(_) => {
+                let reason = self.check_on(state, ratings).err();
+                warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
+            }
+            None => warnings.extend(self.fixed_warnings(state, ratings)),
+        }
         let (no_volt, no_ampere) = (is(|r| r.unmeasured_volt), is(|r| r.unmeasured_ampere));
         let of_sign = |value: Option<f64>, positive: Option<f64>, negative| match value {
             Some(value) if value < 0.0 => negative,
@@ -587,14 +623,14 @@ impl Limits {
                 state.set_volt,
                 1.0,
                 volts(state.set_volt, 0.0),
-                fixed_volt,
+                fixed_volt || is_held,
             ),
             (
                 "set current",
                 state.set_ampere,
                 1.0,
                 amperes(state.set_ampere),
-                fixed_ampere,
+                fixed_ampere || is_held,
             ),
             (
                 "voltage",
@@ -643,6 +679,9 @@ fn without_thresholds(ratings: Option<&Ratings>) -> Option<Ratings> {
 
 /// The highest set values that an output can have now, as far as they are known.
 fn highest(state: &State, ratings: Option<&Ratings>) -> (Option<f64>, Option<f64>) {
+    if let Some(held) = &state.held {
+        return (Some(held.extreme()), Some(held.ampere.abs()));
+    }
     let fixed = ratings.filter(|ratings| ratings.fixed_volt);
     let volt = state
         .set_volt
@@ -695,6 +734,9 @@ pub struct NotDisconnected {
     pub detail: String,
 }
 
+const CHANGE_WHILE_OFF: &str =
+    "the output must be off to change between a set voltage and a set current";
+
 /// What the user must know about an output of a power supply while it is off.
 ///
 /// @relation(SAF-026, scope=function)
@@ -723,6 +765,18 @@ impl InstrumentView {
         if self.class.is_a(Class::PowerSupply) {
             let note = note_when_off(ratings);
             notes.extend(note.map(|note| format!("The output {note}.")));
+        }
+        // @relation(SAF-027, scope=line)
+        if let Some(held) = self.state.as_ref().and_then(|state| state.held) {
+            let volt = match held.ampere < 0.0 {
+                // Otherwise, -0 V would be shown.
+                true => held.lowest_volt + 0.0,
+                false => held.highest_volt,
+            };
+            notes.push(format!(
+                "The output holds a current. Its voltage reaches {} if nothing is connected.",
+                Volt(volt)
+            ));
         }
         if let Some(ratings) = ratings.filter(|ratings| ratings.no_external_voltage) {
             let measured = match ratings.always_sees_external_voltage() {
@@ -905,6 +959,11 @@ impl Output {
                 ratings.check_power(volt, ampere)?;
             }
         }
+        // @relation(SAF-027, scope=line)
+        if let Some(held) = &state.held {
+            held::check_possible(ratings.as_ref())?;
+            ratings.iter().try_for_each(|r| r.check_held(held))?;
+        }
         // The driver cannot compare what only the ratings say.
         let volts = ratings.as_ref().map_or(0, |ratings| ratings.volts.len());
         let checked = |value: Option<f64>, is_reported: bool| match value {
@@ -928,6 +987,7 @@ impl Output {
             output: self.output.clone(),
             together: Vec::new(),
             signal: None,
+            held: state.held.map(Into::into),
         })
     }
 
@@ -3083,6 +3143,23 @@ impl Service {
         let state = &state.state;
         let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
         let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        // Nothing is known about the values that the output will have then.
+        // @relation(INS-023, scope=line)
+        let changed = state.held.map(|_| State {
+            held: None,
+            ..state.clone()
+        });
+        if changed.is_some() {
+            if state.output_on {
+                return Err(rejected(CHANGE_WHILE_OFF));
+            }
+            if volt.is_none() || ampere.is_none() {
+                return Err(rejected(
+                    "the output is set to hold a current. State voltage and current to change that",
+                ));
+            }
+        }
+        let state = changed.as_ref().unwrap_or(state);
         let volt = settable("voltage", volt, fixed_volt, state.set_volt, Volt)?;
         let ampere = settable("current", ampere, fixed_ampere, state.set_ampere, Ampere)?;
         if volt.is_none() && ampere.is_none() {
@@ -3161,8 +3238,63 @@ impl Service {
             volt,
             ampere,
             output: output.output.clone(),
+            held: None,
         });
         self.command_to(target, &token, set).await
+    }
+
+    /// Sets a current that the output holds, and the voltages that it does not leave.
+    ///
+    /// @relation(INS-023, SAF-001, SAF-027, scope=function)
+    pub async fn hold(&self, name: &str, wanted: Hold) -> Result<InstrumentView> {
+        let target = self.target_of(name, Class::SourceMeasureUnit)?;
+        let Target { instrument, output } = target;
+        let limits = &output.limits;
+        // The set values of the instrument may be inaccurate, but not the wanted one.
+        limits.check(wanted.lowest_volt, None).map_err(rejected)?;
+        let _command = instrument.commands.lock().await;
+        self.may_change(output, User::Client)?;
+        let token = self.ready(instrument).await?;
+        // Now that it is connected, these are the ratings of the instrument.
+        let ratings = output.view().ratings;
+        held::check_possible(ratings.as_ref()).map_err(rejected)?;
+        let states = self.current(instrument, &token).await?;
+        let state = states.iter().find(|state| state.output == output.output);
+        let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
+        let state = &state.state;
+        let held = wanted.after(state.held).map_err(rejected)?;
+        let work = async {
+            if state.output_on && state.held.is_none() {
+                return Err(rejected(CHANGE_WHILE_OFF));
+            }
+            let new = State {
+                held: Some(held),
+                set_volt: None,
+                set_ampere: None,
+                ..state.clone()
+            };
+            limits.check_on(&new, ratings.as_ref()).map_err(rejected)?;
+            let mut ratings_of_it = ratings.iter();
+            ratings_of_it
+                .try_for_each(|ratings| ratings.check_held(&held))
+                .map_err(rejected)?;
+            if state.output_on {
+                let known = output.with_set_thresholds(ratings.as_ref());
+                limits
+                    .check_discharge(&new, known.as_ref(), output.stays_on())
+                    .map_err(rejected)?;
+                instrument
+                    .check_total(&states, &[], Some((output, &new)))
+                    .map_err(rejected)?;
+            }
+            let set = Request::Set(pb::Set {
+                output: output.output.clone(),
+                held: Some(held.into()),
+                ..Default::default()
+            });
+            self.command_to(target, &token, set).await
+        };
+        self.recorded(output, Action::Hold, held, work).await
     }
 
     /// Sets the signal of a function generator, if it is within the limits.

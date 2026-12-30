@@ -9,6 +9,9 @@
 # DenLab refuses a set voltage below 10.5 V, because it would discharge the battery too
 # far if the connection is lost.
 #   denlab --setup examples/smu.yaml stop
+#
+# With the output off, it can also hold a current instead of a voltage:
+#   denlab --setup examples/smu.yaml hold smu --current "500 mA" --highest-voltage "14 V"
 instruments:
   smu:
     class: SourceMeasureUnit

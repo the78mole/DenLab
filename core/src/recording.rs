@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
+use crate::held::Held;
 use crate::service::{Info, InstrumentView, State};
 use crate::setup::SetupFile;
 use crate::signal::Generate;
@@ -41,6 +42,8 @@ pub(crate) fn rfc3339(time_ns: u64) -> String {
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Set,
+    /// Set a current that the output holds.
+    Hold,
     Generate,
     On,
     Off,
@@ -55,6 +58,16 @@ pub struct Values<'a> {
     volt: Option<f64>,
     ampere: Option<f64>,
     signal: Option<&'a Generate>,
+    held: Option<Held>,
+}
+
+impl From<Held> for Values<'_> {
+    fn from(held: Held) -> Self {
+        Self {
+            held: Some(held),
+            ..Default::default()
+        }
+    }
 }
 
 impl From<(Option<f64>, Option<f64>)> for Values<'_> {
@@ -62,7 +75,7 @@ impl From<(Option<f64>, Option<f64>)> for Values<'_> {
         Self {
             volt,
             ampere,
-            signal: None,
+            ..Default::default()
         }
     }
 }
@@ -102,6 +115,9 @@ struct Event<'a> {
     /// With all samples, only for [`Action::Generate`].
     #[serde(skip_serializing_if = "Option::is_none")]
     signal: Option<&'a Generate>,
+    /// Only for [`Action::Hold`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<Held>,
     /// The instrument, only for [`Action::Connected`].
     #[serde(skip_serializing_if = "Option::is_none")]
     info: Option<Info>,
@@ -365,6 +381,7 @@ impl Recorder {
             volt,
             ampere,
             signal,
+            held,
         } = values.into();
         let state = self.state.lock().unwrap();
         // Within the lock, so that the lines are in order.
@@ -380,6 +397,7 @@ impl Recorder {
                     volt,
                     ampere,
                     signal,
+                    held,
                     info: None,
                     result: Outcome::Unknown,
                     error: None,
@@ -418,6 +436,7 @@ impl Recorder {
                 volt: None,
                 ampere: None,
                 signal: None,
+                held: None,
                 info,
                 result: Outcome::Ok,
                 error,
@@ -616,7 +635,7 @@ pub fn open(folder: &Path, id: &str) -> io::Result<File> {
 }
 
 /// Units of the values in measurements and events.
-const UNITS: [(&str, &str); 8] = [
+const UNITS: [(&str, &str); 10] = [
     ("volt", "V"),
     ("ampere", "A"),
     ("watt", "W"),
@@ -625,10 +644,12 @@ const UNITS: [(&str, &str); 8] = [
     ("hertz", "Hz"),
     ("peak_volt", "V"),
     ("offset_volt", "V"),
+    ("highest_volt", "V"),
+    ("lowest_volt", "V"),
 ];
 
 /// Columns after the time, with their places in a measurement.
-const COLUMNS: [(&str, &str); 14] = [
+const COLUMNS: [(&str, &str); 17] = [
     ("instrument", "instrument"),
     ("output_on", "output_on"),
     ("voltage_V", "volt"),
@@ -643,6 +664,9 @@ const COLUMNS: [(&str, &str); 14] = [
     ("amplitude_V", "signal/peak_volt"),
     ("offset_V", "signal/offset_volt"),
     ("periods", "signal/periods"),
+    ("held_current_A", "held/ampere"),
+    ("highest_voltage_V", "held/highest_volt"),
+    ("lowest_voltage_V", "held/lowest_volt"),
 ];
 
 /// Writes a recording as JSON or CSV, also one that is still running or was
@@ -832,7 +856,7 @@ mod tests {
         let csv = exported(&text, Format::Csv).unwrap();
         assert_eq!(
             csv.lines().nth(1).unwrap(),
-            "2026-12-27T00:00:01.500Z,1.500,supply,true,5.0,,,5.0,0.1,CV,,,,,,,abc"
+            "2026-12-27T00:00:01.500Z,1.500,supply,true,5.0,,,5.0,0.1,CV,,,,,,,,,,abc"
         );
         assert_eq!(csv.lines().count(), 2);
         let json: Value = serde_json::from_str(&exported(&text, Format::Json).unwrap()).unwrap();

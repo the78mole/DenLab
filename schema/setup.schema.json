@@ -501,6 +501,11 @@
           "description": "What the output does while it is switched off. Disconnected if not stated.",
           "$ref": "#/$defs/WhenOff"
         },
+        "without_set_current": {
+          "description": "Only for a source measure unit: it cannot hold a set current.",
+          "type": "boolean",
+          "default": false
+        },
         "without_thresholds": {
           "description": "The instrument has no thresholds for OCP and OPP.",
           "type": "boolean",

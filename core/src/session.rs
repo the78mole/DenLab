@@ -2,7 +2,7 @@
 //!
 //! @relation(TST-005, scope=file)
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::time::UNIX_EPOCH;
@@ -41,9 +41,13 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
     let mut sessions = BTreeMap::<String, Session>::new();
     let mut notes = Vec::new();
     let mut end = 0;
+    let mut holding = BTreeSet::new();
     let measured = |measurement: Value| {
         let time = since(&measurement["time"]).map_err(io::Error::other)?;
         end = end.max(time);
+        if measurement["held"].is_object() {
+            holding.insert(name(&measurement));
+        }
         let session = sessions.entry(name(&measurement)).or_default();
         let tripped = measurement["tripped"].as_str().map(str::to_string);
         // Instruments still report what happened before the recording.
@@ -89,11 +93,15 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             "disconnected" => notes.push(format!(
                 "the connection to {name} was lost at {time}, the test does not contain that: {reason}"
             )),
+            // @relation(INS-023, scope=line)
+            "hold" if event["result"] == "ok" => {
+                holding.insert(name);
+            }
             "set" | "on" | "off" if event["result"] == "ok" => {
                 let session = sessions.entry(name).or_default();
                 session.actions.push((at, event));
             }
-            "set" | "on" | "off" => notes.push(format!(
+            "set" | "hold" | "on" | "off" => notes.push(format!(
                 "\"{action}\" of {name} at {time} was left out, it was not carried out: {reason}"
             )),
             _ => {}
@@ -109,6 +117,12 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             notes.push(format!(
                 "{name} is a {}. Tests cannot use it yet, so its signals are missing in the test",
                 output.class
+            ));
+            continue;
+        }
+        if holding.contains(name) {
+            notes.push(format!(
+                "{name} was set to hold a current. Tests cannot do that yet, so its signals are missing in the test"
             ));
             continue;
         }
@@ -325,6 +339,24 @@ connections:
         let path = folder.path().join("7.jsonl");
         std::fs::write(&path, text).unwrap();
         to_test(File::open(path).unwrap())
+    }
+
+    /// @relation(TST-005, INS-023, scope=function)
+    #[test]
+    fn set_currents_are_left_out_with_a_note() {
+        let mut held = measured(0, "relay", true, 0.0, None);
+        held["measurement"]["held"] = json!({"ampere": 1.0});
+        let lines = [
+            measured(0, "main", false, 5.0, None),
+            held,
+            done(1, 100, "main", "on", None),
+        ];
+        let (test, notes) = converted(&lines).unwrap();
+        assert_eq!(test.steps[0].signals.keys().collect::<Vec<_>>(), ["main"]);
+        assert!(
+            notes.iter().any(|n| n.contains("relay was set to hold")),
+            "{notes:?}"
+        );
     }
 
     /// @relation(TST-005, INS-022, scope=function)

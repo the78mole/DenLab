@@ -10,6 +10,7 @@ pub mod capture;
 pub mod cli;
 mod discharge;
 pub mod driver;
+pub mod held;
 mod messages;
 pub mod mock;
 pub mod mock_scope;

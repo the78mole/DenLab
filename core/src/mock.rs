@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
+use crate::held::Held;
 use crate::mock_scope;
 use crate::protocol as pb;
 use crate::ratings::{above, WhenOff};
@@ -59,6 +60,8 @@ pub struct Output {
     pub coupled_with: Vec<String>,
     /// Of a function generator. It was never set if it is missing.
     pub signal: Option<Signal>,
+    /// The current that a source measure unit is set to hold.
+    pub held: Option<Held>,
     /// One period of its own waveform.
     pub samples: Vec<f32>,
 }
@@ -124,23 +127,34 @@ impl Output {
         Err(format!("cannot write {}", path.display()))
     }
 
+    /// What a set voltage leads to, before a protection trips.
+    fn set_at(&self, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
+        let wanted = ohm.map_or(0.0, |ohm| (self.set_volt - source) / ohm);
+        // A set voltage of 0 V at 0 Ohm would be NaN.
+        let limited = wanted.abs() > self.set_ampere;
+        match ohm {
+            Some(ohm) if limited => {
+                let ampere = self.set_ampere.copysign(wanted);
+                (source + ampere * ohm, ampere, true)
+            }
+            _ => {
+                let ampere = if wanted.is_finite() { wanted } else { 0.0 };
+                (self.set_volt, ampere, false)
+            }
+        }
+    }
+
     /// Voltage and current at the output with a load of `ohm`, and whether the
-    /// current is limited. Behind the load, there can be a source with the voltage
+    /// value that is not held has reached its limit. Behind the load, there can be a source with the voltage
     /// `source`. Trips OVP, OCP, OPP and UVP.
     fn measure(&mut self, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
         if !self.output_on {
             // What it measures then depends on the instrument.
             return (0.0, 0.0, false);
         }
-        let wanted = ohm.map_or(0.0, |ohm| (self.set_volt - source) / ohm);
-        // A set voltage of 0 V at 0 Ohm would be NaN.
-        let limited = wanted.abs() > self.set_ampere;
-        let (volt, ampere) = match ohm {
-            Some(ohm) if limited => {
-                let ampere = self.set_ampere.copysign(wanted);
-                (source + ampere * ohm, ampere)
-            }
-            _ => (self.set_volt, if wanted.is_finite() { wanted } else { 0.0 }),
+        let (volt, ampere, limited) = match &self.held {
+            Some(held) => held_at(held, ohm, source),
+            None => self.set_at(ohm, source),
         };
         let (ovp, ocp) = (
             if volt < 0.0 {
@@ -171,6 +185,29 @@ impl Output {
         self.output_on = false;
         (0.0, 0.0, false)
     }
+}
+
+/// The same as [`Output::set_at`] for a set current. In reality, a source outside of
+/// the voltage limits can also drive a current in the other direction.
+///
+/// @relation(INS-023, SAF-027, scope=function)
+fn held_at(held: &Held, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
+    let Some(ohm) = ohm else {
+        let volt = match held.ampere {
+            0.0 => 0.0,
+            ampere if ampere > 0.0 => held.highest_volt,
+            _ => held.lowest_volt,
+        };
+        return (volt, 0.0, held.ampere != 0.0);
+    };
+    let wanted = source + held.ampere * ohm;
+    let volt = wanted.clamp(held.lowest_volt.min(0.0), held.highest_volt.max(0.0));
+    if volt == wanted || ohm == 0.0 {
+        return (wanted, held.ampere, false);
+    }
+    let most = held.ampere.abs();
+    let ampere = ((volt - source) / ohm).clamp(-most, most);
+    (source + ampere * ohm, ampere, true)
 }
 
 /// What a function generator is set to before anybody has used it. It has no
@@ -306,8 +343,8 @@ impl Channel {
         }
         let regulation = match (output.output_on, limited) {
             (false, _) => pb::Regulation::Unspecified,
-            (true, false) => pb::Regulation::ConstantVoltage,
-            (true, true) => pb::Regulation::ConstantCurrent,
+            (true, limited) if limited == output.held.is_some() => pb::Regulation::ConstantVoltage,
+            (true, _) => pb::Regulation::ConstantCurrent,
         };
         let tripped = match output.tripped {
             None => pb::Protection::Unspecified,
@@ -317,6 +354,7 @@ impl Channel {
             Some(Trip::Uvp) => pb::Protection::UnderVoltage,
         };
         let (set_volt, set_ampere) = match output.signal {
+            _ if output.held.is_some() => (f64::NAN, f64::NAN),
             Some(_) => (f64::NAN, f64::NAN),
             None => self.set_values(&output),
         };
@@ -336,6 +374,7 @@ impl Channel {
             output: self.name.clone(),
             coupled_with: output.coupled_with,
             signal: output.signal.map(Into::into),
+            held: output.held.map(Into::into),
         })
     }
 }
@@ -429,7 +468,7 @@ fn when_off(ratings: &SimulatedRatings) -> WhenOff {
     ratings.when_off.unwrap_or(WhenOff::Disconnected)
 }
 
-fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
+fn ratings(class: Class, ratings: &SimulatedRatings) -> pb::Ratings {
     pb::Ratings {
         min_volt: Some(ratings.negative_voltage.map_or(0.0, |v| -v.0)),
         max_volt: ratings.voltage.map(|v| v.0),
@@ -452,6 +491,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         no_external_voltage: ratings.no_external_voltage,
         unmeasured_when_off: false,
         has_uvp: ratings.undervoltage_protection,
+        holds_current: class == Class::SourceMeasureUnit && !ratings.without_set_current,
     }
 }
 
@@ -471,12 +511,12 @@ impl PowerSupplies for Simulated {
                         Some(signal_ratings(&output.ratings.unwrap_or_default()))
                     }
                     // It still says what a simulated output always does.
-                    _ => Some(output.ratings.as_ref().map_or_else(
+                    class => Some(output.ratings.as_ref().map_or_else(
                         || pb::Ratings {
                             min_volt: None,
-                            ..ratings(&SimulatedRatings::default())
+                            ..ratings(class, &SimulatedRatings::default())
                         },
-                        ratings,
+                        |stated| ratings(class, stated),
                     )),
                 },
                 name,
@@ -550,11 +590,17 @@ impl PowerSupplies for Simulated {
         if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
             return Ok(());
         }
-        let ratings = &self.channel(output)?.ratings;
+        let channel = self.channel(output)?;
+        let now = channel.load()?;
+        if now.output_on && now.held.is_some() {
+            return Err(Failure::Refused("the output holds a current".into()));
+        }
+        let ratings = &channel.ratings;
         if volt.is_some() && ratings.fixed_voltage || ampere.is_some() && ratings.fixed_current {
             return Err(Failure::Refused("this value cannot be set".into()));
         }
         self.change(output, |output| {
+            output.held = None;
             output.set_volt = volt.unwrap_or(output.set_volt);
             output.set_ampere = ampere.unwrap_or(output.set_ampere);
         })
@@ -609,6 +655,13 @@ impl PowerSupplies for Simulated {
 
     fn set_lowest_voltage(&mut self, output: &str, volt: f64) -> Result<(), Failure> {
         self.change(output, |output| output.uvp_volt = Some(volt))
+    }
+
+    fn hold(&mut self, output: &str, held: &pb::HeldCurrent) -> Result<(), Failure> {
+        if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
+            return Ok(());
+        }
+        self.change(output, |output| output.held = Some(held.into()))
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {

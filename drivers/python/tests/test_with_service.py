@@ -319,6 +319,15 @@ def test_source_measure_unit(tmp_path, state, output):
         written = json.loads(state.read_text())
         assert (written["negative_protection"], written["lowest_voltage"]) == ([5, 1], 4)
         lab.ok("off", name)
+        # @relation(INS-023, SAF-027, scope=line)
+        view = lab.ok("hold", name, "--current", "1.5 A", "--highest-voltage", "6 V")["state"]
+        assert view["held"] == {"ampere": 1.5, "highest_volt": 6, "lowest_volt": 0}
+        assert view["set_volt"] is None
+        assert lab.ok("on", name)["state"]["volt"] == 6
+        assert lab.ok("hold", name, "--current", "1 A")["state"]["held"]["ampere"] == 1
+        assert lab.run("set", name, "--voltage", "1 V", "--current", "1 A").returncode == 4
+        lab.ok("off", name)
+        assert lab.ok("set", name, "--voltage", "1 V", "--current", "1 A")["state"]["held"] is None
         # The setup must not call it a mere power supply: nobody would check the
         # current into "+".
         lab.run("stop")
