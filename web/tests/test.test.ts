@@ -356,3 +356,24 @@ test("a signal can start with another one, and at its own time again", () => {
   expect(own.sync).toBeUndefined();
   expect(own.events.map(({ at }) => at)).toEqual(["0.2 s", "1.2 s"]);
 });
+
+/** @relation(SYN-011, scope=function) */
+test("what starts with a signal stays where it is when that signal is removed", () => {
+  const add = (signal: Signal) => change(signal, 0.2, { output: true });
+  const none = (signal: Signal) => ({ ...signal, events: [] });
+  let step = withSignal(newStep(), "main", NAMES, SETUP, add);
+  const { b, c } = SYNCED.signals;
+  const edge = { ...SYNCED.captures!.edge!, sync: { signal: "main", delay: "1 ms" } };
+  const other = { ...edge, sync: { signal: "b" } };
+  const signals = { ...step.signals, b: { ...b!, sync: { signal: "main", delay: "500 us" } }, c: c! };
+  step = withSignal({ ...step, signals, captures: { edge, other } }, "main", NAMES, SETUP, none);
+  const { sync: _, ...own } = b!;
+  expect(step.signals).toEqual({
+    b: { ...own, events: [{ at: "0.2005 s", output: true }, { at: "1.2005 s", output: false }] },
+    c,
+  });
+  expect(step.captures).toEqual({
+    edge: { at: "0.196 s", time_per_div: "1 ms", channels: {} },
+    other,
+  });
+});

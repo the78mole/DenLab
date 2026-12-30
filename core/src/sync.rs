@@ -89,11 +89,11 @@ impl Synced {
 /// for a capture, whose time is then corrected. For a signal, only a part up to
 /// the stated delay can be taken into account.
 fn time_error(trigger: &pb::TriggerConnection, sync: &Sync, started: Started) -> Option<f64> {
+    let delay = trigger.delay_second?;
     let late = match started {
         Started::Capture => 0.0,
-        Started::Signal => (trigger.delay_second? - sync.delay.0).max(0.0),
+        Started::Signal => (delay - sync.delay.0).max(0.0),
     };
-    trigger.delay_second?;
     Some(late + trigger.jitter_second?)
 }
 

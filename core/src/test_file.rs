@@ -704,7 +704,7 @@ impl Step {
             let error = |e| format!("signal \"{name}\": {e}");
             let start = self.start(name, 0).map_err(error)?;
             for event in &mut signal.events {
-                event.at.0 += start;
+                event.at.0 = time(start + event.at.0);
             }
         }
         for (name, capture) in &mut step.captures {
@@ -718,7 +718,7 @@ impl Step {
                 return Err(error(reason.into()));
             }
             let start = self.start(&sync.signal, 0).map_err(error)?;
-            capture.at = Some(Second(start + sync.delay.0));
+            capture.at = Some(Second(time(start + sync.delay.0)));
         }
         Ok(step)
     }
@@ -748,7 +748,7 @@ impl Step {
                  because the times count from its start"
             ));
         }
-        Ok(self.start(&sync.signal, followed + 1)? + sync.delay.0)
+        Ok(time(self.start(&sync.signal, followed + 1)? + sync.delay.0))
     }
 
     /// The signal with which the start of this one is connected in the end.
@@ -960,6 +960,12 @@ impl Step {
     }
 }
 
+/// A calculated time as if it were written: 100 ms and 200 ms are 300 ms, not
+/// 0.30000000000000004 s, which would be later. Rounded to 1 ps.
+fn time(second: f64) -> f64 {
+    (second * 1e12).round() / 1e12
+}
+
 const NO_TIME: &str = "either \"at\" or \"sync\" must be stated";
 
 /// Time that an oscilloscope has to begin a capture and to answer, in seconds.
@@ -987,7 +993,7 @@ impl Capture {
         if self.channels.values().all(|c| c.expected.is_empty()) {
             return Err("nothing is expected of it".into());
         }
-        let end = self.end() + ANSWERING;
+        let end = time(self.end() + ANSWERING);
         if end > duration.0 {
             return Err(format!(
                 "with the longest waiting time for the trigger and {} for the answer, it lasts \
@@ -1019,10 +1025,10 @@ impl Capture {
     /// Time in the step at which it is over at the latest.
     pub fn end(&self) -> f64 {
         if self.sync.is_some() {
-            return self.at() + self.half();
+            return time(self.at() + self.half());
         }
         let timeout = self.trigger.as_ref().map_or(0.0, |t| t.timeout.0);
-        self.at() + timeout + 2.0 * self.half()
+        time(self.at() + timeout + 2.0 * self.half())
     }
 
     /// Time in the step at which DenLab starts it in a simulation. Then, all
@@ -1991,6 +1997,32 @@ steps:
         let test = synced(&[("sync: {signal: in, delay: 2 us}, ", "")]).unwrap();
         let step = &test.timed().unwrap().steps[0];
         assert_eq!(step.start_in(&step.captures["a"], "in"), None);
+    }
+
+    /// @relation(SYN-006, SYN-011, scope=function)
+    #[test]
+    fn synced_times_are_those_that_one_would_write() {
+        let mut test = synced(&[
+            ("signal: in, delay: 2 us", "signal: in, delay: 200 ms"),
+            ("LATER", "LATER, {at: 400 ms, output: false}"),
+        ])
+        .unwrap();
+        let signals = &mut test.steps[0].signals;
+        signals.get_mut("in").unwrap().events[0].at = Second(0.1);
+        // As binary numbers, 0.1 + 0.2 is more than 0.3.
+        let mut step = test.timed().unwrap().steps.remove(0);
+        let events = &step.signals["out"].events;
+        assert_eq!([events[0].at.0, events[1].at.0], [0.3, 0.7]);
+        step.captures.clear();
+        step.wait_until = vec![Wait {
+            at: Second(0.3),
+            signal: "out".into(),
+            voltage: None,
+            current: None,
+            hold: None,
+            timeout: Second(1.0),
+        }];
+        step.check_syncs().unwrap();
     }
 
     /// @relation(SYN-006, SYN-007, scope=function)
