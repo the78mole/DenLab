@@ -316,7 +316,7 @@ impl VariantResult {
             (Verdict::Failed, _) if self.unmeasured() => "a measurement is missing",
             (Verdict::Failed, Must::Fail) => "it passes, but it must fail",
             (Verdict::Failed, Must::Pass) => "it fails, but it must pass",
-            (Verdict::NotEvaluated, _) => "not evaluated",
+            (Verdict::NotEvaluated, _) => "the test was aborted",
         }
     }
 }
@@ -590,9 +590,6 @@ impl Timeline {
 /// What a step has shown.
 struct Played {
     checks: Vec<Check>,
-    /// Only with another model. Those of the step itself are already in the run,
-    /// also if it ends with an error later.
-    waits: Vec<WaitResult>,
     /// Why the step has ended before its time. Its outputs are off then.
     failed: Option<String>,
 }
@@ -1063,7 +1060,9 @@ impl Service {
                 run.step_name = step.name.clone();
                 run.variant = None;
             });
-            let result = self.play_step(step, step.model.as_ref(), run, abort).await;
+            let (model, mut waits) = (step.model.as_ref(), Vec::new());
+            let result = self.play_step(step, model, &mut waits, run, abort).await;
+            run.send_modify(|run| run.waits.extend(waits));
             // A command that fails because of the abort is not the reason.
             aborted(abort)?;
             let error = |e| format!("step \"{}\": {e}", step.name);
@@ -1094,23 +1093,28 @@ impl Service {
         }
         for (name, variant) in &step.variants {
             run.send_modify(|run| run.variant = Some(name.clone()));
-            let result = self.play_step(step, Some(&variant.model), run, abort).await;
+            let (model, mut waits) = (Some(&variant.model), Vec::new());
+            let result = self.play_step(step, model, &mut waits, run, abort).await;
+            let variant_result = |verdict, checks, waits| VariantResult {
+                step: run.borrow().step,
+                step_name: step.name.clone(),
+                name: name.clone(),
+                must: variant.must,
+                verdict,
+                checks,
+                waits,
+            };
+            if (result.is_err() || aborted(abort).is_err()) && !waits.is_empty() {
+                // Otherwise, nothing would say how long it has waited.
+                let ended = variant_result(Verdict::NotEvaluated, Vec::new(), waits.clone());
+                run.send_modify(|run| run.variants.push(ended));
+            }
             aborted(abort)?;
             // If it has waited in vain, that is what the step shows with this model.
-            let Played { checks, waits, .. } =
+            let Played { checks, .. } =
                 result.map_err(|e| format!("step \"{}\", variant \"{name}\": {e}", step.name))?;
-            run.send_modify(|run| {
-                let result = VariantResult {
-                    step: run.step,
-                    step_name: step.name.clone(),
-                    name: name.clone(),
-                    must: variant.must,
-                    verdict: Verdict::NotEvaluated,
-                    checks,
-                    waits,
-                };
-                run.variants.push(result.evaluated());
-            });
+            let result = variant_result(Verdict::NotEvaluated, checks, waits).evaluated();
+            run.send_modify(|run| run.variants.push(result));
         }
         Ok(())
     }
@@ -1119,6 +1123,8 @@ impl Service {
         &self,
         step: &Step,
         model: Option<&Models>,
+        // Not in the answer, because they also count if the step ends with an error.
+        waits: &mut Vec<WaitResult>,
         run: &watch::Sender<TestRun>,
         abort: &Abort,
     ) -> Result<Played, String> {
@@ -1179,18 +1185,11 @@ impl Service {
             None => Mode::DryRun,
         };
         let number = run.borrow().step;
-        let mut waits = Vec::new();
         let mut failed: Option<(f64, String)> = None;
         let mut started = Instant::now();
         let mut timeline = Timeline {
             started_ns: self.now_ns(),
             pauses: Vec::new(),
-        };
-        let mut record = |wait| {
-            if run.borrow().variant.is_some() {
-                return waits.push(wait);
-            }
-            run.send_modify(|run| run.waits.push(wait));
         };
         // A long step has many measurements.
         let needed = |timeline: &Timeline, signal: &str, state: &State| {
@@ -1273,8 +1272,7 @@ impl Service {
                         .await;
                     run.send_modify(|run| run.waiting = None);
                     if let Err(error) = waited {
-                        // Otherwise, nothing would say how long it has waited.
-                        record(result);
+                        waits.push(result);
                         return Err(error);
                     }
                     let pause = due.elapsed();
@@ -1286,7 +1284,7 @@ impl Service {
                     let (condition, result) = (result.condition(), result.result());
                     failed = Some((time, format!("waiting for {condition}: {result}")));
                 }
-                record(result);
+                waits.push(result);
                 if failed.is_some() {
                     break;
                 }
@@ -1311,7 +1309,6 @@ impl Service {
         }
         Ok(Played {
             checks,
-            waits,
             failed: failed.map(|(_, reason)| reason),
         })
     }

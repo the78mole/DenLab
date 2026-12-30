@@ -1022,22 +1022,43 @@ fn test_waits_until_a_value_has_been_reached() {
     assert!(error.contains("second is off, but must be on"), "{error}");
     assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
 
-    // If nothing can be measured, that is not the fault that was looked for.
     write("20 s", &must("fail"));
-    let test = lab.start_test(file);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while now()["variant"].is_null() || now()["waiting"].is_null() {
-        assert!(Instant::now() < deadline, "the variant does not wait");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let variant_waits = || {
+        let test = lab.start_test(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while now()["variant"].is_null() || now()["waiting"].is_null() {
+            assert!(Instant::now() < deadline, "the variant does not wait");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        test
+    };
+    // The waiting time stays in the result.
+    let aborted_wait = |run: &Value| {
+        let variant = &run["variants"][0];
+        assert_eq!(variant["name"], "short", "{run}");
+        assert_eq!(variant["verdict"], "not_evaluated", "{run}");
+        let wait = &variant["waits"][0];
+        assert_eq!(wait["verdict"], "not_evaluated", "{run}");
+        assert!(wait["waited"].as_f64().unwrap() < 20.0, "{run}");
+    };
+    // Somebody stops the test there.
+    let test = variant_waits();
+    lab.ok(&["test", "stop"]);
+    assert_eq!(lab.aborted(test), "the test was stopped");
+    let run = now();
+    aborted_wait(&run);
+    let report = lab.get(&format!("/api/v1/test/{}/html", run["id"]));
+    assert!(report.contains(": aborted after "), "{report}");
+
+    // If nothing can be measured, that is not the fault that was looked for. The
+    // connection stays lost, so this is the last one.
+    let test = variant_waits();
     lab.fault("first", "crash");
     let error = lab.aborted(test);
     assert!(error.contains("connection to first was lost"), "{error}");
     let run = now();
-    assert_eq!(
-        (&run["variants"], &run["verdict"]),
-        (&json!([]), &json!("not_evaluated"))
-    );
+    assert_eq!(run["verdict"], "not_evaluated", "{run}");
+    aborted_wait(&run);
 }
 
 /// @relation(TST-008, scope=function)
