@@ -364,16 +364,19 @@ test("what starts with a signal stays where it is when that signal is removed", 
   let step = withSignal(newStep(), "main", NAMES, SETUP, add);
   const { b, c } = SYNCED.signals;
   const edge = { ...SYNCED.captures!.edge!, sync: { signal: "main", delay: "1 ms" } };
+  const later = { ...edge, sync: { signal: "main", delay: "10 ms" } };
   const other = { ...edge, sync: { signal: "b" } };
   const signals = { ...step.signals, b: { ...b!, sync: { signal: "main", delay: "500 us" } }, c: c! };
-  step = withSignal({ ...step, signals, captures: { edge, other } }, "main", NAMES, SETUP, none);
+  step = withSignal({ ...step, signals, captures: { edge, later, other } }, "main", NAMES, SETUP, none);
   const { sync: _, ...own } = b!;
   expect(step.signals).toEqual({
     b: { ...own, events: [{ at: "0.2005 s", output: true }, { at: "1.2005 s", output: false }] },
     c,
   });
   expect(step.captures).toEqual({
-    edge: { at: "0.196 s", time_per_div: "1 ms", channels: {} },
+    // `c` starts 100 ns after `b`. Before that, a simulated capture would see 0 V.
+    edge: { at: "0.200501 s", time_per_div: "1 ms", channels: {} },
+    later: { at: "0.205 s", time_per_div: "1 ms", channels: {} },
     other,
   });
 });

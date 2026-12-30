@@ -395,22 +395,31 @@ export function withSync(step: Step, name: string, sync: Sync | null): Step {
 }
 
 /**
- * The step in which nothing starts together with `name` any more. All of it stays
- * where the timeline shows it, also what a capture shows.
+ * The step in which nothing starts together with `name` any more. Signals stay
+ * where the timeline shows them. A capture shows the same time as before if all
+ * signals are on by then, otherwise it begins later: without `sync`, a simulated
+ * one takes the signals as they are at its beginning.
  */
 function withoutSyncs(step: Step, name: string): Step {
+  const freed = Object.keys(step.signals)
+    .filter((other) => step.signals[other]!.sync?.signal === name)
+    .reduce((step, other) => withSync(step, other, null), step);
   const shown = timed(step).captures;
   const captures = Object.entries(step.captures ?? {}).map(([key, capture]) => {
     const { sync, ...rest } = capture;
     if (sync?.signal !== name) return [key, capture];
     // With `sync`, the start is in the middle of the screen of 10 divisions.
     const half = 5 * parseShortTime(capture.time_per_div);
-    const start = Math.max(0, number(shown![key]!.at!) - half);
-    return [key, { at: withUnit(start, "s"), ...rest }];
+    const middle = number(shown![key]!.at!);
+    const starts = Object.keys(step.signals)
+      .filter((other) => other !== name)
+      .map((other) => startOf(freed, other) ?? 0)
+      .filter((start) => start < middle + half);
+    const start = Math.max(0, middle - half, ...starts);
+    // Rounded up, because a signal can start between two times that are shown.
+    const at = Math.ceil(Number((start * 1e6).toFixed(3))) / 1e6;
+    return [key, { at: withUnit(at, "s"), ...rest }];
   });
-  const freed = Object.keys(step.signals)
-    .filter((other) => step.signals[other]!.sync?.signal === name)
-    .reduce((step, other) => withSync(step, other, null), step);
   return { ...freed, ...(step.captures && { captures: Object.fromEntries(captures) }) };
 }
 
