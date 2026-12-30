@@ -167,6 +167,14 @@ voltage, absorb power or both. All rules for a power supply apply. In addition:
 - `SwitchOn` also contains `ovp_negative_volt`, without the sign, and `ocp_in_ampere`
   for the current into `+`. The driver sets them as far as the instrument has them.
   With 0 V, no negative voltage may appear.
+- State `has_uvp` if the instrument itself can switch off below a voltage while the
+  output absorbs power, such as at the end of discharging. `SwitchOn` then contains this
+  voltage in `uvp_volt`, without the sign, if the setup states one. The driver must set
+  it. Do not state `has_uvp` if this only works while the driver is connected.
+- The instrument must measure voltage and current. Without them, the service
+  switches the output off again, because a source could be discharged unnoticed.
+- State `WHEN_OFF_DISCONNECTED` if it is true. Otherwise, the service refuses to
+  switch on with a battery.
 
 ## Function generators
 

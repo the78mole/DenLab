@@ -121,6 +121,9 @@ class Ratings:
     #: at the terminals, for example because its relay is open. DenLab then only shows
     #: the restriction.
     unmeasured_when_off: bool = False
+    #: Of a source measure unit: while the output absorbs power, the instrument switches
+    #: it off by itself below a voltage that ``set_lowest_voltage`` sets (SAF-028).
+    has_uvp: bool = False
 
 
 @dataclass
@@ -172,7 +175,7 @@ class State:
     ampere: float | None
     #: "CV" or "CC", None if unknown or switched off.
     regulation: str | None = None
-    #: "OVP", "OCP", "OPP", "OTP" or another name, None if nothing has tripped.
+    #: "OVP", "OCP", "OPP", "OTP", "UVP" or another name, None if nothing has tripped.
     tripped: str | None = None
     controls_locked: bool = False
     #: When the instrument was read, on the clock time.monotonic().
@@ -287,6 +290,17 @@ class SourceMeasureUnit(PowerSupply):
         """
         raise NotImplementedError
 
+    def set_lowest_voltage(self, volt: float) -> None:
+        """Sets the voltage, without the sign, below which the instrument switches off
+        by itself while the output absorbs power. The service only asks for this if the
+        ratings state ``has_uvp``, and only if the setup states a lowest voltage.
+
+        It runs after :meth:`set_negative_protection`, before the output is switched on.
+
+        @relation(SAF-028, scope=function)
+        """
+        raise NotImplementedError
+
 
 class PowerSupplies:
     """Driver for a power supply with several outputs. Every output has a name.
@@ -388,6 +402,10 @@ class SourceMeasureUnits(PowerSupplies):
         """See :meth:`SourceMeasureUnit.set_negative_protection`."""
         raise NotImplementedError
 
+    def set_lowest_voltage(self, output: str, volt: float) -> None:
+        """See :meth:`SourceMeasureUnit.set_lowest_voltage`."""
+        raise NotImplementedError
+
 
 class Single(SourceMeasureUnits):
     """An instrument with one output, which has no name."""
@@ -433,6 +451,9 @@ class Single(SourceMeasureUnits):
 
     def set_negative_protection(self, output: str, volt: float, ampere: float | None) -> None:
         self.driver.set_negative_protection(volt, ampere)
+
+    def set_lowest_voltage(self, output: str, volt: float) -> None:
+        self.driver.set_lowest_voltage(volt)
 
     def switch(self, output: str, on: bool) -> None:
         self.driver.switch(on)
@@ -521,6 +542,10 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
             negative = value("ovp_negative_volt", on)
             if negative is not None:
                 driver.set_negative_protection(on.output, negative, value("ocp_in_ampere", on))
+            # @relation(SAF-028, scope=line)
+            lowest = value("uvp_volt", on)
+            if lowest is not None:
+                driver.set_lowest_voltage(on.output, lowest)
         states = driver.read()
         for on in outputs:
             uncoupled(states, on.output)
@@ -675,6 +700,7 @@ class Runner:
             "OCP": pb.PROTECTION_OVER_CURRENT,
             "OPP": pb.PROTECTION_OVER_POWER,
             "OTP": pb.PROTECTION_OVER_TEMPERATURE,
+            "UVP": pb.PROTECTION_UNDER_VOLTAGE,
         }.get(state.tripped, pb.PROTECTION_OTHER)
         return pb.PowerSupplyState(
             output=output,

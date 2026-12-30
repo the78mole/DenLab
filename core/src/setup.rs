@@ -481,15 +481,19 @@ impl Class {
     fn check_output(self, limits: Option<&StatedLimits>, load: Option<Ohm>) -> Result<(), String> {
         // Somebody could take a power supply for one that absorbs current.
         let of_both = |limits: &StatedLimits| {
-            limits.negative_voltage.is_some() || limits.current_in.is_some()
+            limits.negative_voltage.is_some()
+                || limits.current_in.is_some()
+                || limits.lowest_voltage.is_some()
+                || !limits.allow.is_empty()
         };
         if self != Class::SourceMeasureUnit && limits.is_some_and(of_both) {
             return Err(
-                "only a SourceMeasureUnit can have the limits \"negative_voltage\" and \
-                 \"current_in\""
+                "only a SourceMeasureUnit can have the limits \"negative_voltage\", \
+                 \"current_in\", \"lowest_voltage\" and \"allow\""
                     .into(),
             );
         }
+        limits.map_or(Ok(()), StatedLimits::check_lowest)?;
         if self != Class::FunctionGenerator {
             return match load {
                 None => Ok(()),
@@ -608,9 +612,59 @@ pub struct StatedLimits {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Watt")]
     pub power: Option<Watt>,
+    /// Lowest voltage of a source at a source measure unit, such as a battery,
+    /// without the sign. Below it, the output must not absorb power.
+    // @relation(SAF-028, scope=line)
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub lowest_voltage: Option<Volt>,
+    /// What DenLab otherwise refuses at a source measure unit, because it can
+    /// damage a battery.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<Permission>,
+}
+
+/// Something that can damage a battery at a source measure unit.
+// @relation(SAF-028, scope=class)
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// The output may absorb power down to 0 V. Only for sources that this cannot
+    /// damage, never for a battery.
+    AbsorbWithoutLowestVoltage,
+    /// The output may be switched on although it is perhaps not disconnected
+    /// while it is off.
+    NotDisconnectedWhenOff,
+    /// The output may discharge although nothing stops it if the connection to the
+    /// instrument is lost.
+    DischargeWithoutOwnProtection,
 }
 
 impl StatedLimits {
+    /// Whether the lowest voltage makes sense.
+    ///
+    /// @relation(SAF-028, scope=function)
+    fn check_lowest(&self) -> Result<(), String> {
+        let Some(lowest) = self.lowest_voltage else {
+            return Ok(());
+        };
+        let highest = self.voltage.unwrap_or(DEFAULT_VOLTAGE_LIMIT);
+        if lowest.0 <= 0.0 || lowest.0 >= highest.0 {
+            return Err(format!(
+                "\"lowest_voltage\" must be more than 0 V and less than the limit \"voltage\" of \
+                 {highest}"
+            ));
+        }
+        if self.allow.contains(&Permission::AbsorbWithoutLowestVoltage) {
+            return Err(
+                "\"allow\" must not contain \"absorb_without_lowest_voltage\" together with a \
+                 \"lowest_voltage\""
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// The limits that apply to an output of this class.
     ///
     /// @relation(SAF-002, INS-029, scope=function)
@@ -626,6 +680,8 @@ impl StatedLimits {
             current_in: self.current_in.or(self.current),
             power: self.power,
             absorbs: class.is_a(Class::SourceMeasureUnit),
+            lowest_voltage: self.lowest_voltage,
+            allow: self.allow,
         }
     }
 }
@@ -643,6 +699,9 @@ pub struct Limits {
     pub power: Option<Watt>,
     /// Whether the output may absorb power.
     pub absorbs: bool,
+    /// While the output absorbs power, without the sign.
+    pub lowest_voltage: Option<Volt>,
+    pub allow: Vec<Permission>,
 }
 
 impl Default for Limits {
@@ -790,6 +849,9 @@ pub struct SimulatedRatings {
     pub not_measured: bool,
     /// The instrument has no thresholds for OCP and OPP.
     pub without_thresholds: bool,
+    /// Only for a source measure unit: it switches off by itself below the lowest
+    /// voltage while it absorbs power.
+    pub undervoltage_protection: bool,
     /// The output is always on, because DenLab cannot switch it.
     pub not_switchable: bool,
     /// What the output does while it is switched off. Disconnected if not stated.
@@ -827,6 +889,7 @@ impl SimulatedRatings {
             (self.fixed_current, "fixed_current"),
             (self.not_measured, "not_measured"),
             (self.without_thresholds, "without_thresholds"),
+            (self.undervoltage_protection, "undervoltage_protection"),
             (self.when_off.is_some(), "when_off"),
             (self.no_external_voltage, "no_external_voltage"),
         ]
@@ -840,6 +903,7 @@ impl SimulatedRatings {
             (self.negative_voltage.is_some(), "negative_voltage"),
             (self.current_in.is_some(), "current_in"),
             (self.power_in.is_some(), "power_in"),
+            (self.undervoltage_protection, "undervoltage_protection"),
         ]
         .into_iter()
         .find_map(|(stated, name)| stated.then_some(name))
@@ -1446,9 +1510,26 @@ mod tests {
         let default = limits("limits: {current: 2 A}");
         assert_eq!(default.negative_voltage, None);
         assert_eq!(default.current_in, Some(Ampere(2.0)));
-        for limit in ["negative_voltage: 5 V", "current_in: 1 A"] {
+        for limit in [
+            "negative_voltage: 5 V",
+            "current_in: 1 A",
+            "lowest_voltage: 5 V",
+            "allow: [not_disconnected_when_off]",
+        ] {
             let error = setup("PowerSupply", &format!("limits: {{{limit}}}")).unwrap_err();
             assert!(error.contains("only a SourceMeasureUnit"), "{error}");
+        }
+        // @relation(SAF-028, scope=line)
+        for (limits, reason) in [
+            ("lowest_voltage: 0 V", "more than 0 V"),
+            ("lowest_voltage: 60 V", "less than the limit"),
+            (
+                "lowest_voltage: 5 V, allow: [absorb_without_lowest_voltage]",
+                "together",
+            ),
+        ] {
+            let error = smu(&format!("limits: {{{limits}}}")).unwrap_err();
+            assert!(error.contains(reason), "{error}");
         }
         smu("simulation: {load: 1 Ohm, source: 12 V}").unwrap();
         for (class, simulation, reason) in [

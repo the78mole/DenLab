@@ -52,6 +52,7 @@ pub struct Output {
     /// Of a source measure unit, without the sign.
     pub ovp_negative_volt: Option<f64>,
     pub ocp_in_ampere: Option<f64>,
+    pub uvp_volt: Option<f64>,
     pub tripped: Option<Trip>,
     pub controls_locked: bool,
     /// Somebody has coupled it with these outputs on the instrument (INS-021).
@@ -67,6 +68,7 @@ pub enum Trip {
     Ovp,
     Ocp,
     Opp,
+    Uvp,
 }
 
 /// File of the simulated output with the address `name`, such as `supply` or
@@ -124,7 +126,7 @@ impl Output {
 
     /// Voltage and current at the output with a load of `ohm`, and whether the
     /// current is limited. Behind the load, there can be a source with the voltage
-    /// `source`. Trips OVP, OCP and OPP.
+    /// `source`. Trips OVP, OCP, OPP and UVP.
     fn measure(&mut self, ohm: Option<f64>, source: f64) -> (f64, f64, bool) {
         if !self.output_on {
             // What it measures then depends on the instrument.
@@ -161,6 +163,8 @@ impl Output {
             .is_some_and(|limit| (volt * ampere).abs() > limit)
         {
             self.tripped = Some(Trip::Opp);
+        } else if volt * ampere < 0.0 && self.uvp_volt.is_some_and(|limit| volt.abs() < limit) {
+            self.tripped = Some(Trip::Uvp);
         } else {
             return (volt, ampere, limited);
         }
@@ -310,6 +314,7 @@ impl Channel {
             Some(Trip::Ovp) => pb::Protection::OverVoltage,
             Some(Trip::Ocp) => pb::Protection::OverCurrent,
             Some(Trip::Opp) => pb::Protection::OverPower,
+            Some(Trip::Uvp) => pb::Protection::UnderVoltage,
         };
         let (set_volt, set_ampere) = match output.signal {
             Some(_) => (f64::NAN, f64::NAN),
@@ -446,6 +451,7 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         when_off: pb::WhenOff::from(when_off(ratings)) as i32,
         no_external_voltage: ratings.no_external_voltage,
         unmeasured_when_off: false,
+        has_uvp: ratings.undervoltage_protection,
     }
 }
 
@@ -596,6 +602,10 @@ impl PowerSupplies for Simulated {
             output.ovp_negative_volt = Some(volt);
             output.ocp_in_ampere = ampere.filter(|_| !without).or(output.ocp_in_ampere);
         })
+    }
+
+    fn set_lowest_voltage(&mut self, output: &str, volt: f64) -> Result<(), Failure> {
+        self.change(output, |output| output.uvp_volt = Some(volt))
     }
 
     fn switch(&mut self, output: &str, on: bool) -> Result<(), Failure> {

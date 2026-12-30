@@ -201,6 +201,11 @@ pub struct LimitsView {
     /// For the current into `+`.
     #[serde(default)]
     pub ampere_in: Option<f64>,
+    /// Lowest voltage of a source while the output absorbs power, without the sign.
+    ///
+    /// @relation(SAF-028, scope=line)
+    #[serde(default)]
+    pub lowest_volt: Option<f64>,
     pub watt: Option<f64>,
     /// Load of a function generator that all its voltages apply to. `null`: they
     /// are those without a load.
@@ -286,6 +291,7 @@ impl State {
             pb::Protection::OverCurrent => Some("OCP"),
             pb::Protection::OverPower => Some("OPP"),
             pb::Protection::OverTemperature => Some("OTP"),
+            pb::Protection::UnderVoltage => Some("UVP"),
             pb::Protection::Other => Some("other"),
         };
         // One without a number is as good as unknown.
@@ -313,8 +319,24 @@ impl State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// An output that is on.
+    pub(crate) fn on(set_volt: f64, set_ampere: f64, volt: f64, ampere: f64) -> Self {
+        let state = pb::PowerSupplyState {
+            output_on: true,
+            set_volt,
+            set_ampere,
+            volt,
+            ampere,
+            ..Default::default()
+        };
+        Self::new(&state, 0)
+    }
+}
+
 /// Around 0 V, a measured voltage may be a little negative.
-const AROUND_ZERO: f64 = 0.1;
+pub(crate) const AROUND_ZERO: f64 = 0.1;
 
 impl Limits {
     /// Checks set values. The current limit applies to both directions, and the
@@ -611,6 +633,7 @@ fn without_thresholds(ratings: Option<&Ratings>) -> Option<Ratings> {
     ratings.cloned().map(|ratings| Ratings {
         has_ocp: false,
         has_opp: false,
+        has_uvp: false,
         ..ratings
     })
 }
@@ -728,6 +751,10 @@ struct Output {
     view: Mutex<InstrumentView>,
     /// Warnings of the last measurement that come from the rest of the instrument.
     others: Mutex<Vec<String>>,
+    /// Why DenLab itself has switched off the output, until it is switched on again.
+    ///
+    /// @relation(SAF-028, scope=line)
+    stopped: Mutex<Option<String>>,
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
@@ -742,6 +769,13 @@ impl Output {
         let mut view = self.view.lock().unwrap().clone();
         view.notes = view.all_notes();
         view
+    }
+
+    /// Whether the output stays on if the connection is lost. Yes if it is unknown.
+    ///
+    /// @relation(SAF-015, scope=function)
+    fn stays_on(&self) -> bool {
+        self.view().info.is_none_or(|info| info.output_stays_on)
     }
 
     /// Keeps a measurement and its warnings, and says whether it is a new one.
@@ -766,6 +800,14 @@ impl Output {
         let mut warnings = self.warnings(kept, ratings.as_ref());
         warnings.extend(self.contradiction(view.ratings.as_ref()));
         warnings.extend_from_slice(&self.others.lock().unwrap());
+        // @relation(SAF-028, scope=line)
+        match self.limits.check_absorbing(kept) {
+            _ if !kept.output_on => warnings.extend(self.stopped.lock().unwrap().clone()),
+            Err(reason) if view.ratings.as_ref().is_some_and(|r| r.unswitchable) => {
+                warnings.push(format!("DenLab cannot switch the output, but {reason}"));
+            }
+            _ => {}
+        }
         view.warnings = warnings;
         is_new
     }
@@ -802,6 +844,9 @@ impl Output {
                 ));
             }
         }
+        // @relation(SAF-028, scope=line)
+        limits.check_disconnects(ratings.as_ref())?;
+        limits.check_discharge(state, ratings.as_ref(), self.stays_on())?;
         if let Some(ratings) = &ratings {
             let settable = state.set_ampere.filter(|_| !fixed_ampere);
             ratings.check(state.set_volt, None)?;
@@ -826,6 +871,10 @@ impl Output {
             ovp_negative_volt: is_bipolar
                 .then(|| limits.negative_voltage.map_or(0.0, |limit| limit.0)),
             ocp_in_ampere: limits.current_in.filter(|_| is_bipolar).map(|l| l.0),
+            uvp_volt: limits
+                .lowest_voltage
+                .filter(|_| fixed(|r| r.has_uvp))
+                .map(|lowest| lowest.0),
             output: self.output.clone(),
             together: Vec::new(),
             signal: None,
@@ -1767,6 +1816,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
                 ampere_in: limits.current_in.map(|l| l.0),
                 ampere: limits.current.map(|l| l.0),
                 watt: limits.power.map(|l| l.0),
+                lowest_volt: limits.lowest_voltage.map(|l| l.0),
                 load_ohm: supply.signal_load.map(|load| load.0),
             },
             ratings: None,
@@ -1776,6 +1826,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             notes: Vec::new(),
         }),
         others: Mutex::default(),
+        stopped: Mutex::default(),
         switched_off: AtomicU64::new(0),
         has_thresholds: AtomicBool::new(false),
         measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
@@ -2226,11 +2277,39 @@ impl Service {
                 true => None,
                 false => Some(instrument.capturing.lock().await),
             };
-            if let Err(error) = self.read(instrument, token).await {
-                return error;
+            match self.read(instrument, token).await {
+                Err(error) => return error,
+                Ok(None) => {}
+                Ok(Some(states)) => self.protect_sources(instrument, &states).await,
             }
             drop(capturing);
             sleep(MEASURING.saturating_sub(started.elapsed())).await;
+        }
+    }
+
+    /// Switches off every output that discharges a source too far, also if it was
+    /// already on when DenLab connected.
+    ///
+    /// @relation(SAF-028, scope=function)
+    async fn protect_sources(&self, instrument: &Instrument, states: &[Measured]) {
+        let unswitchable = instrument.unswitchable();
+        for output in &instrument.outputs {
+            let state = states.iter().find(|state| state.output == output.output);
+            let Some(state) = state.filter(|_| !unswitchable.contains(&output.output)) else {
+                continue;
+            };
+            let Err(reason) = output.limits.check_absorbing(&state.state) else {
+                continue;
+            };
+            let message = format!("DenLab has switched off {}: {reason}", output.name);
+            log(&output.name, &message);
+            *output.stopped.lock().unwrap() = Some(message.clone());
+            let (together, _) = instrument.together(output);
+            if together.iter().any(|output| self.player.uses(&output.name)) {
+                self.player.abort(&message);
+            }
+            let result = self.switch_off(instrument, Some(output)).await;
+            log(&output.name, &result.detail);
         }
     }
 
@@ -2927,6 +3006,23 @@ impl Service {
                 .command_to(target, &token, Request::Read(pb::Read {}))
                 .await;
         }
+        // @relation(SAF-028, scope=line)
+        if state.output_on && volt.is_some() {
+            let known = match output.has_thresholds.load(Ordering::SeqCst) {
+                true => ratings.clone(),
+                false => without_thresholds(ratings.as_ref()),
+            };
+            let check =
+                |state: &State| limits.check_discharge(state, known.as_ref(), output.stays_on());
+            let new = State {
+                set_volt: volt,
+                ..state.clone()
+            };
+            // It may already have been too low when DenLab connected.
+            if check(state).is_ok() {
+                check(&new).map_err(rejected)?;
+            }
+        }
         let (old_volt, old_ampere) = highest(state, ratings.as_ref());
         let (new_volt, new_ampere) = (volt.or(old_volt), ampere.or(old_ampere));
         // The value that is not changed may already be above its limit. That
@@ -3210,6 +3306,9 @@ impl Service {
             if counts.any(|(own, (now, before))| concerned(own) && now != before) {
                 return Err(rejected("the output was switched off in the meantime"));
             }
+            for output in &outputs {
+                *output.stopped.lock().unwrap() = None;
+            }
             let on = Request::SwitchOn(on);
             self.send(&token, id, on).await.map_err(not_carried_out)?;
         }
@@ -3430,6 +3529,8 @@ mod tests {
             current_in: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
             absorbs: false,
+            lowest_voltage: None,
+            allow: Vec::new(),
         }
     }
 
@@ -3491,6 +3592,8 @@ mod tests {
         let state = State::of(&state, 0, None);
         let unit = Limits {
             absorbs: true,
+            lowest_voltage: None,
+            allow: Vec::new(),
             ..limits()
         };
         // A source could bring the output up to 12 V.
@@ -3652,6 +3755,8 @@ mod tests {
                 current_in: ampere.map(Ampere),
                 power: watt.map(Watt),
                 absorbs: false,
+                lowest_voltage: None,
+                allow: Vec::new(),
             };
             let state = State::of(&unknown, 0, Some(&ratings));
             let problem = limits.check_on(&state, Some(&ratings)).err();

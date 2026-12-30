@@ -507,6 +507,7 @@ instruments:
       current: 2 A           # out of +
       current_in: 1 A        # into +, the same as current if not stated
       power: 20 W            # for delivering and for absorbing
+      lowest_voltage: 10.5 V # of the source, while the output absorbs power
     simulation:
       load: 1 Ohm            # internal resistance of the source
       source: 12 V           # for example a battery
@@ -524,6 +525,32 @@ instruments:
   power limit with the voltage limit. State a voltage limit that fits your source.
 - When switching on, the driver sets OVP and OCP for both signs, as far as the
   instrument has them.
+
+**A battery that is discharged too far is damaged and can catch fire later.** So
+state its `lowest_voltage`, without the sign. DenLab then
+
+- switches off the output if the measured voltage is lower while the output absorbs
+  power, about 0.1 s after the instrument has measured it. A lower one is fine while
+  the output charges the battery.
+- refuses a set voltage below `lowest_voltage` if the output stays on after a lost
+  connection and the instrument does not stop discharging by itself. At or above it,
+  the set voltage ends the discharge anyway.
+- refuses to switch on if the output is not disconnected while it is off, because it
+  could then discharge the battery.
+
+Without a `lowest_voltage`, DenLab switches off the output as soon as it absorbs power,
+also if it was already on when DenLab connected. This also happens with a capacitor that
+is discharged because you lower the set voltage. A current of up to 1 % of the set one,
+but at most 10 mA, does not count, because no instrument measures 0 A exactly. The
+reason is shown until you switch on again.
+
+You can allow each of these with `allow` in the `limits`, if you know that it is safe:
+
+| `allow` | What DenLab then no longer refuses |
+| --- | --- |
+| `absorb_without_lowest_voltage` | absorbing power down to 0 V, only for a source that this cannot damage, such as a capacitor |
+| `not_disconnected_when_off` | switching on although the output is not disconnected while it is off |
+| `discharge_without_own_protection` | a set voltage below `lowest_voltage` although nothing stops the discharge if the connection is lost |
 
 ![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
 

@@ -293,6 +293,13 @@
       "description": "Limits of the output.",
       "type": "object",
       "properties": {
+        "allow": {
+          "description": "What DenLab otherwise refuses at a source measure unit, because it can\ndamage a battery.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Permission"
+          }
+        },
         "current": {
           "description": "For a source measure unit, it applies to both directions.",
           "$ref": "#/$defs/Ampere"
@@ -300,6 +307,10 @@
         "current_in": {
           "description": "Limit for the current that flows into `+` of a source measure unit, instead\nof `current`.",
           "$ref": "#/$defs/Ampere"
+        },
+        "lowest_voltage": {
+          "description": "Lowest voltage of a source at a source measure unit, such as a battery,\nwithout the sign. Below it, the output must not absorb power.",
+          "$ref": "#/$defs/Volt"
         },
         "negative_voltage": {
           "description": "Limit for negative voltages of a source measure unit, without the sign:\n5 V allows down to -5 V. If not stated, no negative voltage is allowed.",
@@ -335,6 +346,26 @@
         }
       },
       "additionalProperties": false
+    },
+    "Permission": {
+      "description": "Something that can damage a battery at a source measure unit.",
+      "oneOf": [
+        {
+          "description": "The output may absorb power down to 0 V. Only for sources that this cannot\ndamage, never for a battery.",
+          "type": "string",
+          "const": "absorb_without_lowest_voltage"
+        },
+        {
+          "description": "The output may be switched on although it is perhaps not disconnected\nwhile it is off.",
+          "type": "string",
+          "const": "not_disconnected_when_off"
+        },
+        {
+          "description": "The output may discharge although nothing stops it if the connection to the\ninstrument is lost.",
+          "type": "string",
+          "const": "discharge_without_own_protection"
+        }
+      ]
     },
     "SimulatedFunction": {
       "description": "One of several functions of a simulated instrument.",
@@ -450,6 +481,11 @@
           "items": {
             "type": "string"
           }
+        },
+        "undervoltage_protection": {
+          "description": "Only for a source measure unit: it switches off by itself below the lowest\nvoltage while it absorbs power.",
+          "type": "boolean",
+          "default": false
         },
         "voltage": {
           "$ref": "#/$defs/Volt"

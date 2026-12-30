@@ -8,6 +8,7 @@
 pub mod api;
 pub mod capture;
 pub mod cli;
+mod discharge;
 pub mod driver;
 mod messages;
 pub mod mock;

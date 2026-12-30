@@ -2854,7 +2854,7 @@ const UNITS: &str = "instruments:
   smu:
     class: SourceMeasureUnit
     driver: simulated
-    limits: {voltage: 15 V, negative_voltage: 5 V, current: 2 A, current_in: 1 A, power: 20 W}
+    limits: {voltage: 15 V, negative_voltage: 5 V, current: 2 A, current_in: 1 A, power: 20 W, lowest_voltage: 10 V, allow: [discharge_without_own_protection]}
     simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, negative_voltage: 20 V}}
   positive:
     class: SourceMeasureUnit
@@ -2862,7 +2862,7 @@ const UNITS: &str = "instruments:
   simple:
     class: SourceMeasureUnit
     driver: simulated
-    limits: {voltage: 15 V, power: 5 W}
+    limits: {voltage: 15 V, power: 5 W, allow: [absorb_without_lowest_voltage]}
     simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, without_thresholds: true}}
 ";
 
@@ -2888,7 +2888,7 @@ fn source_measure_unit_is_operated_like_a_power_supply() {
     let status = String::from_utf8(status).unwrap();
     assert!(status.contains("the output absorbs power"), "{status}");
     assert!(
-        status.contains("15 V, -5 V, 2 A, 1 A into +, 20 W"),
+        status.contains("15 V, -5 V, 2 A, 1 A into +, 20 W, at least 10 V while it absorbs power"),
         "{status}"
     );
     lab.ok(&["off", "smu"]);
@@ -2924,6 +2924,123 @@ fn source_measure_unit_is_operated_like_a_power_supply() {
     assert_eq!(lab.instrument("positive").ovp_negative_volt, Some(0.0));
 }
 
+/// The outputs are read ten times a second.
+#[track_caller]
+fn wait_until(mut is_true: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !is_true() {
+        assert!(Instant::now() < deadline, "nothing has happened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+const BATTERIES: &str = "instruments:
+  unknown:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 1 Ohm, source: 12 V}
+  battery:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V}
+    simulation: {load: 1 Ohm, source: 12 V}
+  risky:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V, allow: [discharge_without_own_protection]}
+    simulation: {load: 1 Ohm, source: 12 V}
+  protected:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {undervoltage_protection: true}}
+  short:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {when_off: zero_volt}}
+  resistor:
+    class: SourceMeasureUnit
+    driver: simulated
+    simulation: {load: 10 Ohm}
+";
+
+/// @relation(SAF-028, scope=function)
+#[test]
+fn battery_is_not_discharged_too_far() {
+    let lab = Lab::new(BATTERIES);
+    let set = |name: &str, volt: &str| lab.ok(&["set", name, "--voltage", volt]);
+    let on = |name: &str, volt: &str| {
+        lab.ok(&["set", name, "--voltage", volt, "--current", "2 A"]);
+        lab.ok(&["on", name]);
+    };
+    let warnings = |name: &str| lab.ok(&["status", name])["warnings"].to_string();
+    let is_off = |name: &str| {
+        wait_until(|| lab.ok(&["status", name])["state"]["output_on"] == false);
+        warnings(name)
+    };
+
+    // Charging needs no lowest voltage, discharging does.
+    on("unknown", "13 V");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lab.instrument("unknown").output_on);
+    set("unknown", "11.5 V");
+    let warning = is_off("unknown");
+    assert!(warning.contains("states no"), "{warning}");
+    on("unknown", "13 V");
+    let warning = warnings("unknown");
+    assert!(!warning.contains("switched off"), "{warning}");
+
+    // The set voltage protects the battery, also without a connection.
+    on("battery", "11 V");
+    let error = lab.fails(4, &["set", "battery", "--voltage", "10.9 V"]);
+    assert!(error.contains("at least the lowest voltage"), "{error}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lab.instrument("battery").output_on);
+    lab.ok(&["off", "battery"]);
+    set("battery", "5 V");
+    let error = lab.fails(4, &["on", "battery"]);
+    assert!(error.contains("stays on if the connection"), "{error}");
+
+    on("risky", "10.5 V");
+    let warning = is_off("risky");
+    assert!(warning.contains("below the lowest voltage"), "{warning}");
+
+    set("protected", "10.5 V");
+    lab.ok(&["set", "protected", "--current", "0.5 A"]);
+    lab.ok(&["on", "protected"]);
+    assert_eq!(lab.instrument("protected").uvp_volt, Some(11.0));
+    // More current brings the battery below the lowest voltage.
+    lab.ok(&["set", "protected", "--current", "2 A"]);
+    is_off("protected");
+    assert_eq!(lab.ok(&["status", "protected"])["state"]["tripped"], "UVP");
+
+    set("short", "12 V");
+    let error = lab.fails(4, &["on", "short"]);
+    assert!(error.contains("holds 0 V while it is off"), "{error}");
+
+    on("resistor", "5 V");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lab.instrument("resistor").output_on);
+    lab.ok(&["stop"]);
+}
+
+/// @relation(SAF-028, scope=function)
+#[test]
+fn output_that_was_on_before_does_not_discharge_a_battery() {
+    let lab = Lab::new(BATTERIES);
+    let on = mock::Output {
+        output_on: true,
+        set_volt: 5.0,
+        set_ampere: 1.0,
+        ..Default::default()
+    };
+    lab.prepare("unknown", &on);
+    lab.ok(&["status"]);
+    wait_until(|| !lab.instrument("unknown").output_on);
+    lab.ok(&["stop"]);
+}
+
 /// @relation(SAF-026, scope=function)
 #[test]
 fn what_an_output_does_while_it_is_off_is_shown() {
@@ -2944,6 +3061,7 @@ fn what_an_output_does_while_it_is_off_is_shown() {
   blind:
     class: SourceMeasureUnit
     driver: simulated
+    limits: {allow: [absorb_without_lowest_voltage]}
     simulation: {load: 2 Ohm, source: 12 V, ratings: {no_external_voltage: true, not_measured: true}}
   pair:
     class: SourceMeasureUnit
