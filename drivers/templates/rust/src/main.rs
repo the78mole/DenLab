@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use denlab_core::driver::{Config, Failure, PowerSupply, Values};
-use denlab_core::protocol::{Connected, PowerSupplyState, Protection, Regulation};
+use denlab_core::protocol::{Connected, PowerSupplyState, Protection, Ratings, Regulation};
 use denlab_core::setup::{Class, Connection};
 
 use link::{Link, ANSWER_TIMEOUT};
@@ -21,9 +21,15 @@ use link::{Link, ANSWER_TIMEOUT};
 const IDENTITY: &str = "ExampleCorp,PS-3005";
 const BAUD_RATE: u32 = 115_200;
 
+/// CHANGE: lowest set voltage of the instrument. Remove it and `min_volt` below if
+/// you do not know it.
+const LOWEST_VOLT: f64 = 0.0;
 /// CHANGE: highest set values of the instrument.
 const HIGHEST_VOLT: f64 = 30.0;
 const HIGHEST_AMPERE: f64 = 5.0;
+/// CHANGE: highest power in watts. Remove it and `max_watt` below if you do not
+/// know it.
+const HIGHEST_WATT: f64 = 150.0;
 
 /// CHANGE: highest thresholds of the instrument for OVP and OCP.
 const HIGHEST_OVP: f64 = 33.0;
@@ -57,6 +63,20 @@ impl PowerSupply for MySupply {
             }
         }
         Ok(())
+    }
+
+    /// States what the output can do. DenLab rejects everything beyond it.
+    ///
+    /// CHANGE: `limits_power: true` if the instrument lowers the voltage or the
+    /// current by itself at its highest power. Switching off does not count.
+    fn ratings(_config: &Config) -> Option<Ratings> {
+        Some(Ratings {
+            min_volt: Some(LOWEST_VOLT),
+            max_volt: Some(HIGHEST_VOLT),
+            max_ampere: Some(HIGHEST_AMPERE),
+            max_watt: Some(HIGHEST_WATT),
+            ..Ratings::default()
+        })
     }
 
     /// Opens the connection. This must not change anything on the instrument.
