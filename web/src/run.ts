@@ -3,7 +3,7 @@
  *
  * @relation(TST-014, scope=file)
  */
-import { brief } from "./quantity";
+import { brief, frequency } from "./quantity";
 
 /** The test that is running, or the last one, `TestRun` in `core/src/player.rs`. */
 export interface TestRun {
@@ -63,16 +63,44 @@ export type Verdict = "passed" | "failed" | "not_evaluated";
 export interface Check {
   step: number;
   mode: "dry_run" | "simulation" | "real";
+  /** Name of the capture of an oscilloscope. `signal` is its channel then. */
+  capture?: string | null;
   signal: string;
-  quantity: "voltage" | "current";
+  quantity: Quantity;
   from: number;
   to: number;
   min: number | null;
   max: number | null;
   lowest: number | null;
   highest: number | null;
+  /** Or samples of a capture. 0: nobody knows whether the value is good. */
+  measurements: number;
+  /** Why there is no value. */
+  problem: string | null;
   verdict: Verdict;
 }
+
+type Quantity =
+  | "voltage"
+  | "current"
+  | "minimum"
+  | "maximum"
+  | "peak_to_peak"
+  | "mean"
+  | "rms"
+  | "frequency";
+
+/** In the same words as the command line. */
+export const QUANTITIES: Record<Quantity, string> = {
+  voltage: "voltage",
+  current: "current",
+  minimum: "minimum",
+  maximum: "maximum",
+  peak_to_peak: "peak-to-peak value",
+  mean: "mean value",
+  rms: "RMS value",
+  frequency: "frequency",
+};
 
 export const VERDICTS: Record<Verdict, string> = {
   passed: "Passed",
@@ -105,10 +133,18 @@ export function range(
   max: number | null,
 ): string {
   const show = (value: number) =>
-    `${brief(value)} ${quantity === "voltage" ? "V" : "A"}`;
+    quantity === "frequency"
+      ? frequency(value)
+      : `${brief(value)} ${quantity === "current" ? "A" : "V"}`;
   if (min === null) return max === null ? "" : `at most ${show(max)}`;
   if (max === null) return `at least ${show(min)}`;
   return min === max ? show(min) : `${show(min)} to ${show(max)}`;
+}
+
+/** The lowest and the highest measured value, or why there is none. */
+export function measured(check: Check): string {
+  if (check.lowest !== null) return range(check, check.lowest, check.highest);
+  return check.problem ? `nothing (${check.problem})` : "nothing";
 }
 
 /** What has happened at a wait point, in the same words as the command line. */

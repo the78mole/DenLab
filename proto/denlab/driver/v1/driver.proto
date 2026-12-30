@@ -333,6 +333,20 @@ message Simulate {
   // Resistance between the terminals. Nothing is connected if it is not stated.
   optional double load_ohm = 1;
   string output = 2;
+  // Instead of a load: what an oscilloscope sees from now on.
+  SimulatedInputs inputs = 3;
+}
+
+message SimulatedInputs {
+  // The channels that are not here have 0 V. Without any, the instrument has the
+  // signals again that it had at the beginning.
+  repeated SimulatedInput channels = 1;
+}
+
+message SimulatedInput {
+  uint32 channel = 1;
+  // Not an own waveform.
+  Signal signal = 2;
 }
 
 message PowerSupplyState {

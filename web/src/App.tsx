@@ -5,7 +5,6 @@ import { Bench } from "./Bench";
 import { Tests, useEditor } from "./Editor";
 import { Recorder, Recordings } from "./Recordings";
 import {
-  isSupply,
   post,
   useLive,
   useServiceInfo,
@@ -32,7 +31,6 @@ type View = keyof typeof VIEWS;
 export function App() {
   const live = useLive();
   const instruments = live?.instruments ?? null;
-  const supplies = instruments?.filter(isSupply) ?? [];
   const service = useServiceInfo(instruments !== null);
   const { answer: setup, error } = useSetup(instruments !== null);
   const drafts = useState<Drafts>({});
@@ -100,7 +98,7 @@ export function App() {
         ) : view === "tests" ? (
           <Tests
             editor={editor}
-            instruments={supplies}
+            instruments={instruments}
             setup={setup}
             running={live?.test?.progress === "running"}
             // There are the live values.

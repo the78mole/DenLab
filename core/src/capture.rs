@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol as pb;
-use crate::units::{Second, Volt};
+use crate::units::{ShortTime, SignedVolt, Volt};
 
 /// Longest time to wait for a trigger. Meanwhile, nobody else can use the
 /// oscilloscope.
@@ -192,6 +192,13 @@ impl Waveforms {
         })
     }
 
+    /// The samples of a channel.
+    pub fn channel(&self, number: u32) -> Option<&Waveform> {
+        self.channels
+            .iter()
+            .find(|channel| channel.number == number)
+    }
+
     /// One row for every sample. The time counts from the trigger, or from the
     /// first sample if there was none.
     pub fn write_csv(&self, out: &mut impl Write) -> io::Result<()> {
@@ -213,6 +220,71 @@ impl Waveforms {
     }
 }
 
+/// What the samples of a waveform show, in SI base units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Features {
+    pub minimum: f64,
+    pub maximum: f64,
+    /// Over whole periods if there is at least one, otherwise over all samples.
+    pub mean: f64,
+    /// Like `mean`, and with the direct voltage.
+    pub rms: f64,
+    /// `None` if there is not at least one whole period.
+    pub hertz: Option<f64>,
+}
+
+impl Waveform {
+    /// @relation(TST-041, scope=function)
+    pub fn features(&self, interval_second: f64) -> Features {
+        let volts = Vec::from_iter(self.volt.iter().map(|volt| f64::from(*volt)));
+        let minimum = volts.iter().copied().fold(f64::INFINITY, f64::min);
+        let maximum = volts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let edges = rising_edges(&volts, minimum, maximum);
+        let (periods, hertz) = match edges[..] {
+            [first, .., last] => {
+                let count = (edges.len() - 1) as f64;
+                let hertz = count / ((last - first) * interval_second);
+                (first.ceil() as usize..last.ceil() as usize, Some(hertz))
+            }
+            _ => (0..volts.len(), None),
+        };
+        let volts = &volts[periods];
+        let mean = |values: &mut dyn Iterator<Item = f64>| {
+            let sum: f64 = values.sum();
+            sum / volts.len() as f64
+        };
+        Features {
+            minimum,
+            maximum,
+            mean: mean(&mut volts.iter().copied()),
+            rms: mean(&mut volts.iter().map(|volt| volt * volt)).sqrt(),
+            hertz,
+        }
+    }
+}
+
+/// Where the voltage rises through the middle, as a position between two
+/// samples. It must first fall and then rise by more than the noise at an edge.
+fn rising_edges(volts: &[f64], minimum: f64, maximum: f64) -> Vec<f64> {
+    let middle = (minimum + maximum) / 2.0;
+    let noise = (maximum - minimum) / 10.0;
+    let (mut edges, mut is_low) = (Vec::new(), false);
+    let mut crossed = 0.0;
+    for (i, volt) in volts.iter().enumerate() {
+        if i > 0 && volts[i - 1] < middle && *volt >= middle {
+            let before = volts[i - 1];
+            crossed = (i - 1) as f64 + (middle - before) / (volt - before);
+        }
+        if *volt < middle - noise {
+            is_low = true;
+        } else if is_low && *volt > middle + noise {
+            is_low = false;
+            edges.push(crossed);
+        }
+    }
+    edges
+}
+
 /// Reads "1" or "1=500 mV".
 pub fn parse_channel(text: &str) -> Result<Channel, String> {
     let (number, scale) = match text.split_once('=') {
@@ -231,19 +303,12 @@ pub fn parse_channel(text: &str) -> Result<Channel, String> {
 
 /// Reads the time per division, which can be in nanoseconds.
 pub fn parse_time(text: &str) -> Result<f64, String> {
-    match text.trim().strip_suffix("ns") {
-        // Exact, like the units: 200 ns is 2e-7 s.
-        Some(number) => Ok(format!("{} s", number.trim()).parse::<Second>()?.0 / 1e9),
-        None => Ok(text.parse::<Second>()?.0),
-    }
+    Ok(text.parse::<ShortTime>()?.0)
 }
 
 /// Reads the level of a trigger, which can be negative.
 pub fn parse_level(text: &str) -> Result<f64, String> {
-    match text.trim().strip_prefix('-') {
-        Some(level) => Ok(-level.parse::<Volt>()?.0),
-        None => Ok(text.parse::<Volt>()?.0),
-    }
+    Ok(text.parse::<SignedVolt>()?.0)
 }
 
 #[cfg(test)]
@@ -291,6 +356,36 @@ mod tests {
         }
         assert!(parse_time("200").is_err() && parse_time("-1 ns").is_err());
         assert!(parse_level("--1 V").is_err() && parse_level("1").is_err());
+    }
+
+    /// @relation(TST-041, scope=function)
+    #[test]
+    fn features_of_a_waveform() {
+        let of = |volt: &dyn Fn(f64) -> f64| {
+            let volt = (0..2500).map(|i| volt(f64::from(i) / 1000.0) as f32);
+            let waveform = Waveform {
+                number: 1,
+                clipped: false,
+                volt: volt.collect(),
+            };
+            waveform.features(1e-6)
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 2e-3 * b.abs().max(1.0), "{a} {b}");
+        // 1 kHz, 2.5 periods that do not begin at an edge, with noise.
+        let sine = |time: f64| (std::f64::consts::TAU * (time + 0.1)).sin();
+        let noise = |time: f64| ((time * 1e3).round() % 2.0 - 0.5) * 0.02;
+        let features = of(&|time| 1.0 + 3.0 * sine(time) + noise(time));
+        near(features.mean, 1.0);
+        near(features.rms, 5.5_f64.sqrt());
+        near(features.hertz.unwrap() / 1e3, 1.0);
+        assert!((features.maximum - 4.0).abs() < 0.02 && (features.minimum + 2.0).abs() < 0.02);
+
+        let features = of(&|_| -1.5);
+        assert_eq!((features.minimum, features.maximum), (-1.5, -1.5));
+        assert_eq!((features.mean, features.rms), (-1.5, 1.5));
+        assert_eq!(features.hertz, None);
+        // Only one edge, so there is no whole period.
+        assert_eq!(of(&|time| if time < 1.0 { 0.0 } else { 1.0 }).hertz, None);
     }
 
     #[test]

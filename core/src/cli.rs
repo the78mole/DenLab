@@ -802,13 +802,15 @@ fn say(text: String) {
 }
 
 fn print_check(check: &Check) {
+    let time = match check.capture {
+        Some(_) => format!("at {}", Second(check.from)),
+        None => format!("from {} to {}", Second(check.from), Second(check.to)),
+    };
     say(format!(
-        "  Step {}, {} of {} from {} to {}: {}, measured {}, expected {} ({})",
+        "  Step {}, {} of {} {time}: {}, measured {}, expected {} ({})",
         check.step,
         check.quantity,
-        check.signal,
-        Second(check.from),
-        Second(check.to),
+        check.place(),
         check.verdict,
         check.measured(),
         check.expected(),

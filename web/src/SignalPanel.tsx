@@ -58,29 +58,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
           generator.set(event);
         }}
       >
-        <label className="field wide" data-entered={draft.shape !== null}>
-          Shape
-          <select
-            aria-label="Shape"
-            value={generator.shape ?? "other"}
-            disabled={!state}
-            onChange={(event) => enter({ shape: event.target.value as Shape })}
-          >
-            {(!generator.shape || !generator.shapes.includes(generator.shape)) && (
-              <option value={generator.shape ?? "other"} disabled>
-                {SHAPES[generator.shape ?? "other"]}
-              </option>
-            )}
-            {generator.shapes.map((shape) => (
-              <option key={shape} value={shape}>
-                {SHAPES[shape]}
-              </option>
-            ))}
-          </select>
-          <small>
-            {draft.shape !== null && signal ? `Now ${SHAPES[signal.shape].toLowerCase()}` : ""}
-          </small>
-        </label>
+        <ShapeField generator={generator} shapes={generator.shapes} />
         {isOwn && (
           <label className="field wide" data-entered={!!samples && !samples.set}>
             One period of the waveform
@@ -100,16 +78,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
           </label>
         )}
         <SignalFields generator={generator} hints />
-        <Field
-          label="Offset"
-          unit="V"
-          entry={draft.offset}
-          current={state ? (signal?.offset_volt ?? null) : undefined}
-          invalid={generator.offsetInvalid}
-          fixed={false}
-          hint=""
-          onChange={(offset) => enter({ offset })}
-        />
+        <OffsetField generator={generator} />
         <Field
           label="Periods"
           unit=""
@@ -149,9 +118,57 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
   );
 }
 
+type Generator = ReturnType<typeof useGenerator>;
+
+export function ShapeField(props: { generator: Generator; shapes: Shape[] }) {
+  const { generator, shapes } = props;
+  const { draft, signal, enter } = generator;
+  return (
+    <label className="field wide" data-entered={draft.shape !== null}>
+      Shape
+      <select
+        aria-label="Shape"
+        value={generator.shape ?? "other"}
+        disabled={signal === undefined}
+        onChange={(event) => enter({ shape: event.target.value as Shape })}
+      >
+        {(!generator.shape || !shapes.includes(generator.shape)) && (
+          <option value={generator.shape ?? "other"} disabled>
+            {SHAPES[generator.shape ?? "other"]}
+          </option>
+        )}
+        {shapes.map((shape) => (
+          <option key={shape} value={shape}>
+            {SHAPES[shape]}
+          </option>
+        ))}
+      </select>
+      <small>
+        {draft.shape !== null && signal ? `Now ${SHAPES[signal.shape].toLowerCase()}` : ""}
+      </small>
+    </label>
+  );
+}
+
+export function OffsetField({ generator }: { generator: Generator }) {
+  const { draft, signal, enter } = generator;
+  return (
+    <Field
+      label="Offset"
+      unit="V"
+      entry={draft.offset}
+      current={signal === undefined ? undefined : (signal?.offset_volt ?? null)}
+      invalid={generator.offsetInvalid}
+      fixed={false}
+      hint=""
+      onChange={(offset) => enter({ offset })}
+    />
+  );
+}
+
 /** The two fields that are also on the device of the test bench. */
 export function SignalFields(props: {
-  generator: ReturnType<typeof useGenerator>;
+  generator: Generator;
   /** There is space for them. */
   hints?: boolean;
 }) {

@@ -211,6 +211,7 @@ pub struct Simulated {
     fault: PathBuf,
     /// Only an instrument with an oscilloscope as one of its functions has one.
     capture: Option<mock_scope::Running>,
+    inputs: mock_scope::Inputs,
 }
 
 impl Simulated {
@@ -520,6 +521,7 @@ impl PowerSupplies for Simulated {
                 .collect(),
             fault: fault(&config.state_dir, &config.name),
             capture: None,
+            inputs: mock_scope::Inputs::default(),
         };
         let info = || info(config);
         // The switch-off function opens a connection of its own, which works
@@ -679,7 +681,7 @@ impl Combined for Simulated {
 
     fn start_capture(&mut self, settings: &pb::Capture) -> Result<(), Failure> {
         self.access()?;
-        self.capture = Some(mock_scope::start(settings, &self.fault)?);
+        self.capture = Some(mock_scope::start(settings, &self.inputs, &self.fault)?);
         Ok(())
     }
 
@@ -689,6 +691,11 @@ impl Combined for Simulated {
             return Ok(None);
         };
         running.result().map(Some)
+    }
+
+    fn simulate_inputs(&mut self, inputs: &pb::SimulatedInputs) -> Result<(), Failure> {
+        self.inputs = mock_scope::Inputs::new(inputs);
+        Ok(())
     }
 }
 

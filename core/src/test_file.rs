@@ -11,9 +11,11 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::capture;
 use crate::driver::Values;
 use crate::setup::{place, stated, Class, Limits, Setup};
-use crate::units::{Ampere, Ohm, Second, Volt};
+use crate::signal::{self, Shape};
+use crate::units::{Ampere, Hertz, Ohm, Second, ShortTime, SignedVolt, Volt};
 
 /// Test for DenLab, in YAML or JSON. It names no commands of instruments, so
 /// it also runs with other ones.
@@ -46,6 +48,13 @@ pub struct Step {
     /// What is measured if the device under test is good.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expected: Vec<Expected>,
+    /// What an oscilloscope captures during the step, by name.
+    #[serde(
+        default,
+        deserialize_with = "unique",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub captures: BTreeMap<String, Capture>,
     /// How the device under test behaves in a simulation, by name. An empty
     /// one says that nothing is connected. Without a model, a simulation does
     /// not evaluate the expected values.
@@ -170,6 +179,141 @@ pub struct Wait {
     pub timeout: Second,
 }
 
+/// One capture of an oscilloscope. While it waits for its trigger, the step goes
+/// on.
+///
+/// @relation(TST-041, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    /// Time in the step. Events and a wait point at the same time come first.
+    pub at: Second,
+    /// Time per division. The screen has 10 divisions.
+    pub time_per_div: ShortTime,
+    /// The places where is measured, by name.
+    #[serde(deserialize_with = "unique")]
+    #[schemars(extend("minProperties" = 1))]
+    pub channels: BTreeMap<String, Channel>,
+    /// Without it, the capture starts at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<Trigger>,
+    /// Name of the oscilloscope in the setup. Only needed if more than one is
+    /// connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instrument: Option<String>,
+}
+
+/// Voltage between two terminals that an oscilloscope captures.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Channel {
+    /// Terminal at a channel of the oscilloscope, such as "dut.OUT".
+    pub hi: String,
+    /// Terminal at its ground, such as "dut.GND".
+    pub lo: String,
+    /// Volts per division. The screen shows 0 V in its middle.
+    pub volt_per_div: Volt,
+    /// What the capture shows if the device under test is good.
+    #[serde(default, skip_serializing_if = "Features::is_empty")]
+    pub expected: Features,
+}
+
+/// Limits for what a waveform shows.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Features {
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<SignedVolt>")]
+    pub minimum: Option<Range<SignedVolt>>,
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<SignedVolt>")]
+    pub maximum: Option<Range<SignedVolt>>,
+    /// Difference between maximum and minimum.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<Volt>")]
+    pub peak_to_peak: Option<Range<Volt>>,
+    /// Mean value over whole periods.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<SignedVolt>")]
+    pub mean: Option<Range<SignedVolt>>,
+    /// Effective value over whole periods, with the direct voltage.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<Volt>")]
+    pub rms: Option<Range<Volt>>,
+    /// Needs at least one whole period in the capture.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<Hertz>")]
+    pub frequency: Option<Range<Hertz>>,
+}
+
+impl Features {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for range in [&self.minimum, &self.maximum, &self.mean] {
+            range.iter().try_for_each(Range::check)?;
+        }
+        for range in [&self.peak_to_peak, &self.rms] {
+            range.iter().try_for_each(Range::check)?;
+        }
+        self.frequency.iter().try_for_each(Range::check)
+    }
+}
+
+/// When a capture starts.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Trigger {
+    /// Name of a channel of this capture.
+    pub channel: String,
+    /// Voltage that the signal has to cross.
+    pub level: SignedVolt,
+    #[serde(default)]
+    pub edge: Slope,
+    /// Longest waiting time. After that, there is no capture. It is 2 s if it is
+    /// not stated.
+    #[serde(default = "default_timeout")]
+    pub timeout: Second,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Slope {
+    #[default]
+    Rising,
+    Falling,
+}
+
+fn default_timeout() -> Second {
+    Second(capture::default_timeout())
+}
+
 /// Lowest and highest value that is good. At least one of them.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, bound(deserialize = "T: Deserialize<'de>"))]
@@ -196,21 +340,35 @@ pub struct Range<T> {
 ///
 /// @relation(TST-011, TST-012, scope=class)
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Model {
-    #[serde(rename = "type")]
-    pub kind: ModelKind,
-    /// The same terminals as those of a signal.
-    pub hi: String,
-    pub lo: String,
-    pub resistance: Ohm,
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Model {
+    /// A resistor.
+    Load {
+        /// The same terminals as those of a signal.
+        hi: String,
+        lo: String,
+        resistance: Ohm,
+    },
+    /// Its output has the voltage of a signal, multiplied. In STD, that is an
+    /// attenuator.
+    Amplifier {
+        /// Name of the signal of this step at its input.
+        signal: String,
+        /// Terminals of its output.
+        hi: String,
+        lo: String,
+        /// Below 1, it attenuates. A negative one inverts, 0 is a dead output.
+        gain: f64,
+    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelKind {
-    /// A resistor.
-    Load,
+impl Model {
+    /// Its terminals `hi` and `lo`.
+    fn terminals(&self) -> (&str, &str) {
+        match self {
+            Self::Load { hi, lo, .. } | Self::Amplifier { hi, lo, .. } => (hi, lo),
+        }
+    }
 }
 
 /// A signal between two terminals. The names `hi` and `lo` come from STD
@@ -238,6 +396,19 @@ pub struct Signal {
 pub enum Kind {
     /// DC voltage with a current limit, from a power supply.
     DcSupply,
+    /// Periodic voltage from a function generator.
+    Waveform,
+}
+
+impl Kind {
+    /// The class of instruments that provides it, and the terminals for `hi` and
+    /// `lo`.
+    fn provider(self) -> (Class, [&'static str; 2]) {
+        match self {
+            Self::DcSupply => (Class::PowerSupply, ["+", "-"]),
+            Self::Waveform => (Class::FunctionGenerator, ["OUT", "GND"]),
+        }
+    }
 }
 
 /// New settings at a time. Settings that are not stated stay as they are.
@@ -246,10 +417,24 @@ pub enum Kind {
 pub struct Event {
     /// Time since the beginning of the step.
     pub at: Second,
+    /// Of a `dc_supply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voltage: Option<Volt>,
+    /// Of a `dc_supply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_limit: Option<Ampere>,
+    /// Of a `waveform`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Shape>,
+    /// Of a `waveform`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<Hertz>,
+    /// Peak value of a `waveform`, which is half of the peak-to-peak value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amplitude: Option<Volt>,
+    /// Direct voltage of a `waveform`. 0 V if it is never stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<SignedVolt>,
     /// Whether the output is on. It is off until an event switches it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<bool>,
@@ -266,6 +451,19 @@ pub enum Transition {
     Step,
     /// A ramp from the last event with this setting.
     Linear,
+}
+
+impl Event {
+    fn sets_dc(&self) -> bool {
+        self.voltage.is_some() || self.current_limit.is_some()
+    }
+
+    fn sets_waveform(&self) -> bool {
+        self.shape.is_some()
+            || self.frequency.is_some()
+            || self.amplitude.is_some()
+            || self.offset.is_some()
+    }
 }
 
 impl Transition {
@@ -332,6 +530,41 @@ impl Test {
         Ok(())
     }
 
+    /// The signals of every function generator, with the place in the test.
+    pub fn waveforms<'a>(
+        &self,
+        setup: &'a Setup,
+    ) -> BTreeMap<&'a str, Vec<(String, signal::Signal)>> {
+        let mut waveforms: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for step in &self.steps {
+            for (name, signal) in &step.signals {
+                let Ok(instrument) = signal.instrument(setup) else {
+                    continue;
+                };
+                for Event { at, .. } in &signal.events {
+                    if let Some(waveform) = signal.settings(at.0).signal {
+                        let place = format!("step \"{}\": signal \"{name}\": at {at}", step.name);
+                        let all = waveforms.entry(instrument).or_default();
+                        all.push((place, waveform));
+                    }
+                }
+            }
+        }
+        waveforms
+    }
+
+    /// The oscilloscopes that the test uses.
+    pub fn oscilloscopes<'a>(&self, setup: &'a Setup) -> Result<Vec<&'a str>, String> {
+        let mut names = Vec::new();
+        for capture in self.steps.iter().flat_map(|step| step.captures.values()) {
+            let (name, _) = capture.oscilloscope(setup)?;
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Ok(names)
+    }
+
     /// The different set values of every instrument, with the place in the test.
     /// Both ends of a ramp can be valid and the values between them not, for
     /// example because of the power, so there are some of them too.
@@ -343,6 +576,9 @@ impl Test {
                     continue;
                 };
                 let all = values.entry(instrument).or_default();
+                if signal.kind != Kind::DcSupply {
+                    continue;
+                }
                 let (mut last, mut before) = (0.0, None);
                 for event in &signal.events {
                     let part = |part| last + (event.at.0 - last) * part as f64 / PARTS as f64;
@@ -432,13 +668,14 @@ impl Step {
                 .check(self)
                 .map_err(|e| format!("expected value for \"{}\": {e}", expected.signal))?;
         }
+        self.check_captures(setup)?;
         self.model.iter().try_for_each(|m| self.check_models(m))?;
         for (name, variant) in &self.variants {
             let error = |e| format!("variant \"{name}\": {e}");
             if self.model.is_none() {
                 return Err(error("the step itself has no model".into()));
             }
-            if self.expected.is_empty() && self.wait_until.is_empty() {
+            if self.expected.is_empty() && self.wait_until.is_empty() && self.captures.is_empty() {
                 return Err(error("the step has no expected values".into()));
             }
             self.check_models(&variant.model).map_err(error)?;
@@ -449,31 +686,198 @@ impl Step {
     fn check_models(&self, models: &Models) -> Result<(), String> {
         let mut places = Vec::new();
         for (name, model) in models {
-            let error = |e| {
-                Err(format!(
-                    "model \"{name}\": {e} {} and {}",
-                    model.hi, model.lo
-                ))
-            };
-            let mut signals = self.signals.values();
-            if !signals.any(|s| s.hi == model.hi && s.lo == model.lo) {
-                return error("the step has no signal at");
+            let (hi, lo) = model.terminals();
+            let error = |e: &str| Err(format!("model \"{name}\": {e}"));
+            let at = |e| error(&format!("{e} {hi} and {lo}"));
+            let is_at_signal = self.signal_at(hi, lo).is_some();
+            match model {
+                Model::Load { .. } if !is_at_signal => return at("the step has no signal at"),
+                Model::Amplifier { .. } if is_at_signal => {
+                    return at("the step already has a signal at");
+                }
+                Model::Amplifier { signal, .. } if !self.signals.contains_key(signal) => {
+                    return error(&format!("the step has no signal \"{signal}\""));
+                }
+                Model::Amplifier { gain, .. } if !gain.is_finite() => {
+                    return error("\"gain\" must be a number");
+                }
+                _ => {}
             }
-            if places.contains(&(&model.hi, &model.lo)) {
-                return error("there is already another one at");
+            if places.contains(&(hi, lo)) {
+                return at("there is already another one at");
             }
-            places.push((&model.hi, &model.lo));
+            places.push((hi, lo));
+        }
+        // Otherwise, nobody could say what the oscilloscope sees there.
+        for (name, capture) in &self.captures {
+            for (channel, Channel { hi, lo, .. }) in &capture.channels {
+                if self.source(models, hi, lo).is_none() {
+                    return Err(format!(
+                        "capture \"{name}\": channel \"{channel}\": the model does not say what is \
+                         at {hi} and {lo}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn signal_at(&self, hi: &str, lo: &str) -> Option<&Signal> {
+        let mut signals = self.signals.values();
+        signals.find(|signal| signal.hi == hi && signal.lo == lo)
+    }
+
+    /// What determines the voltage between two terminals in a simulation: a
+    /// signal, and by how much it is multiplied.
+    ///
+    /// @relation(TST-011, scope=function)
+    pub fn source(&self, models: &Models, hi: &str, lo: &str) -> Option<(&Signal, f64)> {
+        if let Some(signal) = self.signal_at(hi, lo) {
+            return Some((signal, 1.0));
+        }
+        models.values().find_map(|model| match model {
+            Model::Amplifier { signal, gain, .. } if model.terminals() == (hi, lo) => {
+                Some((self.signals.get(signal)?, *gain))
+            }
+            _ => None,
+        })
+    }
+
+    /// @relation(TST-041, scope=function)
+    fn check_captures(&self, setup: &Setup) -> Result<(), String> {
+        let mut periods: Vec<(&str, f64, f64, &str)> = Vec::new();
+        for (name, capture) in &self.captures {
+            let error = |e| format!("capture \"{name}\": {e}");
+            let instrument = capture.check(self.duration, setup).map_err(error)?;
+            let (start, end) = (capture.at.0, capture.end());
+            let mut others = periods.iter().filter(|other| other.0 == instrument);
+            if let Some((.., other)) = others.find(|other| start < other.2 && other.1 < end) {
+                return Err(error(format!(
+                    "{instrument} may still be busy with the capture \"{other}\" then"
+                )));
+            }
+            periods.push((instrument, start, end, name));
         }
         Ok(())
     }
 }
 
+/// Number of divisions that a capture lasts.
+const DIVISIONS: f64 = 10.0;
+
+impl Capture {
+    /// Returns the oscilloscope.
+    fn check<'a>(&self, duration: Second, setup: &'a Setup) -> Result<&'a str, String> {
+        if self.channels.is_empty() {
+            return Err("there is no channel".into());
+        }
+        let (instrument, numbers) = self.oscilloscope(setup)?;
+        if let Some(Trigger { channel, .. }) = &self.trigger {
+            if !self.channels.contains_key(channel) {
+                return Err(format!(
+                    "the trigger uses the channel \"{channel}\", which is not captured"
+                ));
+            }
+        }
+        self.settings(&numbers).check()?;
+        for (name, channel) in &self.channels {
+            let error = |e| format!("channel \"{name}\": {e}");
+            channel.expected.check().map_err(error)?;
+        }
+        if self.channels.values().all(|c| c.expected.is_empty()) {
+            return Err("nothing is expected of it".into());
+        }
+        if self.end() > duration.0 {
+            return Err(format!(
+                "with the longest waiting time for the trigger, it lasts until {}, but the step \
+                 ends at {duration}",
+                Second(self.end())
+            ));
+        }
+        Ok(instrument)
+    }
+
+    /// Time in the step at which it is over at the latest.
+    pub fn end(&self) -> f64 {
+        let timeout = self.trigger.as_ref().map_or(0.0, |t| t.timeout.0);
+        self.at.0 + timeout + DIVISIONS * self.time_per_div.0
+    }
+
+    /// The oscilloscope that is connected to all channels, and the numbers that
+    /// they have there, in the order of their names.
+    ///
+    /// @relation(TST-002, scope=function)
+    pub fn oscilloscope<'a>(&self, setup: &'a Setup) -> Result<(&'a str, Vec<u32>), String> {
+        let number = |name: &str, channel: &Channel| {
+            let is_at = |own: &str| joined(setup, &channel.hi, name, own);
+            let mut own = Class::Oscilloscope.terminals().iter();
+            let own = own.find(|own| own.starts_with("CH") && is_at(own))?;
+            joined(setup, &channel.lo, name, "GND").then(|| own[2..].parse().ok())?
+        };
+        let scopes = setup.outputs.iter();
+        let scopes = scopes.filter(|(_, output)| output.class == Class::Oscilloscope);
+        let mut connected = scopes.filter_map(|(name, _)| {
+            let channels = self.channels.values();
+            let numbers: Option<Vec<u32>> = channels.map(|c| number(name, c)).collect();
+            Some((name.as_str(), numbers?))
+        });
+        if let Some(wanted) = &self.instrument {
+            return connected.find(|(name, _)| name == wanted).ok_or_else(|| {
+                format!("{wanted} is not an oscilloscope that is connected to all channels")
+            });
+        }
+        let mut connected = Vec::from_iter(connected);
+        match connected.len() {
+            0 => Err("no oscilloscope is connected to all channels".into()),
+            1 => Ok(connected.remove(0)),
+            _ => Err(format!(
+                "\"instrument\" must say which one is used: {}",
+                Vec::from_iter(connected.iter().map(|(name, _)| *name)).join(", ")
+            )),
+        }
+    }
+
+    /// The settings for channels with these numbers.
+    pub fn settings(&self, numbers: &[u32]) -> capture::Capture {
+        let channels = self.channels.iter().zip(numbers);
+        let number = |name: &str| channels.clone().find(|((own, _), _)| *own == name);
+        capture::Capture {
+            trigger: self.trigger.as_ref().map(|trigger| capture::Trigger {
+                channel: number(&trigger.channel).map_or(0, |(_, number)| *number),
+                volt: trigger.level.0,
+                falling: trigger.edge == Slope::Falling,
+                timeout_second: trigger.timeout.0,
+            }),
+            channels: channels
+                .map(|((_, channel), number)| capture::Channel {
+                    number: *number,
+                    volt_per_div: channel.volt_per_div.0,
+                })
+                .collect(),
+            second_per_div: self.time_per_div.0,
+        }
+    }
+}
+
+/// Whether a terminal in a test is the terminal `own` of an instrument, or in the
+/// same net.
+fn joined(setup: &Setup, terminal: &str, name: &str, own: &str) -> bool {
+    let own = format!("{name}.{own}");
+    let both = |net: &&Vec<String>| net.contains(&own) && net.iter().any(|t| t == terminal);
+    match terminal.split_once('.') {
+        Some((owner, _)) if setup.instruments.contains_key(owner) => own == terminal,
+        _ => setup.connections.values().any(|net| both(&net)),
+    }
+}
+
 /// The resistance that a model has at a signal.
 pub fn load(models: &Models, signal: &Signal) -> Option<f64> {
-    let mut models = models.values();
-    models
-        .find(|model| model.hi == signal.hi && model.lo == signal.lo)
-        .map(|model| model.resistance.0)
+    models.values().find_map(|model| match model {
+        Model::Load { hi, lo, resistance } if *hi == signal.hi && *lo == signal.lo => {
+            Some(resistance.0)
+        }
+        _ => None,
+    })
 }
 
 /// One year. The time of an event must stay a valid time of the computer.
@@ -485,9 +889,10 @@ const PARTS: usize = 20;
 
 impl Expected {
     fn check(&self, step: &Step) -> Result<(), String> {
-        if !step.signals.contains_key(&self.signal) {
+        let Some(signal) = step.signals.get(&self.signal) else {
             return Err("the step has no such signal".into());
-        }
+        };
+        signal.is_measured()?;
         if self.from >= self.to {
             return Err("\"from\" must be before \"to\"".into());
         }
@@ -505,9 +910,10 @@ impl Expected {
 impl Wait {
     /// @relation(TST-039, TST-040, scope=function)
     fn check(&self, step: &Step) -> Result<(), String> {
-        if !step.signals.contains_key(&self.signal) {
+        let Some(signal) = step.signals.get(&self.signal) else {
             return Err(format!("the step has no signal \"{}\"", self.signal));
-        }
+        };
+        signal.is_measured()?;
         if self.at > step.duration {
             return Err(format!("the step ends at {}", step.duration));
         }
@@ -556,31 +962,30 @@ impl Signal {
     ///
     /// @relation(TST-002, scope=function)
     pub fn instrument<'a>(&self, setup: &'a Setup) -> Result<&'a str, String> {
-        let joined = |terminal: &str, name: &str, own: &str| {
-            let own = format!("{name}.{own}");
-            let both = |net: &&Vec<String>| net.contains(&own) && net.iter().any(|t| t == terminal);
-            match terminal.split_once('.') {
-                Some((owner, _)) if setup.instruments.contains_key(owner) => own == terminal,
-                _ => setup.connections.values().any(|net| both(&net)),
-            }
-        };
+        let (class, [hi, lo]) = self.kind.provider();
         let connected: Vec<&str> = setup
             .outputs
             .iter()
-            .filter(|(_, output)| output.class.is_a(Class::PowerSupply))
+            .filter(|(_, output)| output.class.is_a(class))
             .map(|(name, _)| name.as_str())
-            .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
+            .filter(|name| joined(setup, &self.hi, name, hi) && joined(setup, &self.lo, name, lo))
             .collect();
         let place = format!("{} and {}", self.hi, self.lo);
         match (&self.instrument, &connected[..]) {
             (Some(wanted), _) => connected
                 .into_iter()
                 .find(|name| name == wanted)
-                .ok_or_else(|| format!("{wanted} is not connected with + and - to {place}")),
+                .ok_or_else(|| format!("{wanted} is not connected with {hi} and {lo} to {place}")),
             (None, [one]) => Ok(one),
-            (None, []) => Err(format!(
-                "no power supply is connected with + and - to {place}"
-            )),
+            (None, []) => {
+                let what = match self.kind {
+                    Kind::DcSupply => "power supply",
+                    Kind::Waveform => "function generator",
+                };
+                Err(format!(
+                    "no {what} is connected with {hi} and {lo} to {place}"
+                ))
+            }
             (None, several) => Err(format!(
                 "\"instrument\" must say which one is used: {}",
                 several.join(", ")
@@ -598,6 +1003,23 @@ impl Signal {
             }
             if event.at > duration {
                 return Err(error(&format!("the step ends at {duration}")));
+            }
+            match self.kind {
+                Kind::DcSupply if event.sets_waveform() => {
+                    return Err(error("a dc_supply only has a voltage and a current limit"));
+                }
+                Kind::Waveform if event.sets_dc() => {
+                    return Err(error(
+                        "a waveform has no voltage and no current limit, but an amplitude and an \
+                         offset",
+                    ));
+                }
+                Kind::Waveform => {
+                    self.check_waveform(event, limits).map_err(|e| error(&e))?;
+                    before = Some(event.at);
+                    continue;
+                }
+                Kind::DcSupply => {}
             }
             // Recordings of a source measure unit can contain one, but not a file.
             if event.voltage.is_some_and(|volt| volt.0 < 0.0) {
@@ -631,6 +1053,44 @@ impl Signal {
             return Err("there is no event".into());
         }
         self.check_limits(limits)
+    }
+
+    /// An error if the instrument for this signal does not measure it.
+    fn is_measured(&self) -> Result<(), String> {
+        match self.kind {
+            Kind::DcSupply => Ok(()),
+            Kind::Waveform => {
+                let reason = "a function generator measures nothing";
+                Err(format!("{reason}, use \"captures\" with an oscilloscope"))
+            }
+        }
+    }
+
+    /// Checks what applies from an event of a waveform on.
+    ///
+    /// @relation(SAF-001, INS-029, TST-003, scope=function)
+    fn check_waveform(&self, event: &Event, limits: &Limits) -> Result<(), String> {
+        if event.transition == Transition::Linear {
+            return Err("a waveform cannot change linearly".into());
+        }
+        if !event.sets_waveform() && event.output.is_none() {
+            return Err("it changes nothing".into());
+        }
+        let settings = self.settings(event.at.0);
+        match settings.signal {
+            Some(signal::Signal {
+                shape: Shape::Samples | Shape::Other,
+                ..
+            }) => Err("a test can only have sine, square, triangle and ramp".into()),
+            Some(signal) => {
+                generate(&signal).check()?;
+                signal.check(limits)
+            }
+            None if settings.output_on => {
+                Err("shape, frequency and amplitude must be stated before the output is on".into())
+            }
+            None => Ok(()),
+        }
     }
 
     /// End of a linear transition that begins before this time and ends after it.
@@ -712,7 +1172,19 @@ impl Signal {
             }
         };
         let outputs = self.events.iter().filter(|e| reached(e));
+        let last = || self.events.iter().rev().filter(|e| reached(e));
+        let waveform = || {
+            Some(signal::Signal {
+                shape: last().find_map(|e| e.shape)?,
+                hertz: last().find_map(|e| e.frequency)?.0,
+                peak_volt: last().find_map(|e| e.amplitude)?.0,
+                offset_volt: last().find_map(|e| e.offset).map_or(0.0, |v| v.0),
+                periods: None,
+                sample_count: 0,
+            })
+        };
         Settings {
+            signal: waveform(),
             volt: value(|e| e.voltage.map(|v| v.0)),
             ampere: value(|e| e.current_limit.map(|a| a.0)),
             output_on: outputs
@@ -724,12 +1196,27 @@ impl Signal {
 }
 
 /// Settings of a signal at one time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     /// `None` before the first event that states it.
     pub volt: Option<f64>,
     pub ampere: Option<f64>,
     pub output_on: bool,
+    /// Of a waveform. `None` before all of it is stated.
+    pub signal: Option<signal::Signal>,
+}
+
+/// What a function generator is asked for.
+pub fn generate(signal: &signal::Signal) -> signal::Generate {
+    signal::Generate {
+        shape: signal.shape,
+        hertz: signal.hertz,
+        peak_volt: signal.peak_volt,
+        offset_volt: signal.offset_volt,
+        periods: signal.periods,
+        samples: Vec::new(),
+        based_on: None,
+    }
 }
 
 /// JSON Schema of the test file, as published in `schema/test.schema.json`.
@@ -771,6 +1258,7 @@ connections:
                 duration: Second(30.0),
                 signals: signals.collect(),
                 wait_until: vec![],
+                captures: BTreeMap::new(),
                 expected: vec![],
                 model: None,
                 variants: BTreeMap::new(),
@@ -793,6 +1281,7 @@ connections:
                 volt,
                 ampere,
                 output_on,
+                ..
             } = signal.settings(time);
             (volt.unwrap(), ampere.unwrap(), output_on)
         };
@@ -1111,6 +1600,7 @@ connections:
                 duration: Second(0.25),
                 signals: [("on".to_string(), signal(RAMP))].into(),
                 wait_until: vec![],
+                captures: BTreeMap::new(),
                 expected: vec![],
                 model: Some(BTreeMap::new()),
                 variants: [(
@@ -1136,5 +1626,168 @@ connections:
             schema(),
             "denlab test schema > schema/test.schema.json"
         );
+    }
+
+    const AMPLIFIER: &str = "
+instruments:
+  gen: {class: FunctionGenerator, driver: simulated, limits: {voltage: 5 V}}
+  scope: {class: Oscilloscope, driver: simulated}
+  other: {class: Oscilloscope, driver: simulated}
+connections:
+  in: [gen.OUT, scope.CH2, other.CH1, dut.IN]
+  out: [scope.CH4, dut.OUT]
+  ground: [gen.GND, scope.GND, other.GND, dut.GND]
+";
+    const WAVEFORM: &str = "name: T
+steps:
+- name: One
+  duration: 3 s
+  signals:
+    in: {type: waveform, hi: dut.IN, lo: dut.GND, events: [EVENTS]}
+  captures:
+    a: {at: 0 s, time_per_div: 200 ns, trigger: {channel: x, level: -1 V}, channels: {x: CHANNEL}}
+  model: {}
+";
+    const EVENTS: &str = "{at: 0 s, shape: sine, frequency: 1 kHz, amplitude: 1 V, output: true}";
+    const CHANNEL: &str =
+        "{hi: dut.IN, lo: dut.GND, volt_per_div: 1 V, expected: {rms: {max: 1 V}}}";
+
+    fn amplifier(changes: &[(&str, &str)]) -> Result<Test, String> {
+        let mut text = WAVEFORM.to_string();
+        for (from, to) in changes {
+            assert!(text.contains(from), "{from}");
+            text = text.replacen(from, to, 1);
+        }
+        let text = text.replace("EVENTS", EVENTS).replace("CHANNEL", CHANNEL);
+        let test = Test::parse(&text)?;
+        test.check(&Setup::parse(AMPLIFIER).unwrap())?;
+        Ok(test)
+    }
+
+    /// @relation(TST-002, TST-041, scope=function)
+    #[test]
+    fn capture_finds_the_channels_of_its_oscilloscope() {
+        let output = (
+            "x: CHANNEL",
+            "x: CHANNEL, y: {hi: dut.OUT, lo: dut.GND, volt_per_div: 2 V}",
+        );
+        let model = (
+            "model: {}",
+            "model: {amp: {type: amplifier, signal: in, hi: dut.OUT, lo: dut.GND, gain: -2}}",
+        );
+        let test = amplifier(&[output, model]).unwrap();
+        let step = &test.steps[0];
+        let capture = &step.captures["a"];
+        // Only one of them is connected to both places.
+        let setup = Setup::parse(AMPLIFIER).unwrap();
+        let (name, numbers) = capture.oscilloscope(&setup).unwrap();
+        assert_eq!((name, &numbers[..]), ("scope", &[2, 4][..]));
+        let settings = capture.settings(&numbers);
+        assert_eq!(settings.second_per_div, 2e-7);
+        let trigger = settings.trigger.unwrap();
+        assert_eq!((trigger.channel, trigger.volt), (2, -1.0));
+        assert_eq!((trigger.falling, trigger.timeout_second), (false, 2.0));
+        let models = step.model.as_ref().unwrap();
+        let gain = |hi| step.source(models, hi, "dut.GND").map(|(_, gain)| gain);
+        assert_eq!([gain("dut.IN"), gain("dut.OUT")], [Some(1.0), Some(-2.0)]);
+        // The web UI writes what it has read, also a very short time.
+        assert_eq!(Test::parse(&test.yaml(&[])).unwrap(), test);
+    }
+
+    /// @relation(TST-003, TST-041, INS-029, scope=function)
+    #[test]
+    fn wrong_waveform_or_capture_is_an_error() {
+        let one = ("a: {at", "a: {instrument: other, at");
+        amplifier(&[one]).unwrap();
+        for (from, to, expected) in [
+            ("a: {at", "a: {at", "which one is used: other, scope"),
+            (
+                "a: {at",
+                "a: {instrument: gen, at",
+                "gen is not an oscilloscope",
+            ),
+            (
+                "x: CHANNEL",
+                "x: CHANNEL, y: {hi: dut.X, lo: dut.GND, volt_per_div: 1 V}",
+                "no oscilloscope",
+            ),
+        ] {
+            let error = amplifier(&[(from, to)]).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        for (from, to, expected) in [
+            ("channel: x", "channel: z", "\"z\", which is not captured"),
+            ("at: 0 s", "at: 1.5 s", "it lasts until 3.500002 s"),
+            ("200 ns", "0 s", "above 0 s"),
+            ("level: -1 V", "level: 0 V, timeout: 11 s", "at most 10 s"),
+            ("EVENTS", "{at: 0 s, voltage: 1 V}", "no voltage"),
+            ("EVENTS", "{at: 0 s}", "changes nothing"),
+            (
+                "EVENTS",
+                "{at: 0 s, shape: sine, output: true}",
+                "must be stated before",
+            ),
+            (
+                "EVENTS",
+                "EVENTS, {at: 1 s, offset: -4.1 V}",
+                "reaches -5.1 V",
+            ),
+            ("EVENTS", "EVENTS, {at: 1 s, frequency: 0 Hz}", "above 0 Hz"),
+            (
+                "EVENTS",
+                "EVENTS, {at: 1 s, shape: samples}",
+                "can only have sine",
+            ),
+            (
+                "EVENTS",
+                "EVENTS, {at: 1 s, offset: 1 V, transition: linear}",
+                "cannot change linearly",
+            ),
+            (
+                "  model: {}",
+                "  expected: [{signal: in, from: 0 s, to: 1 s, voltage: {min: 1 V}}]",
+                "measures nothing",
+            ),
+            (
+                "  model: {}",
+                "  wait_until: [{at: 0 s, signal: in, voltage: {min: 1 V}, timeout: 1 s}]",
+                "measures nothing",
+            ),
+            (
+                "model: {}",
+                "model: {a: {type: amplifier, signal: in, hi: dut.IN, lo: dut.GND, gain: 1}}",
+                "already has a signal at",
+            ),
+            (
+                "model: {}",
+                "model: {a: {type: amplifier, signal: x, hi: dut.OUT, lo: dut.GND, gain: 1}}",
+                "no signal \"x\"",
+            ),
+            (
+                "model: {}",
+                "model: {a: {type: amplifier, signal: in, hi: dut.OUT, lo: dut.GND, gain: .nan}}",
+                "must be a number",
+            ),
+        ] {
+            let error = amplifier(&[(from, to), one]).unwrap_err();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let output = (
+            "x: CHANNEL",
+            "x: CHANNEL, y: {hi: dut.OUT, lo: dut.GND, volt_per_div: 2 V}",
+        );
+        let error = amplifier(&[output]).unwrap_err();
+        assert!(error.contains("does not say what is at dut.OUT"), "{error}");
+        let nothing = ("CHANNEL", "{hi: dut.IN, lo: dut.GND, volt_per_div: 1 V}");
+        let error = amplifier(&[nothing, one]).unwrap_err();
+        assert!(error.contains("nothing is expected"), "{error}");
+        // Another one must not begin before this one is over at the latest.
+        let two = |at: &str| {
+            let second = format!("    b: {{at: {at}, instrument: other, time_per_div: 1 ms, channels: {{x: CHANNEL}}}}\n  model: {{}}");
+            amplifier(&[one, ("  model: {}", &second)])
+        };
+        let error = two("2 s").unwrap_err();
+        assert!(error.contains("busy with the capture \"a\""), "{error}");
+        two("2.1 s").unwrap();
     }
 }

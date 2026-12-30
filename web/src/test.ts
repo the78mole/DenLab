@@ -1,10 +1,11 @@
 /**
  * Test files in the editor, `core/src/test_file.rs`. Values keep their unit,
- * such as `12 V`, because the service writes them all in the base unit.
+ * such as `12 V`, because the service writes them in the base unit. Only a
+ * frequency and a short time have a prefix.
  */
-import type { Unit } from "./quantity";
+import { parse, type Unit } from "./quantity";
 import { split } from "./layout";
-import type { Setup } from "./service";
+import type { Generate, Setup, Shape, Signal as Waveform } from "./service";
 
 export interface Test {
   name: string;
@@ -18,6 +19,8 @@ export interface Step {
   /** Where the step waits for a measured value, in the order of time. */
   wait_until?: Wait[];
   expected?: Expected[];
+  /** What an oscilloscope captures. */
+  captures?: Record<string, Capture>;
   /**
    * The device under test in a simulation. Empty: nothing is connected.
    * Without it, a simulation does not evaluate the expected values.
@@ -32,12 +35,9 @@ export interface Variant {
   model: Record<string, Model>;
 }
 
-export interface Model {
-  type: "load";
-  hi: string;
-  lo: string;
-  resistance: string;
-}
+export type Model =
+  | { type: "load"; hi: string; lo: string; resistance: string }
+  | { type: "amplifier"; signal: string; hi: string; lo: string; gain: number };
 
 export interface Range {
   min?: string;
@@ -63,8 +63,24 @@ export interface Wait {
   timeout: string;
 }
 
+export interface Capture {
+  at: string;
+  time_per_div: string;
+  channels: Record<string, Channel>;
+  trigger?: { channel: string; level: string; edge: "rising" | "falling"; timeout: string };
+  instrument?: string;
+}
+
+export interface Channel {
+  hi: string;
+  lo: string;
+  volt_per_div: string;
+  /** Limits by quantity, such as `peak_to_peak`. */
+  expected?: Record<string, Range>;
+}
+
 export interface Signal {
-  type: "dc_supply";
+  type: "dc_supply" | "waveform";
   hi: string;
   lo: string;
   instrument?: string;
@@ -75,6 +91,11 @@ export interface Event {
   at: string;
   voltage?: string;
   current_limit?: string;
+  /** This and the next three belong to a waveform. */
+  shape?: Shape;
+  frequency?: string;
+  amplitude?: string;
+  offset?: string;
   output?: boolean;
   /** Not stated: step. */
   transition?: "step" | "linear";
@@ -92,6 +113,17 @@ export const asSettings = (volt?: number | null, ampere?: number | null) => ({
   ...(ampere != null && { current_limit: withUnit(ampere, "A") }),
 });
 
+/** What an event sets to get from one waveform to another. */
+export function asWaveform(wanted: Generate, now: Waveform | null) {
+  const { shape, hertz, peak_volt, offset_volt } = wanted;
+  return {
+    ...(shape !== now?.shape && { shape }),
+    ...(hertz !== now?.hertz && { frequency: withUnit(hertz, "Hz") }),
+    ...(peak_volt !== now?.peak_volt && { amplitude: withUnit(peak_volt, "V") }),
+    ...(offset_volt !== (now?.offset_volt ?? 0) && { offset: withUnit(offset_volt, "V") }),
+  };
+}
+
 export const newTest = (): Test => ({ name: "New test", steps: [newStep()] });
 export const newStep = (): Step => ({
   name: "New step",
@@ -104,6 +136,8 @@ export interface Settings {
   volt: number | null;
   ampere: number | null;
   on: boolean;
+  /** `null` before shape, frequency and amplitude are stated. */
+  waveform: Waveform | null;
   /** End of the ramp that is running, in seconds. */
   rampUntil: number | null;
 }
@@ -137,7 +171,23 @@ export function settingsAt(signal: Signal | undefined, time: number): Settings {
   const switched = events.filter(
     ({ at, output }) => output !== undefined && number(at) <= time,
   );
+  const last = <K extends "shape" | "frequency" | "amplitude" | "offset">(setting: K) =>
+    events.findLast((event) => event[setting] !== undefined && number(event.at) <= time)?.[
+      setting
+    ];
+  const [shape, frequency, amplitude] = [last("shape"), last("frequency"), last("amplitude")];
   return {
+    waveform:
+      shape && frequency && amplitude
+        ? {
+            shape,
+            hertz: parse(frequency, "Hz") ?? 0,
+            peak_volt: number(amplitude),
+            offset_volt: number(last("offset") ?? "0 V"),
+            periods: null,
+            sample_count: 0,
+          }
+        : null,
     volt: volt.value,
     ampere: ampere.value,
     on: switched.at(-1)?.output ?? false,
@@ -194,26 +244,74 @@ export function change(
 
 /** The instrument that provides a signal, the same as in the service. */
 export function instrumentOf(
-  signal: Pick<Signal, "hi" | "lo" | "instrument">,
+  signal: Pick<Signal, "type" | "hi" | "lo" | "instrument">,
   names: string[],
   setup: Setup,
 ): string | undefined {
-  const connected = providers(signal.hi, signal.lo, names, setup);
+  const connected = providers(signal, names, setup);
   if (signal.instrument !== undefined) {
     return connected.find((name) => name === signal.instrument);
   }
   return connected.length === 1 ? connected[0] : undefined;
 }
 
-function providers(hi: string, lo: string, names: string[], setup: Setup) {
-  const nets = Object.values(setup.connections);
-  const joined = (terminal: string, own: string) =>
-    names.includes(split(terminal).part)
-      ? terminal === own
-      : nets.some((net) => net.includes(own) && net.includes(terminal));
+/** Terminals of the instrument for `hi` and `lo`. */
+const TERMINALS = { dc_supply: ["+", "-"], waveform: ["OUT", "GND"] } as const;
+
+/** Whether a terminal in a test is the one of an instrument, or in the same net. */
+const isJoined = (terminal: string, own: string, names: string[], setup: Setup) =>
+  names.includes(split(terminal).part)
+    ? terminal === own
+    : Object.values(setup.connections).some(
+        (net) => net.includes(own) && net.includes(terminal),
+      );
+
+function providers(
+  { type, hi, lo }: Pick<Signal, "type" | "hi" | "lo">,
+  names: string[],
+  setup: Setup,
+) {
+  const [plus, minus] = TERMINALS[type];
   return names.filter(
-    (name) => joined(hi, `${name}.+`) && joined(lo, `${name}.-`),
+    (name) =>
+      isJoined(hi, `${name}.${plus}`, names, setup) &&
+      isJoined(lo, `${name}.${minus}`, names, setup),
   );
+}
+
+/** Whether an oscilloscope makes a capture. `names` are those of all instruments. */
+export function captures(
+  scope: string,
+  capture: Capture,
+  names: string[],
+  setup: Setup,
+): boolean {
+  if (capture.instrument !== undefined) return capture.instrument === scope;
+  const joined = (terminal: string, own: string) =>
+    isJoined(terminal, `${scope}.${own}`, names, setup);
+  return Object.values(capture.channels).every(
+    ({ hi, lo }) =>
+      joined(lo, "GND") && ["CH1", "CH2", "CH3", "CH4"].some((own) => joined(hi, own)),
+  );
+}
+
+/** What a capture does, in words. */
+export function describeCapture({ channels, time_per_div, trigger }: Capture): string {
+  const names = Object.keys(channels).join(", ");
+  const start = trigger
+    ? `when ${trigger.channel} crosses ${trigger.level} ${trigger.edge}`
+    : "at once";
+  return `${names}, ${time_per_div} per division, starts ${start}`;
+}
+
+/** Times of the captures, in their order. */
+export const captureTimes = (step: Step): [string, Capture][] =>
+  Object.entries(step.captures ?? {}).sort(([, a], [, b]) => number(a.at) - number(b.at));
+
+export function withoutCapture(step: Step, name: string): Step {
+  const { [name]: _, ...others } = step.captures ?? {};
+  const { captures: __, ...rest } = step;
+  return Object.keys(others).length > 0 ? { ...rest, captures: others } : rest;
 }
 
 /** Signal of an instrument in a step with its name. */
@@ -233,16 +331,18 @@ export function newSignal(
   instrument: string,
   names: string[],
   setup: Setup,
+  type: Signal["type"] = "dc_supply",
 ): Signal {
   const terminal = (own: string) =>
     Object.values(setup.connections)
       .find((net) => net.includes(own))
       ?.find((other) => other.startsWith("dut.")) ?? own;
-  const hi = terminal(`${instrument}.+`);
-  const lo = terminal(`${instrument}.-`);
-  const several = providers(hi, lo, names, setup).length > 1;
+  const [plus, minus] = TERMINALS[type];
+  const hi = terminal(`${instrument}.${plus}`);
+  const lo = terminal(`${instrument}.${minus}`);
+  const several = providers({ type, hi, lo }, names, setup).length > 1;
   return {
-    type: "dc_supply",
+    type,
     hi,
     lo,
     ...(several && { instrument }),
@@ -260,13 +360,14 @@ export function withSignal(
   names: string[],
   setup: Setup,
   update: (signal: Signal) => Signal,
+  type?: Signal["type"],
 ): Step {
   const old = signalOf(step, instrument, names, setup);
   let name = old?.[0] ?? instrument;
   if (!old) {
     for (let i = 2; name in step.signals; i++) name = `${instrument} ${i}`;
   }
-  const signal = update(old?.[1] ?? newSignal(instrument, names, setup));
+  const signal = update(old?.[1] ?? newSignal(instrument, names, setup, type));
   const signals = { ...step.signals, [name]: signal };
   if (signal.events.length > 0) return { ...step, signals };
   delete signals[name];
@@ -297,14 +398,16 @@ export function withSignal(
 }
 
 type Terminals = Pick<Signal, "hi" | "lo">;
-const at = (terminals: Terminals) => (model: Model) =>
-  model.hi === terminals.hi && model.lo === terminals.lo;
+const isLoadAt = (model: Model, { hi, lo }: Terminals) =>
+  model.type === "load" && model.hi === hi && model.lo === lo;
 
 export type Models = Record<string, Model>;
 
 /** The resistance that a model has at a signal, if there is one. */
-export const loadOf = (models: Models, signal: Terminals): string | undefined =>
-  Object.values(models).find(at(signal))?.resistance;
+export function loadOf(models: Models, signal: Terminals): string | undefined {
+  const model = Object.values(models).find((model) => isLoadAt(model, signal));
+  return model?.type === "load" ? model.resistance : undefined;
+}
 
 /**
  * The model with another resistance at a signal, or none with `null`.
@@ -316,7 +419,7 @@ export function withLoad(
   signal: Terminals,
   resistance: string | null,
 ): Models {
-  const old = Object.entries(models).find(([, model]) => at(signal)(model));
+  const old = Object.entries(models).find(([, model]) => isLoadAt(model, signal));
   const model = { ...models };
   if (resistance === null) {
     if (old) delete model[old[0]];
@@ -325,7 +428,7 @@ export function withLoad(
   let name = old?.[0] ?? "load";
   if (!old) for (let i = 2; name in model; i++) name = `load ${i}`;
   const { hi, lo } = signal;
-  model[name] = { ...(old?.[1] ?? { type: "load", hi, lo }), resistance };
+  model[name] = { type: "load", hi, lo, resistance };
   return model;
 }
 
@@ -392,17 +495,15 @@ export function withWait(step: Step, old: Wait | null, by: Wait | null): Step {
   return { ...step, wait_until: waits };
 }
 
+export function describeRange({ min, max }: Range): string {
+  if (min && max) return `${min} to ${max}`;
+  if (min) return `at least ${min}`;
+  return max ? `at most ${max}` : "without limits";
+}
+
 /** What a step waits for, in the same words as in the result. */
 export function describeWait(wait: Wait): string {
-  const { min, max } = wait.voltage ?? wait.current ?? {};
-  const range =
-    min && max
-      ? `${min} to ${max}`
-      : min
-        ? `at least ${min}`
-        : max
-          ? `at most ${max}`
-          : "without limits";
+  const range = describeRange(wait.voltage ?? wait.current ?? {});
   return [
     `${wait.current ? "current" : "voltage"} of ${wait.signal} ${range}`,
     wait.for && ` for ${wait.for}`,

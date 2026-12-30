@@ -1031,6 +1031,12 @@ dialog > button:first-child {
   transform: none;
 }
 
+.timeline .marks button.capture {
+  background: #7fd6a4;
+  border-radius: 50%;
+  transform: none;
+}
+
 .timeline .marks button[data-chosen="true"] {
   background: #8ecbff;
 }
@@ -1199,4 +1205,33 @@ dialog input[aria-invalid="true"] {
 
 .result [data-verdict="failed"] strong {
   color: var(--warning);
+}
+
+/* The signal of a function generator in the editor for tests. */
+.waveform {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 1rem;
+  margin-block: 0.75rem;
+}
+
+.waveform h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.waveform div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* What an oscilloscope captures there. */
+.channels {
+  margin-block: 0.5rem 1rem;
+}
+
+.channels ul {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1rem;
 }

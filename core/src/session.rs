@@ -140,6 +140,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             duration: seconds(end.max(1)),
             signals,
             wait_until: Vec::new(),
+            captures: BTreeMap::new(),
             expected: Vec::new(),
             model: None,
             variants: Default::default(),

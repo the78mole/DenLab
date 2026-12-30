@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { outcome, range, variantResult, waitResult, type Check, type TestRun, type Wait } from "../src/run";
+import { measured, outcome, range, variantResult, waitResult, type Check, type TestRun, type Wait } from "../src/run";
 
 const CHECK = { quantity: "voltage" } as Check;
 const run = (values: Partial<TestRun>) =>
@@ -32,6 +32,16 @@ test("limits and measured values in words", () => {
   expect(range(CHECK, 1, null)).toBe("at least 1 V");
   expect(range({ ...CHECK, quantity: "current" }, null, 0.5)).toBe("at most 0.5 A");
   expect(range(CHECK, null, null)).toBe("");
+});
+
+/** @relation(TST-041, scope=function) */
+test("what a capture has shown in words", () => {
+  const check = { ...CHECK, quantity: "frequency", lowest: 1500, highest: 1500 } as Check;
+  expect(measured(check)).toBe("1.5 kHz");
+  expect(range({ quantity: "mean" }, -0.5, 0.5)).toBe("-0.5 V to 0.5 V");
+  const none = { ...check, lowest: null, highest: null };
+  expect(measured({ ...none, problem: null })).toBe("nothing");
+  expect(measured({ ...none, problem: "no trigger" })).toBe("nothing (no trigger)");
 });
 
 /** @relation(TST-039, scope=function) */

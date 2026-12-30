@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../schema/test.schema.json
+#
+# Test of an amplifier for the setup generator.yaml, in a simulation:
+#   denlab --setup examples/generator.yaml test run examples/amplifier-test.yaml
+name: Amplifier
+steps:
+  - name: Gain at 1 kHz
+    duration: 2 s
+    signals:
+      supply:
+        type: dc_supply
+        hi: dut.VCC
+        lo: dut.GND
+        events:
+          - {at: 0 s, voltage: 12 V, current_limit: 500 mA, output: true}
+      input:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        events:
+          - {at: 200 ms, shape: sine, frequency: 1 kHz, amplitude: 500 mV, output: true}
+    captures:
+      gain:
+        at: 500 ms
+        time_per_div: 500 us
+        trigger: {channel: input, level: 0 V, timeout: 1 s}
+        channels:
+          input:
+            hi: dut.IN
+            lo: dut.GND
+            volt_per_div: 200 mV
+            expected:
+              peak_to_peak: {min: 950 mV, max: 1.05 V}
+          output:
+            hi: dut.OUT
+            lo: dut.GND
+            volt_per_div: 1 V
+            expected:
+              peak_to_peak: {min: 3.8 V, max: 4.2 V}
+              mean: {min: -50 mV, max: 50 mV}
+              frequency: {min: 990 Hz, max: 1010 Hz}
+    model:
+      # The input of the amplifier, for which the setup states all voltages.
+      input: {type: load, hi: dut.IN, lo: dut.GND, resistance: 50 Ohm}
+      output: {type: amplifier, signal: input, hi: dut.OUT, lo: dut.GND, gain: 4}
+    variants:
+      gain too low:
+        must: fail
+        model:
+          input: {type: load, hi: dut.IN, lo: dut.GND, resistance: 50 Ohm}
+          output: {type: amplifier, signal: input, hi: dut.OUT, lo: dut.GND, gain: 3}
+      input not terminated:
+        must: fail
+        model:
+          output: {type: amplifier, signal: input, hi: dut.OUT, lo: dut.GND, gain: 4}
