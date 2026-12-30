@@ -554,12 +554,17 @@ seine niedrigste Spannung `lowest_voltage` an, ohne Vorzeichen. DenLab
   beendet. Ab dieser Spannung beendet die Sollspannung das Entladen ohnehin.
 - lehnt das Einschalten ab, wenn der Ausgang ausgeschaltet nicht getrennt ist, weil er
   den Akku dann entladen könnte.
+- schaltet aus, wenn es Spannung und Strom 1 s lang nicht lesen kann.
 
 Ohne `lowest_voltage` schaltet DenLab den Ausgang aus, sobald er Leistung aufnimmt, auch
 wenn er beim Verbinden schon eingeschaltet war. Das passiert auch bei einem
-Kondensator, der sich entlädt, weil Du die Sollspannung senkst. Ein Strom bis 1 % des
-eingestellten, höchstens aber 10 mA, zählt nicht, weil kein Gerät genau 0 A misst. Der
+Kondensator, der sich entlädt, weil Du die Sollspannung senkst. Auch am Ende
+des Ladens kann es passieren. Ein Strom bis 1 % des eingestellten, mindestens aber
+0,1 mA und höchstens 10 mA, zählt nicht, weil kein Gerät genau 0 A misst. Der
 Grund wird angezeigt, bis Du wieder einschaltest.
+
+Zum Ausprobieren ohne echten Akku gibt es für ein simuliertes Gerät
+`undervoltage_protection: true` in `ratings`: Es beendet das Entladen dann selbst.
 
 Mit `allow` in den `limits` kannst Du jedes davon erlauben, wenn Du weißt, dass es
 sicher ist:

@@ -8,15 +8,16 @@ use crate::setup::{Limits, Permission};
 use crate::units::Volt;
 
 /// Without a source, a measured current is not exactly 0 A either. Up to this part
-/// of the set current, and up to this many amperes, it does not count.
+/// of the set current, but within these limits in ampere, it does not count.
 const INACCURACY: f64 = 0.01;
-const HIGHEST_INACCURACY: f64 = 0.01;
+const INACCURACY_LIMITS: (f64, f64) = (0.0001, 0.01);
 
 /// Whether an output absorbs power, or delivers a current that only a source can
 /// cause.
 fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
     let set_ampere = state.set_ampere.unwrap_or(f64::INFINITY);
-    if ampere.abs() <= (set_ampere * INACCURACY).min(HIGHEST_INACCURACY) {
+    let (lowest, highest) = INACCURACY_LIMITS;
+    if ampere.abs() <= (set_ampere * INACCURACY).clamp(lowest, highest) {
         return false;
     }
     if volt.abs() > AROUND_ZERO {
@@ -25,7 +26,7 @@ fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
     // The sign of the measured voltage says nothing here. The output drives a
     // current in the direction of its set voltage. With 0 V, it drives none.
     match state.set_volt {
-        Some(set) => set.abs() <= AROUND_ZERO || set * ampere < 0.0,
+        Some(set) => set == 0.0 || set * ampere < 0.0,
         None => volt * ampere < 0.0,
     }
 }
@@ -75,6 +76,13 @@ impl Limits {
         if !self.absorbs || self.allows(Permission::AbsorbWithoutLowestVoltage) {
             return Ok(());
         }
+        if ratings.is_some_and(|r| r.unmeasured_volt || r.unmeasured_ampere) {
+            return Err(
+                "the instrument does not measure voltage and current, so DenLab would not notice \
+                 if it discharges a source too far"
+                    .into(),
+            );
+        }
         // A source only becomes empty down to the set voltage.
         let ends_above = |lowest: Volt| {
             let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
@@ -85,13 +93,6 @@ impl Limits {
         };
         if self.lowest_voltage.is_some_and(ends_above) {
             return Ok(());
-        }
-        if ratings.is_some_and(|r| r.unmeasured_volt || r.unmeasured_ampere) {
-            return Err(
-                "the instrument does not measure voltage and current, so DenLab would not notice \
-                 if it discharges a source too far"
-                    .into(),
-            );
         }
         let Some(lowest) = self.lowest_voltage else {
             return Ok(());
@@ -156,6 +157,8 @@ mod tests {
             (on(5.0, -0.01, 1.0), true, true),
             (on(0.0, -0.01, -1.0), false, false),
             (on(0.0, 0.01, 1.0), false, false),
+            (on(0.05, 0.05, 0.1), true, true),
+            (State::on(12.0, 0.0, 12.0, -0.00005), true, true),
             (on(5.0, f64::NAN, -1.0), false, false),
         ] {
             assert_eq!(without.check_absorbing(&state).is_ok(), is_ok, "{state:?}");
@@ -199,6 +202,7 @@ mod tests {
             ..own
         };
         assert!(!check(&with, &low, &blind, true));
+        assert!(!check(&with, &on(12.0, 0.0, 0.0), &blind, true));
         assert!(!check(&limits(None), &low, &blind, true));
     }
 }

@@ -171,8 +171,9 @@ voltage, absorb power or both. All rules for a power supply apply. In addition:
   output absorbs power, such as at the end of discharging. `SwitchOn` then contains this
   voltage in `uvp_volt`, without the sign, if the setup states one. The driver must set
   it. Do not state `has_uvp` if this only works while the driver is connected.
-- The instrument must measure voltage and current. Without them, the service
-  switches the output off again, because a source could be discharged unnoticed.
+- The instrument must measure voltage and current. If it does not, the
+  service refuses to switch on. If a value is missing or cannot be read for 1 s, it
+  switches off, because a source could be discharged unnoticed.
 - State `WHEN_OFF_DISCONNECTED` if it is true. Otherwise, the service refuses to
   switch on with a battery.
 

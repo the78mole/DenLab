@@ -537,12 +537,17 @@ state its `lowest_voltage`, without the sign. DenLab then
   the set voltage ends the discharge anyway.
 - refuses to switch on if the output is not disconnected while it is off, because it
   could then discharge the battery.
+- switches off if it cannot read voltage and current for 1 s.
 
 Without a `lowest_voltage`, DenLab switches off the output as soon as it absorbs power,
 also if it was already on when DenLab connected. This also happens with a capacitor that
-is discharged because you lower the set voltage. A current of up to 1 % of the set one,
-but at most 10 mA, does not count, because no instrument measures 0 A exactly. The
+is discharged because you lower the set voltage. It can happen at the
+end of charging too. A current of up to 1 % of the set one, but at least 0.1 mA and at
+most 10 mA, does not count, because no instrument measures 0 A exactly. The
 reason is shown until you switch on again.
+
+To try this without a battery that can be damaged, a simulated instrument has
+`undervoltage_protection: true` in its `ratings`: it then stops discharging by itself.
 
 You can allow each of these with `allow` in the `limits`, if you know that it is safe:
 

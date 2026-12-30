@@ -181,8 +181,9 @@ gelten. Dazu kommt:
   Spannung dann in `uvp_volt`, ohne Vorzeichen, wenn der Aufbau eine nennt. Der Treiber
   muss sie einstellen. Gib `has_uvp` nicht an, wenn das nur mit verbundenem Treiber
   funktioniert.
-- Das Gerät muss Spannung und Strom messen. Ohne sie schaltet der Dienst den Ausgang
-  wieder aus, weil eine Quelle unbemerkt entladen werden könnte.
+- Das Gerät muss Spannung und Strom messen. Sonst lehnt der Dienst das Einschalten
+  ab. Fehlt ein Wert oder lassen sich die Werte 1 s lang nicht lesen, schaltet er aus,
+  weil eine Quelle unbemerkt entladen werden könnte.
 - Gib `WHEN_OFF_DISCONNECTED` an, wenn es stimmt. Sonst lehnt der Dienst das Einschalten
   mit einem Akku ab.
 

@@ -3039,6 +3039,26 @@ fn output_that_was_on_before_does_not_discharge_a_battery() {
     lab.ok(&["status"]);
     wait_until(|| !lab.instrument("unknown").output_on);
     lab.ok(&["stop"]);
+
+    // Nothing would end the discharge without a connection.
+    lab.prepare("battery", &on);
+    wait_until(|| {
+        let warnings = lab.ok(&["status", "battery"])["warnings"].to_string();
+        warnings.contains("at least the lowest voltage")
+    });
+    let error = lab.fails(4, &["set", "battery", "--voltage", "4 V"]);
+    assert!(error.contains("at least the lowest voltage"), "{error}");
+    lab.ok(&["set", "battery", "--voltage", "6 V"]);
+    lab.ok(&["set", "battery", "--voltage", "11 V"]);
+    let status = lab.ok(&["status", "battery"]);
+    assert_eq!(status["warnings"], json!([]));
+    assert_eq!(status["state"]["output_on"], true);
+
+    // DenLab no longer sees what the output does.
+    std::fs::write(mock::fault(&lab.state(), "battery"), "refuse-read").unwrap();
+    wait_until(|| !lab.instrument("battery").output_on);
+    std::fs::remove_file(mock::fault(&lab.state(), "battery")).unwrap();
+    lab.ok(&["stop"]);
 }
 
 /// @relation(SAF-026, scope=function)

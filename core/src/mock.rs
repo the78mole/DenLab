@@ -82,7 +82,7 @@ pub fn file(state_dir: &Path, name: &str) -> PathBuf {
 /// set values, but does not apply them), `lost-capture` or `crash-capture` (an
 /// oscilloscope only fails when it captures), `crash` (the driver crashes) or
 /// `trip` (OCP trips at once in those outputs that switch together with another
-/// one).
+/// one) or `refuse-read` (it cannot be read, but the connection is not lost).
 pub fn fault(state_dir: &Path, name: &str) -> PathBuf {
     file(state_dir, name).with_extension("fault")
 }
@@ -540,6 +540,9 @@ impl PowerSupplies for Simulated {
 
     fn read(&mut self) -> Result<Vec<pb::PowerSupplyState>, Failure> {
         self.access()?;
+        if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "refuse-read") {
+            return Err(Failure::Refused("the instrument is busy".into()));
+        }
         self.channels.iter().map(Channel::read).collect()
     }
 

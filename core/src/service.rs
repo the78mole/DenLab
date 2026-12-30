@@ -35,6 +35,9 @@ use crate::units::{Ampere, Ohm, Volt, Watt};
 ///
 /// @relation(OPS-007, scope=line)
 const MEASURING: Duration = Duration::from_millis(100);
+/// An output that can discharge a source is switched off if the instrument cannot be
+/// read for this time.
+const UNREAD_TIMEOUT: Duration = Duration::from_secs(1);
 const HEARTBEAT: Duration = Duration::from_millis(250);
 /// @relation(SAF-009, scope=line)
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -801,6 +804,12 @@ impl Output {
         warnings.extend(self.contradiction(view.ratings.as_ref()));
         warnings.extend_from_slice(&self.others.lock().unwrap());
         // @relation(SAF-028, scope=line)
+        let stays_on = view.info.as_ref().is_none_or(|info| info.output_stays_on);
+        let check = self
+            .limits
+            .check_discharge(kept, ratings.as_ref(), stays_on);
+        let reason = check.err().filter(|_| kept.output_on);
+        warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
         match self.limits.check_absorbing(kept) {
             _ if !kept.output_on => warnings.extend(self.stopped.lock().unwrap().clone()),
             Err(reason) if view.ratings.as_ref().is_some_and(|r| r.unswitchable) => {
@@ -2267,7 +2276,8 @@ impl Service {
     }
 
     /// Reads the instrument regularly until that fails.
-    async fn measure(&self, instrument: &Instrument, token: &str) -> String {
+    async fn measure(self: &Arc<Self>, instrument: &Arc<Instrument>, token: &str) -> String {
+        let mut last_read = Instant::now();
         loop {
             let started = Instant::now();
             // A capture can take longer than an answer may take. An instrument
@@ -2279,8 +2289,13 @@ impl Service {
             };
             match self.read(instrument, token).await {
                 Err(error) => return error,
-                Ok(None) => {}
-                Ok(Some(states)) => self.protect_sources(instrument, &states).await,
+                // @relation(SAF-028, scope=line)
+                Ok(None) if last_read.elapsed() < UNREAD_TIMEOUT => {}
+                Ok(None) => self.protect_sources(instrument, None).await,
+                Ok(Some(states)) => {
+                    last_read = Instant::now();
+                    self.protect_sources(instrument, Some(&states)).await;
+                }
             }
             drop(capturing);
             sleep(MEASURING.saturating_sub(started.elapsed())).await;
@@ -2288,28 +2303,53 @@ impl Service {
     }
 
     /// Switches off every output that discharges a source too far, also if it was
-    /// already on when DenLab connected.
+    /// already on when DenLab connected. Without `states`, the instrument has not
+    /// been read for some time.
     ///
     /// @relation(SAF-028, scope=function)
-    async fn protect_sources(&self, instrument: &Instrument, states: &[Measured]) {
+    async fn protect_sources(
+        self: &Arc<Self>,
+        instrument: &Arc<Instrument>,
+        states: Option<&[Measured]>,
+    ) {
         let unswitchable = instrument.unswitchable();
-        for output in &instrument.outputs {
-            let state = states.iter().find(|state| state.output == output.output);
-            let Some(state) = state.filter(|_| !unswitchable.contains(&output.output)) else {
+        for (i, output) in instrument.outputs.iter().enumerate() {
+            if unswitchable.contains(&output.output) {
                 continue;
+            }
+            let checked = match states {
+                Some(states) => {
+                    let state = states.iter().find(|state| state.output == output.output);
+                    state.map_or(Ok(()), |state| output.limits.check_absorbing(&state.state))
+                }
+                None => {
+                    let unknown = output.view().state.map(|last| State {
+                        volt: None,
+                        ampere: None,
+                        ..last
+                    });
+                    unknown.map_or(Ok(()), |state| output.limits.check_absorbing(&state))
+                }
             };
-            let Err(reason) = output.limits.check_absorbing(&state.state) else {
-                continue;
-            };
+            let Err(reason) = checked else { continue };
             let message = format!("DenLab has switched off {}: {reason}", output.name);
             log(&output.name, &message);
-            *output.stopped.lock().unwrap() = Some(message.clone());
             let (together, _) = instrument.together(output);
+            for output in &together {
+                *output.stopped.lock().unwrap() = Some(message.clone());
+            }
             if together.iter().any(|output| self.player.uses(&output.name)) {
                 self.player.abort(&message);
             }
-            let result = self.switch_off(instrument, Some(output)).await;
-            log(&output.name, &result.detail);
+            // A task of its own: measuring ends as soon as the driver is ended,
+            // and that must not interrupt its switch-off function.
+            let (service, instrument) = (self.clone(), instrument.clone());
+            let off = tokio::spawn(async move {
+                let output = &instrument.outputs[i];
+                let result = service.switch_off(&instrument, Some(output)).await;
+                log(&output.name, &result.detail);
+            });
+            let _ = off.await;
         }
     }
 
@@ -3018,8 +3058,12 @@ impl Service {
                 set_volt: volt,
                 ..state.clone()
             };
-            // It may already have been too low when DenLab connected.
-            if check(state).is_ok() {
+            // It may already have been too low when DenLab connected. Then a
+            // higher one is better, although it may still be too low.
+            let is_higher = volt
+                .zip(state.set_volt)
+                .is_some_and(|(new, old)| new * old >= 0.0 && above(new.abs(), old.abs()));
+            if check(state).is_ok() || !is_higher {
                 check(&new).map_err(rejected)?;
             }
         }
@@ -3306,11 +3350,11 @@ impl Service {
             if counts.any(|(own, (now, before))| concerned(own) && now != before) {
                 return Err(rejected("the output was switched off in the meantime"));
             }
+            let on = Request::SwitchOn(on);
+            self.send(&token, id, on).await.map_err(not_carried_out)?;
             for output in &outputs {
                 *output.stopped.lock().unwrap() = None;
             }
-            let on = Request::SwitchOn(on);
-            self.send(&token, id, on).await.map_err(not_carried_out)?;
         }
         // The driver sets the thresholds of each of them.
         let limit = ANSWER_TIMEOUT * outputs.len() as u32;
