@@ -330,7 +330,7 @@ class SourceMeasureUnit(PowerSupply):
 
         If the lowest voltage is 0 V, it must be as close to it as the instrument allows.
         While the output is on, no value on the way may be outside of the old and the new
-        ones. :meth:`set` must refuse to end it while the output is on.
+        ones.
 
         @relation(INS-023, SAF-027, scope=function)
         """
@@ -540,6 +540,10 @@ def compare(
             raise Refused(f"the instrument is set to {found} instead of {wanted:g} {unit}")
 
 
+#: Largest difference to 0 V that counts as inaccuracy of the instrument.
+AROUND_ZERO = 0.1
+
+
 def compare_held(driver: PowerSupplies, states: dict[str, State], output: str, wanted: Any) -> None:
     """Compares a set current with the one read back from the instrument.
 
@@ -555,6 +559,9 @@ def compare_held(driver: PowerSupplies, states: dict[str, State], output: str, w
         ("lowest_volt", volt_step, "V"),
     ):
         value, found = getattr(wanted, key), getattr(actual, key)
+        # Some instruments cannot set exactly 0 V. The service checks what they report.
+        if key == "lowest_volt" and value == 0 and -AROUND_ZERO <= found <= 0:
+            continue
         if not abs(value - found) <= resolution * 0.51:
             raise Refused(f"the instrument is set to {found:g} {unit} instead of {value:g} {unit}")
 
@@ -584,10 +591,12 @@ def carry_out(driver: PowerSupplies, name: str, request: Any) -> dict[str, State
         volt, ampere = value("volt"), value("ampere")
         if driver.COUPLING == "detected":
             uncoupled(driver.read(), request.output)
-        if request.HasField("held"):
+        holds = request.HasField("held")
+        if driver.CLASS == "SourceMeasureUnit":
             state = driver.read().get(request.output)
-            if state is not None and state.output_on and state.held is None:
+            if state is not None and state.output_on and (state.held is not None) != holds:
                 raise Refused("the output must be off to change between a set voltage and a set current")
+        if holds:
             held = request.held
             driver.hold(request.output, Held(held.ampere, held.highest_volt, held.lowest_volt))
             states = driver.read()

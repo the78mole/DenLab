@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from denlab_drivers.driver import Held, Info, Ratings, Refused, SourceMeasureUnit, SourceMeasureUnits, State, main
+from denlab_drivers.driver import Held, Info, Ratings, SourceMeasureUnit, SourceMeasureUnits, State, main
 
 RATINGS = Ratings(
     min_volt=-10.0,
@@ -45,8 +45,6 @@ class Unit(SourceMeasureUnit):
         return State(on, state["volt"], state["ampere"], volt if on else 0.0, 0.5 if on else 0.0, held=held)
 
     def set(self, volt, ampere):
-        if self.load().get("held") and self.load()["on"]:
-            raise Refused("it holds a current")
         self.change(held=None, **{key: value for key, value in (("volt", volt), ("ampere", ampere)) if value is not None})
 
     def set_protection(self, volt, ampere, watt):

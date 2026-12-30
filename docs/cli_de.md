@@ -556,8 +556,9 @@ denlab hold smu --current "-500 mA"   # in + hinein: entlädt einen Akku
 - Der Ausgang ändert seine Spannung, um den Strom zu erreichen. Sie bleibt zwischen der
   tiefsten, 0 V ohne `--lowest-voltage`, und der höchsten. **Ist nichts angeschlossen,
   erreicht die Spannung eine davon.** Der Treiber stellt beide im Gerät ein.
-- Beide Spannungen müssen innerhalb der Limits im Aufbau liegen. Ein Gerät mit nur einer
-  Grenze für beide Polaritäten braucht dort eine `negative_voltage`, die das erlaubt.
+- Beide Spannungen müssen innerhalb der Limits im Aufbau liegen. Hat das Gerät nur
+  eine Grenze für beide Polaritäten, lehnt DenLab einen Sollstrom ab.
+- Bei eingeschaltetem Ausgang bleibt eine Spannung, die Du nicht angibst, wie sie ist.
 - `denlab set` wechselt zurück zu einer Sollspannung. DenLab wechselt dazwischen nur bei
   ausgeschaltetem Ausgang.
 - Ein Strom in `+` hinein braucht eine `lowest_voltage`, siehe unten.
@@ -574,7 +575,8 @@ seine niedrigste Spannung `lowest_voltage` an, ohne Vorzeichen. DenLab
   Verbindungsverlust eingeschaltet bleibt und das Gerät das Entladen nicht selbst
   beendet. Ab dieser Spannung beendet die Sollspannung das Entladen ohnehin.
 - lehnt im selben Fall einen Sollstrom in `+` hinein ab, weil er den Akku bis 0 V
-  entladen würde.
+  entladen würde, und einen aus `+` heraus, dessen höchste Spannung unter
+  `lowest_voltage` liegt.
 - lehnt das Einschalten ab, wenn der Ausgang ausgeschaltet nicht getrennt ist, weil er
   den Akku dann entladen könnte.
 - schaltet aus, wenn es Spannung und Strom 1 s lang nicht lesen kann.
@@ -596,7 +598,7 @@ sicher ist:
 | --- | --- |
 | `absorb_without_lowest_voltage` | Leistung bis 0 V aufzunehmen, nur für eine Quelle, die dadurch keinen Schaden nimmt, etwa einen Kondensator |
 | `not_disconnected_when_off` | einzuschalten, obwohl der Ausgang ausgeschaltet nicht getrennt ist |
-| `discharge_without_own_protection` | eine Sollspannung unter `lowest_voltage` oder einen Sollstrom in `+` hinein, obwohl bei einem Verbindungsverlust nichts das Entladen beendet |
+| `discharge_without_own_protection` | eine Sollspannung unter `lowest_voltage` oder einen Sollstrom, der eine Quelle zu tief entladen könnte, obwohl bei einem Verbindungsverlust nichts das Entladen beendet |
 
 ![Prüfplatz mit einer Source-Measure-Unit, die Leistung aus einem Akku aufnimmt](images/source-measure-unit.png)
 

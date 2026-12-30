@@ -579,7 +579,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: e96f7a541d8646d7998cc9c1c508f19d
 UID: SAF-027
-STATUS: Implemented
+STATUS: Verified
 STAGE: Later
 TITLE: Voltage limit for a set current
 STATEMENT: >>>

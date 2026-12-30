@@ -350,6 +350,9 @@ connections:
             measured(0, "main", false, 5.0, None),
             held,
             done(1, 100, "main", "on", None),
+            measured(0, "idle", false, 5.0, None),
+            done(2, 100, "idle", "hold", None),
+            done(3, 200, "idle", "on", None),
         ];
         let (test, notes) = converted(&lines).unwrap();
         assert_eq!(test.steps[0].signals.keys().collect::<Vec<_>>(), ["main"]);

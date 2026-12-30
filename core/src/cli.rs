@@ -124,11 +124,12 @@ enum Command {
         /// Current with unit, such as "500 mA". It is negative if it flows into +.
         #[arg(long, allow_hyphen_values = true, value_parser = held::parse_current)]
         current: f64,
-        /// The voltage does not rise above this. It stays as it is if not stated.
+        /// The voltage does not rise above this. Only needed while the output is off,
+        /// otherwise it stays as it is.
         #[arg(long)]
         highest_voltage: Option<Volt>,
-        /// The voltage does not fall below this, such as "-1 V" [default: 0 V, or as it
-        /// is]
+        /// The voltage does not fall below this, such as "-1 V" [default: 0 V while
+        /// the output is off, otherwise it stays as it is]
         #[arg(long, allow_hyphen_values = true, value_parser = capture::parse_level)]
         lowest_voltage: Option<f64>,
     },

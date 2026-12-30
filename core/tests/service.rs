@@ -2959,6 +2959,11 @@ const HOLDERS: &str = "instruments:
     driver: simulated
     limits: {voltage: 15 V, lowest_voltage: 11 V}
     simulation: {load: 1 Ohm, source: 12 V}
+  watched:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, lowest_voltage: 11 V, allow: [discharge_without_own_protection]}
+    simulation: {load: 1 Ohm, source: 12 V}
   without:
     class: SourceMeasureUnit
     driver: simulated
@@ -3134,8 +3139,9 @@ fn set_current_outside_the_limits_is_rejected() {
     // It would discharge the battery.
     for (name, reason) in [
         ("unknown", Some("states no \"lowest_voltage")),
-        ("risky", Some("could discharge a source too far")),
+        ("risky", Some("could discharge a source down to 0 V")),
         ("battery", None),
+        ("watched", None),
     ] {
         lab.ok(&[
             "hold",
@@ -3151,7 +3157,8 @@ fn set_current_outside_the_limits_is_rejected() {
                 assert!(error.contains(reason), "{error}");
                 assert!(!lab.instrument(name).output_on);
                 // Charging is possible.
-                lab.ok(&["hold", name, "--current", "500 mA"]);
+                let charge = ["hold", name, "--current", "500 mA", "--highest-voltage"];
+                lab.ok(&[&charge[..], &["15 V"]].concat());
                 let state = lab.ok(&["on", name])["state"].take();
                 assert_eq!(
                     (&state["volt"], &state["ampere"]),
@@ -3169,9 +3176,31 @@ fn set_current_outside_the_limits_is_rejected() {
                 // With more current, the voltage falls below the lowest one.
                 lab.run(&["hold", name, "--current", "-1.5 A"]);
                 wait_until(|| !lab.instrument(name).output_on);
+                let is_uvp = lab.instrument(name).tripped == Some(mock::Trip::Uvp);
+                assert_eq!(is_uvp, name == "battery");
             }
         }
     }
+    let warnings = lab.ok(&["status", "watched"])["warnings"].to_string();
+    assert!(
+        warnings.contains("DenLab has switched off watched"),
+        "{warnings}"
+    );
+    // The battery would drive a current back until it only has 5 V.
+    let low = [
+        "hold",
+        "risky",
+        "--current",
+        "500 mA",
+        "--highest-voltage",
+        "5 V",
+    ];
+    let error = lab.fails(4, &low);
+    assert!(error.contains("down to 5 V"), "{error}");
+    lab.ok(&["off", "risky"]);
+    lab.ok(&low);
+    let error = lab.fails(4, &["on", "risky"]);
+    assert!(error.contains("down to 5 V"), "{error}");
 }
 
 /// @relation(INS-016, INS-023, scope=function)
@@ -3195,7 +3224,17 @@ fn set_current_is_read_back() {
     lab.ok(&["record", "start"]);
     lab.ok(&hold);
     lab.fault("smu", "ignore-set");
-    let error = lab.fails(5, &["hold", "smu", "--current", "0.5 A"]);
+    let error = lab.fails(
+        5,
+        &[
+            "hold",
+            "smu",
+            "--current",
+            "0.5 A",
+            "--highest-voltage",
+            "5 V",
+        ],
+    );
     assert!(error.contains("1 A instead of 0.5 A"), "{error}");
     std::fs::remove_file(mock::fault(&lab.state(), "smu")).unwrap();
     lab.ok(&["record", "stop"]);

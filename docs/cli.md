@@ -539,8 +539,9 @@ denlab hold smu --current "-500 mA"   # into +: discharges a battery
 - The output changes its voltage to reach the current. It stays between the lowest
   voltage, 0 V if you do not state `--lowest-voltage`, and the highest one. **If nothing is
   connected, the voltage reaches one of them.** The driver sets both in the instrument.
-- Both voltages must be within the limits in the setup. An instrument that only has one
-  limit for both polarities needs a `negative_voltage` there that allows it.
+- Both voltages must be within the limits in the setup. DenLab refuses a set
+  current if the instrument only has one limit for both polarities.
+- While the output is on, a voltage that you do not state stays as it is.
 - `denlab set` changes back to a set voltage. DenLab only changes between them while the
   output is off.
 - A current into `+` needs a `lowest_voltage`, see below.
@@ -557,7 +558,7 @@ state its `lowest_voltage`, without the sign. DenLab then
   connection and the instrument does not stop discharging by itself. At or above it,
   the set voltage ends the discharge anyway.
 - refuses a set current into `+` in the same case, because it would discharge the battery
-  down to 0 V.
+  down to 0 V, and one out of `+` whose highest voltage is below `lowest_voltage`.
 - refuses to switch on if the output is not disconnected while it is off, because it
   could then discharge the battery.
 - switches off if it cannot read voltage and current for 1 s.
@@ -578,7 +579,7 @@ You can allow each of these with `allow` in the `limits`, if you know that it is
 | --- | --- |
 | `absorb_without_lowest_voltage` | absorbing power down to 0 V, only for a source that this cannot damage, such as a capacitor |
 | `not_disconnected_when_off` | switching on although the output is not disconnected while it is off |
-| `discharge_without_own_protection` | a set voltage below `lowest_voltage` or a set current into `+` although nothing stops the discharge if the connection is lost |
+| `discharge_without_own_protection` | a set voltage below `lowest_voltage` or a set current that could discharge a source too far although nothing stops the discharge if the connection is lost |
 
 ![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
 

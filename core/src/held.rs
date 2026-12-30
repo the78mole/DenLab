@@ -22,14 +22,16 @@ pub struct Held {
     pub lowest_volt: f64,
 }
 
-/// What the user wants to set. A voltage that is not stated stays as it is.
+/// What the user wants to set.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hold {
     pub ampere: f64,
+    /// It must be stated while the output is off. While it is on, it stays as it is if
+    /// not stated.
     #[serde(default)]
     pub highest_volt: Option<f64>,
-    /// 0 V if there is none yet.
+    /// 0 V if it is not stated while the output is off.
     #[serde(default)]
     pub lowest_volt: Option<f64>,
 }
@@ -55,7 +57,8 @@ impl From<&pb::HeldCurrent> for Held {
 }
 
 impl Hold {
-    /// The new set current after the one that is set now, if there is one.
+    /// The new set current. `now` is the one that an output holds that is on. What an
+    /// output that is off was set to before could be a surprise.
     pub(crate) fn after(self, now: Option<Held>) -> Result<Held, String> {
         let highest = self.highest_volt.or(now.map(|now| now.highest_volt));
         let held = Held {
@@ -141,7 +144,7 @@ impl Ratings {
             self.check(Some(held.lowest_volt), None)?;
         }
         let (max, direction) = match held.ampere < 0.0 {
-            true => (self.max_ampere_in, " into +"),
+            true => (self.max_ampere_in.or(self.max_ampere), " into +"),
             false => (self.max_ampere, ""),
         };
         let ampere = held.ampere.abs();

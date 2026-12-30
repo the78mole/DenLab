@@ -499,6 +499,7 @@ fn ratings(class: Class, ratings: &SimulatedRatings) -> pb::Ratings {
 impl PowerSupplies for Simulated {
     /// It accepts every value. The service checks the ratings.
     const CHECKS_VALUES: bool = true;
+    const HOLDS_CURRENT: bool = true;
     const COUPLING: pb::Coupling = pb::Coupling::Detected;
 
     /// @relation(INS-019, scope=function)
@@ -590,12 +591,7 @@ impl PowerSupplies for Simulated {
         if std::fs::read_to_string(&self.fault).is_ok_and(|f| f.trim() == "ignore-set") {
             return Ok(());
         }
-        let channel = self.channel(output)?;
-        let now = channel.load()?;
-        if now.output_on && now.held.is_some() {
-            return Err(Failure::Refused("the output holds a current".into()));
-        }
-        let ratings = &channel.ratings;
+        let ratings = &self.channel(output)?.ratings;
         if volt.is_some() && ratings.fixed_voltage || ampere.is_some() && ratings.fixed_current {
             return Err(Failure::Refused("this value cannot be set".into()));
         }
