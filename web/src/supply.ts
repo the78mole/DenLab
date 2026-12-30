@@ -60,14 +60,16 @@ interface Draft {
   ampere: string | null;
   highest: string | null;
   lowest: string | null;
-  /**
-   * Whether the output is to hold a current instead of a voltage. Stated with every entry,
-   * because another client can change it, and the entry would then mean something else.
-   */
+  /** Whether the user has chosen that the output is to hold a current. */
   holds: boolean | null;
+  /**
+   * Whether the output held a current when the values were entered. Another client can
+   * change that, and they would then mean something else.
+   */
+  enteredFor: boolean | null;
 }
 export type Drafts = Record<string, Draft>;
-const NOTHING: Draft = { volt: null, ampere: null, highest: null, lowest: null, holds: null };
+const NOTHING: Draft = { volt: null, ampere: null, highest: null, lowest: null, holds: null, enteredFor: null };
 
 /** By instrument, so that all views show and check the same entries. */
 export const DraftsContext = createContext<
@@ -140,10 +142,12 @@ export function useSupply(instrument: Instrument) {
   const live = command === toService;
   // Tests cannot use set currents yet.
   const canHold = live && isUnit(instrument) && !!ratings?.holds_current;
-  const holds = canHold && (draft.holds ?? !!held);
+  const { holds: chosen, enteredFor, ...entries } = draft;
+  const hasValue = Object.values(entries).some((entry) => entry !== null);
+  const holds = canHold && (chosen ?? (hasValue ? enteredFor : null) ?? !!held);
   const modeEntered = canHold && holds !== !!held;
-  const { holds: _, ...entries } = draft;
-  const entered = modeEntered || Object.values(entries).some((entry) => entry !== null);
+  const entered = modeEntered || hasValue;
+  const lowestNow = held?.lowest_volt ?? 0;
   const output = useOutput(instrument, entered);
 
   /** What is sent: what was entered, otherwise what is set. `null`: not a value. */
@@ -153,7 +157,7 @@ export function useSupply(instrument: Instrument) {
   const voltValue = value(draft.volt, "V", live && isUnit(instrument));
   const ampereValue = value(draft.ampere, "A", holds, holds ? held?.ampere : undefined);
   const highestValue = value(draft.highest, "V", false, held?.highest_volt);
-  const lowestValue = value(draft.lowest, "V", true, held?.lowest_volt ?? 0);
+  const lowestValue = value(draft.lowest, "V", true, lowestNow);
   const values = holds ? [ampereValue, highestValue, lowestValue] : [voltValue, ampereValue];
   // Otherwise nobody knows what the output will have.
   const isComplete = !(holds || held) || values.every((value) => value !== undefined);
@@ -193,8 +197,7 @@ export function useSupply(instrument: Instrument) {
           highest: keep("highest"),
           lowest: keep("lowest"),
         };
-        const isEmpty = Object.values(kept).every((entry) => entry === null);
-        return { ...kept, holds: isEmpty ? null : now.holds };
+        return { ...kept, holds: null, enteredFor: holds };
       });
     });
   }
@@ -204,7 +207,7 @@ export function useSupply(instrument: Instrument) {
   // In the editor, the value must be stated, although it cannot be another one.
   const volts = ratings?.volts ?? [];
   const enter = (key: "volt" | "ampere" | "highest" | "lowest") => (entry: string | null) =>
-    change((now) => ({ [key]: entry, holds: canHold ? (now.holds ?? !!held) : null }));
+    change(() => ({ [key]: entry, enteredFor: holds }));
 
   return {
     ...output,
@@ -250,7 +253,7 @@ export function useSupply(instrument: Instrument) {
     },
     lowest: {
       entry: draft.lowest,
-      current: inHeld(held?.lowest_volt ?? 0),
+      current: inHeld(lowestNow),
       invalid: lowestValue === null,
       fixed: false,
       hint: "0 V or negative",

@@ -291,8 +291,10 @@ test("a source measure unit can hold a current", async () => {
   send(unit({ output_on: true }));
   expect(holds().value).toBe("current");
   expect(button("Set").disabled).toBe(true);
-  await click("Discard");
+  // Without the entry, the mode is that of the output.
+  fireEvent.keyDown(field("Current in A"), { key: "Escape" });
   expect(holds().value).toBe("voltage");
+  expect(button("On").disabled).toBe(true);
 
   send(unit({ set_volt: null, set_ampere: null, held }));
   fireEvent.change(holds(), { target: { value: "voltage" } });

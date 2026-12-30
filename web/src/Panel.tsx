@@ -104,7 +104,7 @@ export function SetFields({ instrument, supply }: { instrument: Instrument; supp
           Holds
           <select
             value={supply.holds ? "current" : "voltage"}
-            disabled={!instrument.state || isOn}
+            disabled={!instrument.state || isOn || supply.busy}
             onChange={(event) => supply.chooseHolds(event.target.value === "current")}
           >
             <option value="voltage">Voltage</option>
