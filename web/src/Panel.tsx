@@ -2,7 +2,7 @@ import { useId } from "react";
 
 import { brief, show } from "./quantity";
 import { isUnit, type Instrument } from "./service";
-import { direction, limitsText, useSupply, type Output } from "./supply";
+import { direction, limitsText, useNotes, useSupply, type Output } from "./supply";
 
 export const CONNECTION = {
   connecting: "Connecting",
@@ -91,7 +91,7 @@ export function Panel({ instrument }: { instrument: Instrument }) {
         <p className="limits">Limits: {limitsText(limits)}</p>
       </form>
 
-      <StaysOn instrument={instrument} />
+      <Notes instrument={instrument} />
       <OutputSwitch instrument={instrument} output={supply} />
       <Locked instrument={instrument} output={supply} />
       {error && (
@@ -146,15 +146,13 @@ export function Messages({ instrument }: { instrument: Instrument }) {
   );
 }
 
-export function StaysOn({ instrument }: { instrument: Instrument }) {
+export function Notes({ instrument }: { instrument: Instrument }) {
   // Shown before the output is switched on.
-  return (
-    instrument.info?.output_stays_on && (
-      <p className="note">
-        The output stays on if the connection to this instrument is lost.
-      </p>
-    )
-  );
+  return useNotes(instrument).map((note) => (
+    <p className="note" key={note}>
+      {note}
+    </p>
+  ));
 }
 
 /** @relation(SAF-017, SAF-018, scope=function) */

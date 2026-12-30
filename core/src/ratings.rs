@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::protocol as pb;
@@ -64,6 +65,66 @@ pub struct Ratings {
     /// @relation(INS-031, scope=line)
     #[serde(default)]
     pub signals: Option<SignalRatings>,
+    /// What the output does while it is switched off.
+    ///
+    /// @relation(SAF-026, scope=line)
+    #[serde(default)]
+    pub when_off: WhenOff,
+    /// It must not be switched on while a voltage from outside is applied to it.
+    #[serde(default)]
+    pub no_external_voltage: bool,
+    /// While it is switched off, the voltage at the terminals is not measured.
+    #[serde(default)]
+    pub unmeasured_when_off: bool,
+}
+
+/// What an output does while it is switched off.
+// @relation(SAF-026, scope=class)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenOff {
+    #[default]
+    Unknown,
+    Disconnected,
+    /// It holds 0 V, which short-circuits a connected battery.
+    ZeroVolt,
+    Other,
+}
+
+impl WhenOff {
+    /// What the user must know. `None` if the output is disconnected.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Self::Unknown => Some("may not be disconnected while it is off"),
+            Self::Disconnected => None,
+            Self::ZeroVolt => {
+                Some("holds 0 V while it is off, which short-circuits a connected battery")
+            }
+            Self::Other => Some("is not disconnected while it is off"),
+        }
+    }
+}
+
+impl From<WhenOff> for pb::WhenOff {
+    fn from(when_off: WhenOff) -> Self {
+        match when_off {
+            WhenOff::Unknown => Self::Unspecified,
+            WhenOff::Disconnected => Self::Disconnected,
+            WhenOff::ZeroVolt => Self::ZeroVolt,
+            WhenOff::Other => Self::Other,
+        }
+    }
+}
+
+impl From<pb::WhenOff> for WhenOff {
+    fn from(when_off: pb::WhenOff) -> Self {
+        match when_off {
+            pb::WhenOff::Unspecified => Self::Unknown,
+            pb::WhenOff::Disconnected => Self::Disconnected,
+            pb::WhenOff::ZeroVolt => Self::ZeroVolt,
+            pb::WhenOff::Other => Self::Other,
+        }
+    }
 }
 
 impl TryFrom<pb::Ratings> for Ratings {
@@ -72,7 +133,12 @@ impl TryFrom<pb::Ratings> for Ratings {
     /// Refuses values that cannot be true: a comparison with "not a number"
     /// would let every set value pass.
     fn try_from(ratings: pb::Ratings) -> Result<Self, String> {
+        // A value that this service does not know is as good as unknown.
+        let when_off = ratings.when_off().into();
         let pb::Ratings {
+            when_off: _,
+            no_external_voltage,
+            unmeasured_when_off,
             mut min_volt,
             mut max_volt,
             max_ampere,
@@ -137,11 +203,22 @@ impl TryFrom<pb::Ratings> for Ratings {
             unswitchable,
             switched_with,
             signals: signals.map(SignalRatings::try_from).transpose()?,
+            when_off,
+            no_external_voltage,
+            unmeasured_when_off,
         })
     }
 }
 
 impl Ratings {
+    /// Whether the instrument measures a voltage from outside while the output is
+    /// switched off.
+    ///
+    /// @relation(SAF-026, scope=function)
+    pub fn sees_external_voltage(&self) -> bool {
+        !self.unmeasured_volt && !self.unmeasured_when_off
+    }
+
     /// Ratings of an instrument that has stated these. What it did not state is
     /// as for its model.
     pub fn or_model(self, model: Option<&Self>) -> Self {
@@ -170,6 +247,12 @@ impl Ratings {
                 (Some(own), Some(model)) => Some(own.or_model(model)),
                 (own, model) => own.or(model.clone()),
             },
+            when_off: match self.when_off {
+                WhenOff::Unknown => model.when_off,
+                own => own,
+            },
+            no_external_voltage: self.no_external_voltage || model.no_external_voltage,
+            unmeasured_when_off: self.unmeasured_when_off || model.unmeasured_when_off,
         }
     }
 
@@ -417,6 +500,9 @@ mod tests {
         unswitchable: false,
         switched_with: Vec::new(),
         signals: None,
+        when_off: pb::WhenOff::Unspecified as i32,
+        no_external_voltage: false,
+        unmeasured_when_off: false,
     };
 
     #[test]

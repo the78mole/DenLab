@@ -25,7 +25,7 @@ use crate::driver;
 use crate::messages::{Messages, Sent};
 use crate::player::Player;
 use crate::protocol::{self as pb, to_driver::Body as Request, to_service::Body as Answer};
-use crate::ratings::{above, same, InstrumentRatings, Ratings};
+use crate::ratings::{above, same, InstrumentRatings, Ratings, WhenOff};
 use crate::recording::{Action, Clock, Recorder, Running, Values};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::signal::{self, Generate, Signal};
@@ -296,7 +296,8 @@ impl State {
             set_ampere: known(state.set_ampere),
             volt: known(state.volt),
             ampere: known(state.ampere),
-            watt: known(state.volt * state.ampere),
+            // Otherwise, 0 V * -1 A would be shown as -0 W.
+            watt: known(state.volt * state.ampere + 0.0),
             regulation: regulation.filter(|_| has_values).map(Into::into),
             tripped: tripped.map(Into::into),
             controls_locked: state.controls_locked,
@@ -648,6 +649,31 @@ pub struct OffResults {
     /// @relation(SAF-018, scope=line)
     #[serde(default)]
     pub not_switchable: Vec<String>,
+    /// Outputs that are perhaps not disconnected although they are off.
+    ///
+    /// @relation(SAF-026, scope=line)
+    #[serde(default)]
+    pub not_disconnected: Vec<NotDisconnected>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NotDisconnected {
+    pub name: String,
+    /// Such as "holds 0 V while it is off".
+    pub detail: String,
+}
+
+impl InstrumentView {
+    /// What the user must know about this output while it is off.
+    ///
+    /// @relation(SAF-026, scope=function)
+    pub fn note_when_off(&self) -> Option<&'static str> {
+        let ratings = self.ratings.as_ref();
+        if !self.class.is_a(Class::PowerSupply) || ratings.is_some_and(|r| r.unswitchable) {
+            return None;
+        }
+        ratings.map_or(WhenOff::Unknown, |r| r.when_off).note()
+    }
 }
 
 /// Result of switching off one instrument.
@@ -735,6 +761,18 @@ impl Output {
         limits.check_on(state, ratings.as_ref())?;
         let fixed = |what: fn(&Ratings) -> bool| ratings.as_ref().is_some_and(what);
         let (fixed_volt, fixed_ampere) = (fixed(|r| r.fixed_volt), fixed(|r| r.fixed_ampere));
+        // @relation(SAF-026, scope=line)
+        let is_checked = fixed(|r| r.no_external_voltage && r.sees_external_voltage());
+        if is_checked && !state.output_on {
+            let volt = state.volt.unwrap_or(f64::NAN);
+            if above(volt.abs(), AROUND_ZERO) {
+                return Err(format!(
+                    "the output must not be switched on while a voltage from outside is \
+                     applied to it, and it measures {}",
+                    state.volt.map_or("nothing".into(), |v| Volt(v).to_string())
+                ));
+            }
+        }
         if let Some(ratings) = &ratings {
             let settable = state.set_ampere.filter(|_| !fixed_ampere);
             ratings.check(state.set_volt, None)?;
@@ -2422,9 +2460,17 @@ impl Service {
             let names = instrument.unswitchable().into_iter();
             names.map(|name| instrument.address(&name))
         });
+        let outputs = self.instruments.values().flat_map(|own| &own.outputs);
+        let not_disconnected = outputs.filter_map(|output| {
+            Some(NotDisconnected {
+                detail: output.view().note_when_off()?.into(),
+                name: output.name.clone(),
+            })
+        });
         OffResults {
             outputs: results,
             not_switchable: not_switchable.collect(),
+            not_disconnected: not_disconnected.collect(),
         }
     }
 

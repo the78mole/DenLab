@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import { Field, Head, Locked, Messages, OutputSwitch, StaysOn } from "./Panel";
+import { Field, Head, Locked, Messages, OutputSwitch, Notes } from "./Panel";
 import { brief, frequency, FREQUENCY_DIGITS } from "./quantity";
 import type { Instrument, Shape, Signal } from "./service";
 import { describe, loadText, SHAPES, useGenerator } from "./signal";
@@ -142,7 +142,7 @@ export function SignalPanel({ instrument }: { instrument: Instrument }) {
         </p>
       )}
 
-      <StaysOn instrument={instrument} />
+      <Notes instrument={instrument} />
       <OutputSwitch instrument={instrument} output={generator} />
       <Locked instrument={instrument} output={generator} />
     </section>

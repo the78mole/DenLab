@@ -174,6 +174,26 @@ message Ratings {
   // are then those out of "+" and for delivering, and min_volt can be negative.
   optional double max_ampere_in = 16;
   optional double max_watt_in = 17;
+  // What the output does while it is switched off (SAF-026). Not for a
+  // FunctionGenerator.
+  WhenOff when_off = 18;
+  // The output must not be switched on while a voltage from outside is applied to
+  // it. The service then refuses this, if the instrument measures the voltage.
+  bool no_external_voltage = 19;
+  // While the output is switched off, the instrument does not measure the voltage
+  // at the terminals, for example because its relay is open. DenLab then only shows
+  // the restriction.
+  bool unmeasured_when_off = 20;
+}
+
+enum WhenOff {
+  // Unknown. DenLab then shows that the output may not be disconnected.
+  WHEN_OFF_UNSPECIFIED = 0;
+  WHEN_OFF_DISCONNECTED = 1;
+  // It short-circuits a connected battery.
+  WHEN_OFF_ZERO_VOLT = 2;
+  // Such as a resistance between the terminals.
+  WHEN_OFF_OTHER = 3;
 }
 
 // Every value that is unknown is missing.

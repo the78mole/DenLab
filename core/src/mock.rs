@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::driver::{self, Combined, Config, Failure, Function, PowerSupplies};
 use crate::mock_scope;
 use crate::protocol as pb;
-use crate::ratings::above;
+use crate::ratings::{above, WhenOff};
 use crate::setup::{address, Class, SimulatedOutput, SimulatedRatings};
 use crate::signal::{Shape, Signal};
 use crate::units::Ohm;
@@ -269,6 +269,17 @@ impl Channel {
         output.store(&self.path).map_err(Failure::Lost)
     }
 
+    /// Voltage and current at an output that is switched off.
+    ///
+    /// @relation(SAF-026, scope=function)
+    fn measure_off(&self) -> (f64, f64, bool) {
+        match (when_off(&self.ratings), self.load) {
+            (WhenOff::ZeroVolt, Some(ohm)) if ohm > 0.0 => (0.0, 0.0 - self.source / ohm, false),
+            (WhenOff::ZeroVolt, _) | (_, None) => (0.0, 0.0, false),
+            _ => (self.source, 0.0, false),
+        }
+    }
+
     fn read(&self) -> Result<pb::PowerSupplyState, Failure> {
         let mut output = self.load()?;
         let before = output.clone();
@@ -277,7 +288,10 @@ impl Channel {
                 output.trip(signal);
                 (f64::NAN, f64::NAN, false)
             }
-            None => output.measure(self.load, self.source),
+            None => match output.measure(self.load, self.source) {
+                _ if !output.output_on => self.measure_off(),
+                on => on,
+            },
         };
         if output != before {
             output.store(&self.path).map_err(Failure::Lost)?;
@@ -402,6 +416,10 @@ fn signal_ratings(ratings: &SimulatedRatings) -> pb::Ratings {
     }
 }
 
+fn when_off(ratings: &SimulatedRatings) -> WhenOff {
+    ratings.when_off.unwrap_or(WhenOff::Disconnected)
+}
+
 fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
     pb::Ratings {
         min_volt: Some(ratings.negative_voltage.map_or(0.0, |v| -v.0)),
@@ -421,6 +439,9 @@ fn ratings(ratings: &SimulatedRatings) -> pb::Ratings {
         unswitchable: ratings.not_switchable,
         switched_with: ratings.switched_with.clone(),
         signals: None,
+        when_off: pb::WhenOff::from(when_off(ratings)) as i32,
+        no_external_voltage: ratings.no_external_voltage,
+        unmeasured_when_off: false,
     }
 }
 
@@ -439,7 +460,14 @@ impl PowerSupplies for Simulated {
                     Class::FunctionGenerator => {
                         Some(signal_ratings(&output.ratings.unwrap_or_default()))
                     }
-                    _ => output.ratings.as_ref().map(ratings),
+                    // It still says what a simulated output always does.
+                    _ => Some(output.ratings.as_ref().map_or_else(
+                        || pb::Ratings {
+                            min_volt: None,
+                            ..ratings(&SimulatedRatings::default())
+                        },
+                        ratings,
+                    )),
                 },
                 name,
             })

@@ -135,7 +135,7 @@ function AllOff({ someOn }: { someOn: boolean }) {
   async function off() {
     setMessage(null);
     try {
-      const { outputs, not_switchable } = await post<OffResults>("all-off");
+      const { outputs, not_switchable, not_disconnected } = await post<OffResults>("all-off");
       const on = outputs.filter((output) => !output.off);
       const problems = [
         ...on.map(({ name, detail }) => `${name} may still be on: ${detail}`),
@@ -146,7 +146,9 @@ function AllOff({ someOn }: { someOn: boolean }) {
       if (on.length === 0 && problems.length > 0) {
         problems.unshift(OTHERS);
       }
-      setMessage(problems.length === 0 ? DONE : problems.join("\n"));
+      if (problems.length === 0) problems.push(DONE);
+      const connected = not_disconnected.map(({ name, detail }) => `${name} ${detail}.`);
+      setMessage([...problems, ...connected].join("\n"));
     } catch (reason) {
       const { message } = reason as Error;
       setMessage(`Outputs may still be on. ${message}`);

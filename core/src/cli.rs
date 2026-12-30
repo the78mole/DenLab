@@ -1186,13 +1186,29 @@ fn print_limits(view: &InstrumentView) {
             None => println!("  Load:     not stated, all voltages are those without a load"),
         }
     }
-    if let Some(ratings) = &view.ratings {
+    let ratings = view.ratings.as_ref().map(ToString::to_string);
+    if let Some(ratings) = ratings.filter(|ratings| ratings != "unknown") {
         println!("  Ratings:  {ratings}");
     }
     if let Some(watt) = view.total_watt {
         println!(
             "  Together: {} for all outputs of the instrument",
             Watt(watt)
+        );
+    }
+    if let Some(note) = view.note_when_off() {
+        println!("  Note:     the output {note}");
+    }
+    // @relation(SAF-026, scope=line)
+    let ratings = view.ratings.as_ref();
+    if ratings.is_some_and(|r| r.no_external_voltage) {
+        let measured = match ratings.is_some_and(|r| !r.sees_external_voltage()) {
+            true => ". The instrument does not measure it, so check this yourself",
+            false => "",
+        };
+        println!(
+            "  Note:     the output must not be switched on while a voltage from outside \
+             is applied to it{measured}"
         );
     }
     if view.info.as_ref().is_some_and(|info| info.output_stays_on) {
@@ -1227,6 +1243,9 @@ fn off_results(options: &Options, results: OffResults) -> Result<()> {
         }
         for name in &results.not_switchable {
             println!("{name}: NOT SWITCHABLE, the output may still be on");
+        }
+        for output in &results.not_disconnected {
+            println!("Note: the output of {} {}", output.name, output.detail);
         }
     });
     match results.outputs.iter().all(|output| output.off) {

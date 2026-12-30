@@ -97,6 +97,12 @@ export interface Instrument {
     switched_with: string[];
     /** Of a function generator. Its other values are not used. */
     signals: { shapes: Shape[] } | null;
+    /** What the output does while it is switched off. */
+    when_off: "unknown" | "disconnected" | "zero_volt" | "other";
+    /** It must not be switched on while a voltage from outside is applied to it. */
+    no_external_voltage: boolean;
+    unmeasured_volt: boolean;
+    unmeasured_when_off: boolean;
   } | null;
   /** `null` if it is unknown, and for an oscilloscope. */
   state: SupplyState | null;
@@ -154,6 +160,8 @@ export interface OffResults {
   outputs: OffResult[];
   /** Outputs that DenLab cannot switch. They may still be on. */
   not_switchable: string[];
+  /** Outputs that are perhaps not disconnected although they are off. */
+  not_disconnected: { name: string; detail: string }[];
 }
 
 /** The service repeats its message at least every 0.5 s. */
