@@ -85,6 +85,9 @@ pub struct Values {
     pub ampere: Option<f64>,
 }
 
+const NO_NEGATIVE_PROTECTION: &str =
+    "the driver does not set the protections for negative voltages and the current into +";
+
 /// Why a driver could not carry out a request.
 #[derive(Debug)]
 pub enum Failure {
@@ -130,6 +133,15 @@ pub trait PowerSupply: Sized + Send + 'static {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()>;
+    /// The thresholds of a `SourceMeasureUnit` for negative voltages, without the
+    /// sign, and for the current into `+`, as far as the instrument has them. With
+    /// 0 V, no negative voltage may appear. The service only asks for this if the
+    /// class is `SourceMeasureUnit`, whose drivers must implement it.
+    ///
+    /// @relation(SAF-025, scope=function)
+    fn set_negative_protection(&mut self, _volt: f64, _ampere: Option<f64>) -> Outcome<()> {
+        Err(Failure::Refused(NO_NEGATIVE_PROTECTION.into()))
+    }
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
     /// Resistance at the output from now on, only for simulated instruments.
@@ -188,6 +200,20 @@ pub trait PowerSupplies: Sized + Send + 'static {
         ampere: Option<f64>,
         watt: Option<f64>,
     ) -> Outcome<()>;
+    /// The thresholds of a `SourceMeasureUnit` for negative voltages, without the
+    /// sign, and for the current into `+`, as far as the instrument has them. With
+    /// 0 V, no negative voltage may appear. The service only asks for this if the
+    /// class is `SourceMeasureUnit`, whose drivers must implement it.
+    ///
+    /// @relation(SAF-025, scope=function)
+    fn set_negative_protection(
+        &mut self,
+        _output: &str,
+        _volt: f64,
+        _ampere: Option<f64>,
+    ) -> Outcome<()> {
+        Err(Failure::Refused(NO_NEGATIVE_PROTECTION.into()))
+    }
     /// Switches an output, and with it those that only switch together with it.
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
     /// Switches off all outputs that can be switched, also those that the setup
@@ -255,6 +281,14 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         watt: Option<f64>,
     ) -> Outcome<()> {
         self.device.set_protection(volt, ampere, watt)
+    }
+    fn set_negative_protection(
+        &mut self,
+        _output: &str,
+        volt: f64,
+        ampere: Option<f64>,
+    ) -> Outcome<()> {
+        self.device.set_negative_protection(volt, ampere)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
         self.device.switch(on)
@@ -584,6 +618,9 @@ fn carry_out<T: PowerSupplies>(
             }
             for on in all() {
                 device.set_protection(&on.output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
+                if let Some(volt) = on.ovp_negative_volt {
+                    device.set_negative_protection(&on.output, volt, on.ocp_in_ampere)?;
+                }
             }
             let states = device.read()?;
             for on in all() {

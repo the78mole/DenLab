@@ -490,6 +490,48 @@ Das simulierte Oszilloskop sieht das Signal des simulierten Generators noch nich
 [`examples/generator.yaml`](../examples/generator.yaml) ist ein Aufbau zum
 Ausprobieren.
 
+#### Source-Measure-Unit im Aufbau
+
+Eine Source-Measure-Unit (SMU) ist ein Netzteil, dessen Ausgänge auch eine negative
+Spannung haben, Leistung aufnehmen oder beides können. Ihre Klasse ist
+`SourceMeasureUnit`. Sie funktioniert überall wie ein Netzteil, auch in der
+Weboberfläche und in einem Test, und hat mehr Limits:
+
+```yaml
+instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits:
+      voltage: 15 V
+      negative_voltage: 5 V  # erlaubt bis -5 V; ohne Angabe keine negative Spannung
+      current: 2 A           # aus + heraus
+      current_in: 1 A        # in + hinein, ohne Angabe wie current
+      power: 20 W            # für Abgeben und Aufnehmen
+    simulation:
+      load: 1 Ohm            # Innenwiderstand der Quelle
+      source: 12 V           # zum Beispiel ein Akku
+      ratings: {voltage: 20 V, negative_voltage: 20 V, current: 3 A, current_in: 3 A, power_in: 12 W}
+```
+
+- `denlab set smu --voltage "-5 V"` stellt eine negative Spannung ein. In einem
+  Test können Spannungen noch nicht negativ sein.
+- Ein gemessener Strom ist negativ, wenn er in `+` hineinfließt. `denlab status` und
+  die Weboberfläche zeigen, ob der Ausgang Leistung abgibt oder aufnimmt.
+- Der eingestellte Strom ist der höchste in beiden Richtungen. DenLab kann die
+  Richtungen noch nicht getrennt einstellen. Ein Sollstrom muss deshalb innerhalb
+  beider Limits liegen.
+- Während der Ausgang Leistung aufnimmt, bestimmt die Quelle die Spannung. Sie kann
+  höher sein als die eingestellte. Hat das Gerät kein OPP, prüft DenLab das
+  Leistungslimit deshalb mit dem Spannungslimit. Gib ein Spannungslimit an, das zu
+  Deiner Quelle passt.
+- Beim Einschalten stellt der Treiber OVP und OCP für beide Vorzeichen ein, soweit
+  das Gerät sie hat.
+
+![Prüfplatz mit einer Source-Measure-Unit, die Leistung aus einem Akku aufnimmt](images/source-measure-unit.png)
+
+[`examples/smu.yaml`](../examples/smu.yaml) ist ein Aufbau zum Ausprobieren.
+
 #### Echte Geräte
 
 Der Treiber für ein echtes Gerät ist ein Befehl, zum Beispiel
@@ -552,7 +594,8 @@ steps:
   Spannung von 12 V bei 10 s auf 24 V bei 20 s.
 - **Erwartungswerte:** Jede Messung zwischen `from` und `to` muss zwischen `min`
   und `max` liegen, und es muss mindestens eine geben. Die Spannung ist die am
-  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind.
+  Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind. Misst eine
+  Source-Measure-Unit einen negativen Wert, gilt `max` für seinen Betrag.
 - **Modell:** beschreibt, wie sich der Prüfling in einer Simulation verhält, bisher
   als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
   Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die

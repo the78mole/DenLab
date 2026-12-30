@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../schema/setup.schema.json
+#
+# A simulated source measure unit that charges and discharges a battery.
+#
+#   denlab --setup examples/smu.yaml set smu --voltage "13 V" --current "1 A"
+#   denlab --setup examples/smu.yaml on smu       delivers 1 A
+#   denlab --setup examples/smu.yaml set smu --voltage "11 V"    absorbs 1 A
+#   denlab --setup examples/smu.yaml stop
+instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, current: 2 A, current_in: 1 A, power: 30 W}
+    simulation: {load: 1 Ohm, source: 12 V}
+connections:
+  plus: [smu.+, dut.+]
+  minus: [smu.-, dut.-]
+dut:
+  name: Battery 12 V

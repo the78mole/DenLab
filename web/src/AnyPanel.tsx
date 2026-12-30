@@ -5,6 +5,7 @@ import { SignalPanel } from "./SignalPanel";
 
 const PANELS = {
   PowerSupply: Panel,
+  SourceMeasureUnit: Panel,
   Oscilloscope: ScopePanel,
   FunctionGenerator: SignalPanel,
 };

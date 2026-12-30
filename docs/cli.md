@@ -476,6 +476,45 @@ instruments:
 The simulated oscilloscope does not see the signal of the simulated generator yet.
 [`examples/generator.yaml`](../examples/generator.yaml) is a setup to try.
 
+#### Source measure unit in the setup
+
+A source measure unit (SMU) is a power supply whose outputs can also have a negative
+voltage, absorb power or both. Its class is `SourceMeasureUnit`. It works like a
+power supply everywhere, also in the web UI and in a test, and has more limits:
+
+```yaml
+instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits:
+      voltage: 15 V
+      negative_voltage: 5 V  # allows down to -5 V; no negative voltage if not stated
+      current: 2 A           # out of +
+      current_in: 1 A        # into +, the same as current if not stated
+      power: 20 W            # for delivering and for absorbing
+    simulation:
+      load: 1 Ohm            # internal resistance of the source
+      source: 12 V           # for example a battery
+      ratings: {voltage: 20 V, negative_voltage: 20 V, current: 3 A, current_in: 3 A, power_in: 12 W}
+```
+
+- `denlab set smu --voltage "-5 V"` sets a negative voltage. In a test, voltages
+  cannot be negative yet.
+- A measured current is negative if it flows into `+`. `denlab status` and the web UI
+  show whether the output delivers or absorbs power.
+- The set current is the highest one in both directions. DenLab cannot set
+  the two directions separately yet, so a set current must be within both limits.
+- While the output absorbs power, the source determines the voltage, which can be
+  higher than the set one. If the instrument has no OPP, DenLab therefore checks the
+  power limit with the voltage limit. State a voltage limit that fits your source.
+- When switching on, the driver sets OVP and OCP for both signs, as far as the
+  instrument has them.
+
+![Test bench with a source measure unit that absorbs the power of a battery](images/source-measure-unit.png)
+
+[`examples/smu.yaml`](../examples/smu.yaml) is a setup to try.
+
 #### Real instruments
 
 A driver for a real instrument is a command, for example
@@ -537,7 +576,8 @@ steps:
   10 s to 24 V at 20 s.
 - **Expected values:** every measurement between `from` and `to` must be within
   `min` and `max`, and there must be at least one. The voltage is that at the
-  instrument. Leave time for the values to settle after a change.
+  instrument. Leave time for the values to settle after a change. If a source
+  measure unit measures a negative value, `max` applies to its absolute value.
 - **Model:** says how the device under test behaves in a simulation, so far as a
   resistor (`load`). `model: {}` means that nothing is connected. Without a model,
   a simulation is a dry run: DenLab measures, but does not evaluate the expected

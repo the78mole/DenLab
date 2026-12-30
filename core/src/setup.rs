@@ -251,9 +251,11 @@ impl Function {
             self.class.check_output(limits, load)?;
         }
         if (!self.outputs.is_empty() || several) && (load || ratings) {
-            return Err("with several outputs, \"load\" and \"ratings\" belong to \
+            return Err(
+                "with several outputs, \"load\", \"source\" and \"ratings\" belong to \
                  \"outputs\" in \"simulation\""
-                .into());
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -299,11 +301,12 @@ impl Instrument {
     fn check(&self) -> Result<(), String> {
         let simulation = &self.simulation;
         let outside = simulation.load.is_some()
+            || simulation.source.is_some()
             || simulation.ratings.is_some()
             || !simulation.outputs.is_empty();
         if outside && (!self.functions.is_empty() || !simulation.functions.is_empty()) {
             return Err(
-                "with \"functions\", \"load\", \"ratings\" and \"outputs\" in \
+                "with \"functions\", \"load\", \"source\", \"ratings\" and \"outputs\" in \
                  \"simulation\" belong to one of its \"functions\""
                     .into(),
             );
@@ -315,11 +318,13 @@ impl Instrument {
                 load: None,
                 outputs: BTreeMap::new(),
             };
-            let (load, ratings) = (simulated.load.is_some(), simulated.ratings.is_some());
+            let load = simulated.load.is_some() || simulated.source.is_some();
+            let ratings = simulated.ratings.is_some();
             function
                 .check(load, ratings, !simulated.outputs.is_empty())
                 .and_then(|()| {
-                    let single = (simulated.load, simulated.ratings.as_ref());
+                    let ratings = simulated.ratings.as_ref();
+                    let single = (simulated.load, simulated.source, ratings);
                     simulated.class.check_simulated(single, &simulated.outputs)
                 })
                 .map_err(|e| format!("the simulated function \"{name}\": {e}"))?;
@@ -328,9 +333,14 @@ impl Instrument {
             if self.class.is_none() {
                 return Err("it needs a \"class\", or \"functions\" if it has several ones".into());
             }
-            let (load, ratings) = (simulation.load.is_some(), simulation.ratings.is_some());
+            let load = simulation.load.is_some() || simulation.source.is_some();
+            let ratings = simulation.ratings.is_some();
             let several = !simulation.outputs.is_empty();
-            let single = (simulation.load, simulation.ratings.as_ref());
+            let single = (
+                simulation.load,
+                simulation.source,
+                simulation.ratings.as_ref(),
+            );
             let mut functions = self.functions().into_values();
             return functions.try_for_each(|own| {
                 own.check(load, ratings, several)?;
@@ -347,7 +357,8 @@ impl Instrument {
         }
         for (name, function) in &self.functions {
             let simulated = simulation.functions.get(name);
-            let load = simulated.is_some_and(|simulated| simulated.load.is_some());
+            let load = simulated
+                .is_some_and(|simulated| simulated.load.is_some() || simulated.source.is_some());
             let ratings = simulated.is_some_and(|simulated| simulated.ratings.is_some());
             function
                 .check(load, ratings, false)
@@ -415,6 +426,10 @@ pub enum Connection {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub enum Class {
     PowerSupply,
+    /// A power supply whose outputs can also have a negative voltage, absorb
+    /// power or both. It can do everything that a `PowerSupply` can.
+    // @relation(INS-022, scope=line)
+    SourceMeasureUnit,
     /// It only measures. The user operates it with `denlab capture`.
     Oscilloscope,
     /// It generates signals, also those of an own waveform. The user sets them
@@ -428,16 +443,24 @@ impl Class {
     pub fn named(name: &str) -> Option<Self> {
         let all = [
             Class::PowerSupply,
+            Class::SourceMeasureUnit,
             Class::Oscilloscope,
             Class::FunctionGenerator,
         ];
         all.into_iter().find(|class| class.to_string() == name)
     }
 
+    /// Whether an instrument of this class can be used as one of the other class.
+    ///
+    /// @relation(INS-022, scope=function)
+    pub fn is_a(self, other: Self) -> bool {
+        self == other || (self == Class::SourceMeasureUnit && other == Class::PowerSupply)
+    }
+
     /// Terminals that a net can name.
     pub fn terminals(self) -> &'static [&'static str] {
         match self {
-            Class::PowerSupply => &["+", "-"],
+            Class::PowerSupply | Class::SourceMeasureUnit => &["+", "-"],
             Class::Oscilloscope => &["CH1", "CH2", "CH3", "CH4", "GND"],
             Class::FunctionGenerator => &["OUT", "GND"],
         }
@@ -446,7 +469,7 @@ impl Class {
     /// Whether DenLab has to switch it off.
     pub fn has_output(self) -> bool {
         match self {
-            Class::PowerSupply | Class::FunctionGenerator => true,
+            Class::PowerSupply | Class::SourceMeasureUnit | Class::FunctionGenerator => true,
             Class::Oscilloscope => false,
         }
     }
@@ -455,6 +478,17 @@ impl Class {
     ///
     /// @relation(INS-029, INS-031, scope=function)
     fn check_output(self, limits: Option<&StatedLimits>, load: Option<Ohm>) -> Result<(), String> {
+        // Somebody could take a power supply for one that absorbs current.
+        let of_both = |limits: &StatedLimits| {
+            limits.negative_voltage.is_some() || limits.current_in.is_some()
+        };
+        if self != Class::SourceMeasureUnit && limits.is_some_and(of_both) {
+            return Err(
+                "only a SourceMeasureUnit can have the limits \"negative_voltage\" and \
+                 \"current_in\""
+                    .into(),
+            );
+        }
         if self != Class::FunctionGenerator {
             return match load {
                 None => Ok(()),
@@ -475,12 +509,23 @@ impl Class {
     /// ratings.
     fn check_simulated(
         self,
-        single: (Option<Ohm>, Option<&SimulatedRatings>),
+        single: (Option<Ohm>, Option<Volt>, Option<&SimulatedRatings>),
         outputs: &BTreeMap<String, SimulatedOutput>,
     ) -> Result<(), String> {
         let outputs = outputs.values();
-        let outputs = outputs.map(|output| (output.load, output.ratings.as_ref()));
-        for (load, ratings) in outputs.chain([single]) {
+        let outputs = outputs.map(|output| (output.load, output.source, output.ratings.as_ref()));
+        for (load, source, ratings) in outputs.chain([single]) {
+            // @relation(INS-022, scope=line)
+            if source.is_some() && self != Class::SourceMeasureUnit {
+                return Err("only a simulated SourceMeasureUnit can have a \"source\"".into());
+            }
+            if source.is_some() && load.is_none_or(|load| load.0 <= 0.0) {
+                return Err(
+                    "a \"source\" needs a \"load\" of more than 0 Ohm, which is its \
+                     internal resistance"
+                        .into(),
+                );
+            }
             let is_generator = self == Class::FunctionGenerator;
             if is_generator && load.is_some() {
                 return Err(
@@ -490,13 +535,14 @@ impl Class {
                 );
             }
             let Some(ratings) = ratings else { continue };
-            let (wrong, class) = match is_generator {
-                true => (ratings.only_for_supplies(), self),
-                false => (ratings.only_for_generators(), self),
+            let wrong = match self {
+                Class::FunctionGenerator => ratings.only_for_supplies(),
+                Class::SourceMeasureUnit => ratings.only_for_generators(),
+                _ => ratings.only_for_generators().or(ratings.only_for_units()),
             };
             if let Some(wrong) = wrong {
                 return Err(format!(
-                    "a simulated {class} has no \"{wrong}\" in \"ratings\""
+                    "a simulated {self} has no \"{wrong}\" in \"ratings\""
                 ));
             }
         }
@@ -543,9 +589,21 @@ pub struct StatedLimits {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Volt")]
     pub voltage: Option<Volt>,
+    /// Limit for negative voltages of a source measure unit, without the sign:
+    /// 5 V allows down to -5 V. If not stated, no negative voltage is allowed.
+    // @relation(SAF-025, scope=line)
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub negative_voltage: Option<Volt>,
+    /// For a source measure unit, it applies to both directions.
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Ampere")]
     pub current: Option<Ampere>,
+    /// Limit for the current that flows into `+` of a source measure unit, instead
+    /// of `current`.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ampere")]
+    pub current_in: Option<Ampere>,
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Watt")]
     pub power: Option<Watt>,
@@ -558,12 +616,15 @@ impl StatedLimits {
     fn of(self, class: Class) -> Limits {
         let default = match class {
             Class::FunctionGenerator => DEFAULT_SIGNAL_LIMIT,
-            Class::PowerSupply | Class::Oscilloscope => DEFAULT_VOLTAGE_LIMIT,
+            _ => DEFAULT_VOLTAGE_LIMIT,
         };
         Limits {
             voltage: self.voltage.unwrap_or(default),
+            negative_voltage: self.negative_voltage,
             current: self.current,
+            current_in: self.current_in.or(self.current),
             power: self.power,
+            absorbs: class.is_a(Class::SourceMeasureUnit),
         }
     }
 }
@@ -572,8 +633,15 @@ impl StatedLimits {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Limits {
     pub voltage: Volt,
+    /// Without the sign. `None`: no negative voltage is allowed.
+    pub negative_voltage: Option<Volt>,
+    /// Out of `+`.
     pub current: Option<Ampere>,
+    /// Into `+`.
+    pub current_in: Option<Ampere>,
     pub power: Option<Watt>,
+    /// Whether the output may absorb power.
+    pub absorbs: bool,
 }
 
 impl Default for Limits {
@@ -589,6 +657,11 @@ pub struct Simulation {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Ohm")]
     pub load: Option<Ohm>,
+    /// Only for a source measure unit: voltage of a source behind the `load`, such
+    /// as a battery with this internal resistance.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub source: Option<Volt>,
     /// Ratings of the instrument. It accepts every value if not stated.
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SimulatedRatings")]
@@ -632,6 +705,15 @@ pub struct SimulatedFunction {
     )]
     #[schemars(with = "Ohm")]
     pub load: Option<Ohm>,
+    /// Only for a source measure unit: voltage of a source behind the `load`, such
+    /// as a battery with this internal resistance.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Volt")]
+    pub source: Option<Volt>,
     /// Ratings of the output. It accepts every value if not stated.
     #[serde(
         default,
@@ -659,6 +741,11 @@ pub struct SimulatedOutput {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Ohm")]
     pub load: Option<Ohm>,
+    /// Only for a source measure unit: voltage of a source behind the `load`, such
+    /// as a battery with this internal resistance.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub source: Option<Volt>,
     /// Ratings of the output. It accepts every value if not stated.
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SimulatedRatings")]
@@ -678,6 +765,17 @@ pub struct SimulatedRatings {
     #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Watt")]
     pub power: Option<Watt>,
+    /// Of a source measure unit: highest negative voltage without the sign, highest
+    /// current into `+` and highest power that it can absorb.
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Volt")]
+    pub negative_voltage: Option<Volt>,
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Ampere")]
+    pub current_in: Option<Ampere>,
+    #[serde(deserialize_with = "stated", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Watt")]
+    pub power_in: Option<Watt>,
     /// The only voltages that the output can have, instead of `voltage`. If it
     /// has several fixed ones, the highest one is selected, but the instrument
     /// does not say which.
@@ -713,11 +811,25 @@ impl SimulatedRatings {
         [
             (self.current.is_some(), "current"),
             (self.power.is_some(), "power"),
+            (self.negative_voltage.is_some(), "negative_voltage"),
+            (self.current_in.is_some(), "current_in"),
+            (self.power_in.is_some(), "power_in"),
             (!self.voltages.is_empty(), "voltages"),
             (self.fixed_voltage, "fixed_voltage"),
             (self.fixed_current, "fixed_current"),
             (self.not_measured, "not_measured"),
             (self.without_thresholds, "without_thresholds"),
+        ]
+        .into_iter()
+        .find_map(|(stated, name)| stated.then_some(name))
+    }
+
+    /// Something stated that only a source measure unit has.
+    fn only_for_units(&self) -> Option<&'static str> {
+        [
+            (self.negative_voltage.is_some(), "negative_voltage"),
+            (self.current_in.is_some(), "current_in"),
+            (self.power_in.is_some(), "power_in"),
         ]
         .into_iter()
         .find_map(|(stated, name)| stated.then_some(name))
@@ -1305,6 +1417,56 @@ mod tests {
         ] {
             let error = setup(combo, nets).unwrap_err();
             assert!(error.contains(reason), "{combo}, {nets}: {error}");
+        }
+    }
+
+    /// @relation(INS-022, SAF-025, scope=function)
+    #[test]
+    fn source_measure_unit_has_limits_for_both_signs() {
+        let setup = |class: &str, rest: &str| {
+            read(&format!(
+                "instruments:\n  smu: {{class: {class}, driver: simulated, {rest}}}\n"
+            ))
+        };
+        let smu = |rest: &str| setup("SourceMeasureUnit", rest);
+        let limits = |rest: &str| smu(rest).unwrap().outputs["smu"].limits.clone();
+        let stated = limits("limits: {negative_voltage: 5 V, current: 2 A, current_in: 1 A}");
+        assert_eq!(stated.negative_voltage, Some(Volt(5.0)));
+        assert_eq!(stated.current_in, Some(Ampere(1.0)));
+        let default = limits("limits: {current: 2 A}");
+        assert_eq!(default.negative_voltage, None);
+        assert_eq!(default.current_in, Some(Ampere(2.0)));
+        for limit in ["negative_voltage: 5 V", "current_in: 1 A"] {
+            let error = setup("PowerSupply", &format!("limits: {{{limit}}}")).unwrap_err();
+            assert!(error.contains("only a SourceMeasureUnit"), "{error}");
+        }
+        smu("simulation: {load: 1 Ohm, source: 12 V}").unwrap();
+        for (class, simulation, reason) in [
+            ("SourceMeasureUnit", "source: 12 V", "needs a \"load\""),
+            (
+                "SourceMeasureUnit",
+                "source: 12 V, load: 0 Ohm",
+                "needs a \"load\"",
+            ),
+            (
+                "PowerSupply",
+                "source: 12 V, load: 1 Ohm",
+                "only a simulated",
+            ),
+            ("PowerSupply", "ratings: {power_in: 5 W}", "no \"power_in\""),
+            (
+                "SourceMeasureUnit",
+                "ratings: {frequency: 5 Hz}",
+                "no \"frequency\"",
+            ),
+            (
+                "SourceMeasureUnit",
+                "source: 12 V, outputs: {a: {}}",
+                "belong to \"outputs\"",
+            ),
+        ] {
+            let error = setup(class, &format!("simulation: {{{simulation}}}")).unwrap_err();
+            assert!(error.contains(reason), "{simulation}: {error}");
         }
     }
 
