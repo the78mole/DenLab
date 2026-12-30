@@ -819,6 +819,13 @@ impl Output {
         Some(stopped.message.clone())
     }
 
+    /// Whether DenLab has switched off the output, but has not seen since then that
+    /// it is off.
+    fn waits_for_off(&self) -> bool {
+        let stopped = self.stopped.lock().unwrap();
+        stopped.as_ref().is_some_and(|stopped| !stopped.was_off)
+    }
+
     /// Keeps a measurement and its warnings, and says whether it is a new one.
     fn keep(&self, view: &mut InstrumentView, state: &State, others: &[String]) -> bool {
         if view.connection != Connection::Connected {
@@ -2358,8 +2365,9 @@ impl Service {
                 }
                 None => match output.view().state {
                     // It may be on. Once is enough: ending the driver again and
-                    // again would also switch off the other instruments.
-                    None if output.stopped.lock().unwrap().is_some() => Ok(()),
+                    // again would also switch off the other instruments. A reason
+                    // from before, when it was seen to be off, does not count.
+                    None if output.waits_for_off() => Ok(()),
                     None => output.limits.check_unread(true),
                     Some(last) => output.limits.check_unread(last.output_on),
                 },

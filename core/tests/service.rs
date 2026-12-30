@@ -3076,7 +3076,23 @@ fn output_that_was_on_before_does_not_discharge_a_battery() {
     lab.prepare("battery", &on);
     lab.ok(&["status"]);
     wait_until(|| !lab.instrument("battery").output_on);
-    std::fs::remove_file(mock::fault(&lab.state(), "battery")).unwrap();
+
+    // Neither was it after the connection was lost, but it had been seen to be off.
+    let fault = mock::fault(&lab.state(), "battery");
+    std::fs::remove_file(&fault).unwrap();
+    let status = || lab.ok(&["status", "battery"]);
+    wait_until(|| status()["state"]["output_on"] == false);
+    assert_ne!(status()["warnings"], json!([]));
+    std::fs::write(&fault, "lost").unwrap();
+    // Its switch-off function comes first.
+    wait_until(|| {
+        let error = status()["error"].to_string();
+        error.contains("the switch-off function has failed")
+    });
+    lab.prepare("battery", &on);
+    std::fs::write(&fault, "refuse-read").unwrap();
+    lab.within_15_s(|| !lab.instrument("battery").output_on);
+    std::fs::remove_file(&fault).unwrap();
     lab.ok(&["stop"]);
 }
 
