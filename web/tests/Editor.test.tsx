@@ -56,12 +56,58 @@ const TEST: Test = {
   ],
 };
 
+const GENERATOR = {
+  ...INSTRUMENT,
+  name: "gen",
+  class: "FunctionGenerator",
+  limits: { ...INSTRUMENT.limits, volt: 5, load_ohm: null },
+};
+const SCOPE = { ...INSTRUMENT, name: "scope", class: "Oscilloscope", state: null };
+const AMPLIFIER: Test = {
+  name: "Amplifier",
+  steps: [
+    {
+      name: "Gain",
+      duration: "2 s",
+      signals: {
+        in: {
+          type: "waveform",
+          hi: "dut.IN",
+          lo: "dut.GND",
+          events: [
+            { at: "0 s", shape: "sine", frequency: "1 kHz", amplitude: "1 V", output: true },
+          ],
+        },
+      },
+      captures: {
+        shape: {
+          at: "1 s",
+          time_per_div: "200 us",
+          channels: {
+            in: {
+              hi: "dut.IN",
+              lo: "dut.GND",
+              volt_per_div: "1 V",
+              expected: { peak_to_peak: { min: "1.9 V" } },
+            },
+          },
+        },
+      },
+      model: {
+        amp: { type: "amplifier", signal: "in", hi: "dut.OUT", lo: "dut.GND", gain: 4 },
+      },
+    },
+  ],
+};
+
 /** Requests other than those that only read. */
 let sent: [string, any][];
 let queries: string[];
 let problem: string | null;
 let unchecked: string[];
 let simulated: boolean;
+/** Instead of two power supplies. */
+let amplifier: boolean;
 let live: () => void;
 let repeated: ReturnType<typeof setInterval> | undefined;
 
@@ -101,6 +147,7 @@ beforeEach(() => {
   problem = null;
   unchecked = [];
   simulated = true;
+  amplifier = false;
   vi.stubGlobal(
     "WebSocket",
     class {
@@ -118,7 +165,9 @@ beforeEach(() => {
           act(() =>
             this.onmessage!({
               data: JSON.stringify({
-                instruments: ["supply", "second"].map((name) => ({ ...INSTRUMENT, name, simulated })),
+                instruments: amplifier
+                  ? [GENERATOR, SCOPE].map((one) => ({ ...one, simulated }))
+                  : ["supply", "second"].map((name) => ({ ...INSTRUMENT, name, simulated })),
                 recording: null,
               }),
             }),
@@ -154,10 +203,12 @@ beforeEach(() => {
         station: { name: "" },
         adapter: { name: "" },
         dut: { name: "" },
-        connections: { vin: ["supply.+", "dut.VIN"], ground: ["supply.-", "dut.GND"] },
+        connections: amplifier
+          ? { in: ["gen.OUT", "scope.CH1", "dut.IN"], ground: ["gen.GND", "scope.GND", "dut.GND"] }
+          : { vin: ["supply.+", "dut.VIN"], ground: ["supply.-", "dut.GND"] },
       },
       tests: ["board"],
-      "tests/board": { name: "board", version: "1", test: TEST, problem: null },
+      "tests/board": { name: "board", version: "1", test: amplifier ? AMPLIFIER : TEST, problem: null },
       recordings: {
         running: null,
         recordings: [
@@ -489,4 +540,50 @@ test("real instruments need a consent for every run", async () => {
   await click("Run on real instruments");
   expect(started()).toBe(true);
   expect(queries.at(-1)).toBe("?real=true");
+});
+
+/** @relation(TST-031, TST-034, TST-041, INS-031, scope=function) */
+test("a waveform is changed on the timeline, and its captures are kept", async () => {
+  amplifier = true;
+  await open();
+  await click("Next event");
+  expect(screen.getByLabelText<HTMLInputElement>("Time").value).toBe("1 s");
+  expect(screen.getByText(/in, 200 us per division, starts at once/)).toBeTruthy();
+  const generator = () => within(screen.getByRole("article", { name: "gen" }));
+  await act(async () => fireEvent.click(generator().getByRole("button", { name: "Details" })));
+  // The editor could not add the amplifier again.
+  const model = screen.getByLabelText<HTMLInputElement>("This step has a model, for all signals");
+  expect([model.checked, model.disabled]).toEqual([true, true]);
+  expect(screen.getByText(/amplifier from dut.OUT to dut.GND, 4 times the signal in/)).toBeTruthy();
+  const signal = within(screen.getByRole("form", { name: "Signal" }));
+  await act(async () => {
+    fireEvent.change(signal.getByLabelText("Shape"), { target: { value: "square" } });
+    fireEvent.change(signal.getByLabelText(/^Offset/), { target: { value: "-500 mV" } });
+  });
+  await act(async () => fireEvent.submit(screen.getByRole("form", { name: "Signal" })));
+  const test = await saved();
+  expect(test.steps[0]!.signals["in"]!.events).toEqual([
+    AMPLIFIER.steps[0]!.signals["in"]!.events[0],
+    { at: "1 s", shape: "square", offset: "-0.5 V" },
+  ]);
+  expect(test.steps[0]!.captures).toEqual(AMPLIFIER.steps[0]!.captures);
+  // Nothing has reached the instrument.
+  expect(sent.filter(([name]) => !/^(POST test\/check|PUT)/.test(name))).toEqual([]);
+
+  const scope = within(screen.getByRole("article", { name: "scope" }));
+  await act(async () => fireEvent.click(scope.getByRole("button", { name: "Details" })));
+  expect(screen.getByText(/at least 1.9 V/)).toBeTruthy();
+  await click("Delete capture shape");
+  expect((await saved()).steps[0]!.captures).toBeUndefined();
+  await act(async () => fireEvent.click(generator().getByRole("button", { name: "Details" })));
+  await click("Delete amplifier amp");
+  expect((await saved()).steps[0]!.model).toEqual({});
+});
+
+/** @relation(TST-006, scope=function) */
+test("a real oscilloscope needs a consent too", async () => {
+  [amplifier, simulated] = [true, false];
+  await open();
+  await click("Run");
+  expect(screen.getByRole("alert").textContent).toContain("gen, scope");
 });

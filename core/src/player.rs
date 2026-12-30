@@ -19,7 +19,7 @@ use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
 use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test, Wait};
-use crate::units::{Ampere, Second, Volt};
+use crate::units::{Ampere, Hertz, Second, Volt};
 
 /// Time between two set values of a ramp and between two looks at the
 /// instruments.
@@ -65,6 +65,13 @@ pub enum Mode {
 pub enum Quantity {
     Voltage,
     Current,
+    /// The others are those of a capture.
+    Minimum,
+    Maximum,
+    PeakToPeak,
+    Mean,
+    Rms,
+    Frequency,
 }
 
 /// An expected value and what was measured. Values in volts and amperes, times
@@ -76,6 +83,10 @@ pub struct Check {
     #[serde(default)]
     pub step_name: String,
     pub mode: Mode,
+    /// Name of the capture of an oscilloscope. `signal` is its channel then,
+    /// `from` its beginning and `to` its end at the latest.
+    #[serde(default)]
+    pub capture: Option<String>,
     pub signal: String,
     pub instrument: String,
     pub quantity: Quantity,
@@ -86,17 +97,32 @@ pub struct Check {
     /// `null` without a measurement.
     pub lowest: Option<f64>,
     pub highest: Option<f64>,
-    /// Number of measurements between `from` and `to`.
+    /// Number of measurements between `from` and `to`, or of samples.
     pub measurements: usize,
+    /// Why there is no value, if that is known.
+    #[serde(default)]
+    pub problem: Option<String>,
     pub verdict: Verdict,
 }
 
 impl Quantity {
     fn show(self, value: f64) -> String {
         match self {
-            Self::Voltage => Volt(value).to_string(),
             Self::Current => Ampere(value).to_string(),
+            Self::Frequency => Hertz(value).to_string(),
+            _ => Volt(value).to_string(),
         }
+    }
+
+    /// Whether a measured value is within the limits. One that is not a number is
+    /// not. A source measure unit can have a negative voltage or current, which
+    /// must not pass as a low one. The limits for these are never negative.
+    fn within(self, value: f64, min: Option<f64>, max: Option<f64>) -> bool {
+        let highest = match self {
+            Self::Voltage | Self::Current => value.abs(),
+            _ => value,
+        };
+        min.is_none_or(|min| value >= min) && max.is_none_or(|max| highest <= max)
     }
 
     /// Limits in words.
@@ -108,13 +134,6 @@ impl Quantity {
             (None, None) => "nothing".into(),
         }
     }
-}
-
-/// Whether a measured value is within the limits. One that is not a number is
-/// not. A source measure unit can have a negative voltage or current, which must
-/// not pass as a low one. The limits themselves are never negative.
-fn within(value: f64, min: Option<f64>, max: Option<f64>) -> bool {
-    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value.abs() <= max)
 }
 
 /// A point at which a step has waited for a measured value. Values in volts and
@@ -203,12 +222,13 @@ impl WaitResult {
         let value = match self.quantity {
             Quantity::Voltage => state.volt,
             Quantity::Current => state.ampere,
+            _ => None,
         };
         let value = value.filter(|value| value.is_finite());
         let value = value
             .ok_or_else(|| format!("{} does not measure the {}", self.instrument, self.quantity))?;
         self.last = Some(value);
-        if !within(value, self.min, self.max) {
+        if !self.quantity.within(value, self.min, self.max) {
             *since = None;
             return Ok(false);
         }
@@ -239,11 +259,22 @@ impl Check {
                     false => format!("{lowest} to {highest}"),
                 }
             }
-            _ => "nothing".into(),
+            _ => match &self.problem {
+                Some(problem) => format!("nothing ({problem})"),
+                None => "nothing".into(),
+            },
         }
     }
 
-    fn evaluated(mut self, values: impl Iterator<Item = f64>) -> Self {
+    /// The signal, or the channel of the capture.
+    pub fn place(&self) -> String {
+        match &self.capture {
+            Some(capture) => format!("{} in the capture {capture}", self.signal),
+            None => self.signal.clone(),
+        }
+    }
+
+    pub(crate) fn evaluated(mut self, values: impl Iterator<Item = f64>) -> Self {
         let check = &mut self;
         // A value that is not a number is not good.
         let mut good = true;
@@ -251,7 +282,7 @@ impl Check {
             check.measurements += 1;
             check.lowest = Some(check.lowest.map_or(value, |lowest| lowest.min(value)));
             check.highest = Some(check.highest.map_or(value, |highest| highest.max(value)));
-            good &= within(value, check.min, check.max);
+            good &= check.quantity.within(value, check.min, check.max);
         }
         check.verdict = match check.mode {
             Mode::DryRun => Verdict::NotEvaluated,
@@ -389,6 +420,12 @@ impl fmt::Display for Quantity {
         f.write_str(match self {
             Self::Voltage => "voltage",
             Self::Current => "current",
+            Self::Minimum => "minimum",
+            Self::Maximum => "maximum",
+            Self::PeakToPeak => "peak-to-peak value",
+            Self::Mean => "mean value",
+            Self::Rms => "RMS value",
+            Self::Frequency => "frequency",
         })
     }
 }
@@ -438,7 +475,9 @@ struct Current {
     run: watch::Sender<TestRun>,
     /// Why the test must end.
     abort: watch::Sender<Option<String>>,
+    /// With outputs.
     instruments: Vec<String>,
+    oscilloscopes: Vec<String>,
 }
 
 impl Player {
@@ -451,7 +490,9 @@ impl Player {
     pub fn uses(&self, instrument: &str) -> bool {
         self.0.lock().unwrap().as_ref().is_some_and(|current| {
             current.run.borrow().progress == Progress::Running
-                && current.instruments.iter().any(|name| name == instrument)
+                && (current.instruments.iter())
+                    .chain(&current.oscilloscopes)
+                    .any(|name| name == instrument)
         })
     }
 
@@ -616,6 +657,7 @@ fn checks(
             step: number,
             step_name: step.name.clone(),
             mode: mode(instrument),
+            capture: None,
             signal: expected.signal.clone(),
             instrument: instrument.to_string(),
             quantity,
@@ -626,6 +668,7 @@ fn checks(
             lowest: None,
             highest: None,
             measurements: 0,
+            problem: None,
             verdict: Verdict::NotEvaluated,
         };
         if let Some(Range { min, max }) = &expected.voltage {
@@ -641,14 +684,19 @@ fn checks(
     checks
 }
 
-/// Whether an output gets more power at this time than before. A test need not
-/// state a value that DenLab cannot set. It stays the same then.
+/// Whether an output gets more power at this time than before, or a waveform more
+/// peak voltage. A test need not state a value that DenLab cannot set. It stays
+/// the same then.
 fn rises(old: &Settings, new: &Settings) -> bool {
-    let watt = |settings: &Settings| match settings.output_on {
+    let level = |settings: &Settings| match settings.output_on {
+        true if settings.signal.is_some() => {
+            let extreme = settings.signal.and_then(|signal| signal.extreme());
+            extreme.unwrap_or_default().abs()
+        }
         true => settings.volt.unwrap_or(1.0) * settings.ampere.unwrap_or(1.0),
         false => 0.0,
     };
-    watt(new) > watt(old)
+    level(new) > level(old)
 }
 
 /// Says which set value of a test an instrument cannot reach.
@@ -784,13 +832,22 @@ impl Service {
             Test::times(&used).into_iter().find_map(|at| {
                 let on = signals.iter().filter_map(|(output, signal)| {
                     let settings = signal.settings(at.0);
-                    settings
-                        .output_on
-                        .then_some((*output, settings.volt, settings.ampere))
+                    settings.output_on.then_some((*output, settings))
                 });
                 let reason = self.check_together(instrument, &Vec::from_iter(on)).err()?;
                 Some(format!("step \"{}\": at {at}: {reason}", step.name))
             })
+        })
+    }
+
+    /// Says which signal of a test a function generator cannot generate.
+    ///
+    /// @relation(INS-019, INS-031, scope=function)
+    fn not_generated(&self, test: &Test, name: &str) -> Option<String> {
+        let mut waveforms = test.waveforms(&self.setup.setup).remove(name)?.into_iter();
+        waveforms.find_map(|(place, signal)| {
+            let reason = self.check_signal(name, &signal).err()?;
+            Some(format!("{place}: {name}: {reason}"))
         })
     }
 
@@ -828,6 +885,7 @@ impl Service {
                     .or_else(|| switched_alone(test, setup, name, &instrument, &ratings))
                     .or_else(|| outside_ratings(name, &places, &ratings))
                     .or_else(|| not_measured(test, setup, name, &ratings))
+                    .or_else(|| self.not_generated(test, name))
             });
             let Some(reasons) = reasons else {
                 unchecked.push(name.to_string());
@@ -861,7 +919,10 @@ impl Service {
                 instruments.push(name.into());
             }
         }
-        if let Some(name) = instruments.iter().find(|name| !self.simulated(name)) {
+        let oscilloscopes = test.oscilloscopes(setup).map_err(rejected)?;
+        let oscilloscopes = Vec::from_iter(oscilloscopes.into_iter().map(String::from));
+        let mut used = instruments.iter().chain(&oscilloscopes);
+        if let Some(name) = used.find(|name| !self.simulated(name)) {
             if !real {
                 return Err(rejected(format!(
                     "{name} is a real instrument, which must be allowed: \"--real\" on the \
@@ -905,6 +966,7 @@ impl Service {
                 run: run.clone(),
                 abort,
                 instruments: instruments.clone(),
+                oscilloscopes: oscilloscopes.clone(),
             });
             (run, receiver)
         };
@@ -921,12 +983,21 @@ impl Service {
                         .or_else(|| not_selected(name, &values[&name[..]], &ratings, selected))
                         .or_else(|| not_measured(&test, setup, name, &ratings))
                         .or_else(|| switched_alone(&test, setup, name, &instrument, &ratings))
+                        .or_else(|| self.not_generated(&test, name))
                 });
                 let problem = problem.or_else(|| self.too_much_together(&test, &instrument));
                 problem.map_or(Ok(()), |problem| Err(rejected(problem)))
             });
             if let Err(error) = possible {
                 // The test has switched nothing.
+                let errors = vec![error.message.clone()];
+                self.player
+                    .finish(&run, &abort, errors, None, self.now_ns());
+                return Err(error);
+            }
+        }
+        for name in &oscilloscopes {
+            if let Err(error) = self.is_ready(name).await {
                 let errors = vec![error.message.clone()];
                 self.player
                     .finish(&run, &abort, errors, None, self.now_ns());
@@ -947,7 +1018,7 @@ impl Service {
                 true => service.instruments_off(&instruments).await,
                 false => service.outputs_off(&instruments).await,
             };
-            let restored = service.simulate_setup(&instruments).await;
+            let restored = service.simulate_setup(&instruments, &oscilloscopes).await;
             let is_off = off.is_ok();
             let errors = [result, off, restored].into_iter().filter_map(Result::err);
             service.player.finish(
@@ -1007,18 +1078,29 @@ impl Service {
         Ok(())
     }
 
-    fn simulated(&self, name: &str) -> bool {
+    pub(crate) fn simulated(&self, name: &str) -> bool {
         self.view_of(name).simulated
     }
 
     /// Simulates again what the setup says, not the model of the last step.
-    async fn simulate_setup(&self, instruments: &[String]) -> Result<(), String> {
+    async fn simulate_setup(
+        self: &Arc<Self>,
+        instruments: &[String],
+        oscilloscopes: &[String],
+    ) -> Result<(), String> {
         let mut errors = Vec::new();
         for name in instruments.iter().filter(|name| self.simulated(name)) {
             let load = &self.setup.setup.outputs[name].load;
             // One that is lost starts again with the setup.
             if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
                 if let Err(error) = self.simulate(name, load.as_ref().map(|l| l.0)).await {
+                    errors.push(format!("{name}: {}", error.message));
+                }
+            }
+        }
+        for name in oscilloscopes.iter().filter(|name| self.simulated(name)) {
+            if self.view_of(name).connection == Connection::Connected && !self.is_stopping() {
+                if let Err(error) = self.simulate_own_inputs(name).await {
                     errors.push(format!("{name}: {}", error.message));
                 }
             }
@@ -1049,7 +1131,7 @@ impl Service {
     }
 
     async fn play(
-        &self,
+        self: &Arc<Self>,
         test: &Test,
         run: &watch::Sender<TestRun>,
         abort: &Abort,
@@ -1081,13 +1163,18 @@ impl Service {
     ///
     /// @relation(TST-013, scope=function)
     async fn play_variants(
-        &self,
+        self: &Arc<Self>,
         step: &Step,
         run: &watch::Sender<TestRun>,
         abort: &Abort,
     ) -> Result<(), String> {
         for signal in step.signals.values() {
             if !self.simulated(signal.instrument(&self.setup.setup)?) {
+                return Ok(());
+            }
+        }
+        for capture in step.captures.values() {
+            if !self.simulated(capture.oscilloscope(&self.setup.setup)?.0) {
                 return Ok(());
             }
         }
@@ -1120,7 +1207,7 @@ impl Service {
     }
 
     async fn play_step(
-        &self,
+        self: &Arc<Self>,
         step: &Step,
         model: Option<&Models>,
         // Not in the answer, because they also count if the step ends with an error.
@@ -1151,12 +1238,7 @@ impl Service {
                     states: Vec::new(),
                 },
             );
-            let nothing = Settings {
-                volt: None,
-                ampere: None,
-                output_on: false,
-            };
-            signals.insert(name, (signal, nothing));
+            signals.insert(name, (signal, Settings::default()));
         }
         // Outputs that only switch together change together.
         // @relation(SAF-017, scope=line)
@@ -1174,6 +1256,7 @@ impl Service {
             .values()
             .flat_map(|signal| signal.events.iter().map(|event| event.at.0))
             .chain(step.wait_until.iter().map(|wait| wait.at.0))
+            .chain(step.captures.values().map(|capture| capture.at.0))
             .collect();
         events.sort_by(f64::total_cmp);
         events.dedup();
@@ -1198,6 +1281,7 @@ impl Service {
                 .filter(|expected| expected.signal == signal)
                 .any(|expected| timeline.is_in(expected, state))
         };
+        let mut captures = Vec::new();
         let mut look = 0.0;
         loop {
             // Events all take place, in their order and with their values, even
@@ -1289,7 +1373,18 @@ impl Service {
                     break;
                 }
             }
+            for (name, capture) in &step.captures {
+                if event == Some(capture.at.0) {
+                    captures.push(
+                        self.begin_capture(step, number, name, capture, model)
+                            .await?,
+                    );
+                }
+            }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
+        }
+        for capture in &mut captures {
+            capture.end();
         }
         let outputs = groups.values().flatten();
         let outputs: Vec<_> = outputs
@@ -1306,6 +1401,11 @@ impl Service {
                 let is_bad = check.measurements > 0 && check.verdict == Verdict::Failed;
                 check.to <= *at || is_bad
             });
+            // The step has not left them the time that they need.
+            captures.retain(|capture| !capture.is_late());
+        }
+        for capture in captures {
+            checks.extend(capture.checks(abort).await?);
         }
         Ok(Played {
             checks,
@@ -1453,6 +1553,13 @@ impl Service {
             if rises(settings, &new) != rising {
                 continue;
             }
+            if let Some(waveform) = new.signal.filter(|_| settings.signal != new.signal) {
+                let wanted = test_file::generate(&waveform);
+                let set = self.generate_for_test(name, &wanted);
+                set.await
+                    .map_err(|e| format!("at {time:.3} s: {name}: {}", e.message))?;
+                settings.signal = new.signal;
+            }
             let changed = |old: Option<f64>, new: Option<f64>| new.filter(|_| old != new);
             let volt = changed(settings.volt, new.volt);
             let ampere = changed(settings.ampere, new.ampere);
@@ -1545,6 +1652,7 @@ mod tests {
             step: 1,
             step_name: "One".into(),
             mode,
+            capture: None,
             signal: "a".into(),
             instrument: "b".into(),
             quantity: Quantity::Voltage,
@@ -1555,6 +1663,7 @@ mod tests {
             lowest: None,
             highest: None,
             measurements: 0,
+            problem: None,
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
@@ -1580,6 +1689,7 @@ mod tests {
     #[test]
     fn output_with_a_fixed_value_rises_too() {
         let at = |volt, ampere, output_on| Settings {
+            signal: None,
             volt,
             ampere,
             output_on,

@@ -88,6 +88,7 @@ pub struct Values {
 
 const NO_LOWEST_VOLTAGE: &str = "the driver does not set the protection for the lowest voltage";
 const NO_SET_CURRENT: &str = "the driver cannot hold a set current";
+const NOT_SIMULATED: &str = "the instrument is not simulated";
 const NO_NEGATIVE_PROTECTION: &str =
     "the driver does not set the protections for negative voltages and the current into +";
 
@@ -166,7 +167,7 @@ pub trait PowerSupply: Sized + Send + 'static {
     fn release(&mut self) -> Outcome<()>;
     /// Resistance at the output from now on, only for simulated instruments.
     fn simulate(&mut self, _load_ohm: Option<f64>) -> Outcome<()> {
-        Err(Failure::Refused("the instrument is not simulated".into()))
+        Err(Failure::Refused(NOT_SIMULATED.into()))
     }
 }
 
@@ -271,7 +272,7 @@ pub trait PowerSupplies: Sized + Send + 'static {
     fn release(&mut self) -> Outcome<()>;
     /// Resistance at an output from now on, only for simulated instruments.
     fn simulate(&mut self, _output: &str, _load_ohm: Option<f64>) -> Outcome<()> {
-        Err(Failure::Refused("the instrument is not simulated".into()))
+        Err(Failure::Refused(NOT_SIMULATED.into()))
     }
 }
 
@@ -361,6 +362,10 @@ pub trait Oscilloscope: Sized + Send + 'static {
     fn read(&mut self) -> Outcome<()>;
     /// Refuses settings that the instrument does not have.
     fn capture(&mut self, settings: &pb::Capture) -> Outcome<pb::Waveforms>;
+    /// What a simulated instrument sees from now on.
+    fn simulate(&mut self, _inputs: &pb::SimulatedInputs) -> Outcome<()> {
+        Err(Failure::Refused(NOT_SIMULATED.into()))
+    }
 }
 
 /// Driver for an instrument with several functions, such as a power supply and
@@ -385,6 +390,10 @@ pub trait Combined: PowerSupplies {
     /// An error ends the capture, also if switching off had to abort it.
     fn captured(&mut self) -> Outcome<Option<pb::Waveforms>> {
         Ok(None)
+    }
+    /// What a simulated oscilloscope sees from now on.
+    fn simulate_inputs(&mut self, _inputs: &pb::SimulatedInputs) -> Outcome<()> {
+        Err(Failure::Refused(NOT_SIMULATED.into()))
     }
 }
 
@@ -502,6 +511,13 @@ impl<T: Combined> Device for Functions<T> {
                 let device = &mut self.0 .0;
                 device.start_capture(&settings).map(|()| None)
             }
+            Request::Simulate(pb::Simulate {
+                inputs: Some(inputs),
+                ..
+            }) => {
+                self.0 .0.simulate_inputs(&inputs)?;
+                self.0.carry_out(Request::Read(pb::Read {}))
+            }
             request => self.0.carry_out(request),
         }
     }
@@ -537,6 +553,10 @@ impl<T: Oscilloscope> Device for Scope<T> {
                 let waveforms = self.0.capture(&settings)?;
                 return Ok(Some(Answer::Waveforms(waveforms)));
             }
+            Request::Simulate(pb::Simulate {
+                inputs: Some(inputs),
+                ..
+            }) => self.0.simulate(&inputs)?,
             Request::Stop(_) => {}
             _ => return Err(Failure::Refused("an oscilloscope cannot do that".into())),
         }

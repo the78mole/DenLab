@@ -55,11 +55,45 @@ fn show(value: f64, unit: &str) -> String {
     format!("{} {prefix}{unit}", (value / factor * 1e6).round() / 1e6)
 }
 
+/// Like `parse`, for a value that can be negative.
+fn parse_signed(text: &str, unit: &str, example: &str) -> Result<f64, String> {
+    match text.trim().strip_prefix('-') {
+        Some(value) => Ok(-parse(value, unit, example)?),
+        None => parse(text, unit, example),
+    }
+}
+
+/// Like `parse`, also in nanoseconds.
+fn parse_short(text: &str, unit: &str, example: &str) -> Result<f64, String> {
+    match text.trim().strip_suffix("ns") {
+        // Exact, like the other prefixes: 200 ns is 2e-7 s.
+        Some(number) => Ok(parse(&format!("{number} s"), unit, example)? / 1e9),
+        None => parse(text, unit, example),
+    }
+}
+
+/// With a prefix, because rounding to 1e-6 s would change a short time.
+fn show_short(value: f64, unit: &str) -> String {
+    let (factor, prefix) = match value.abs() {
+        value if value >= 1.0 || value == 0.0 => (1.0, ""),
+        value if value >= 1e-3 => (1e3, "m"),
+        value if value >= 1e-6 => (1e6, "u"),
+        _ => (1e9, "n"),
+    };
+    format!("{} {prefix}{unit}", (value * factor * 1e6).round() / 1e6)
+}
+
 macro_rules! unit {
     ($(#[$doc:meta])* $name:ident, $unit:literal, $example:literal) => {
         unit!($(#[$doc])* $name, $unit, $example, "µμumk");
     };
     ($(#[$doc:meta])* $name:ident, $unit:literal, $example:literal, $prefixes:literal) => {
+        unit!($(#[$doc])* $name, $unit, $example, $prefixes, r"\+?", parse, show);
+    };
+    (
+        $(#[$doc:meta])* $name:ident, $unit:literal, $example:literal, $prefixes:literal,
+        $sign:literal, $parse:ident, $show:ident
+    ) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
         pub struct $name(pub f64);
@@ -67,13 +101,13 @@ macro_rules! unit {
         impl FromStr for $name {
             type Err = String;
             fn from_str(text: &str) -> Result<Self, String> {
-                parse(text, $unit, $example).map(Self)
+                $parse(text, $unit, $example).map(Self)
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str(&show(self.0, $unit))
+                f.write_str(&$show(self.0, $unit))
             }
         }
 
@@ -116,7 +150,7 @@ macro_rules! unit {
                 schemars::json_schema!({
                     "type": "string",
                     "description": concat!("Value with the unit ", $unit, ", such as \"", $example, "\""),
-                    "pattern": concat!(r"^\s*\+?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*[", $prefixes, "]?", $unit, r"\s*$"),
+                    "pattern": concat!(r"^\s*", $sign, r"([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?\s*[", $prefixes, "]?", $unit, r"\s*$"),
                 })
             }
         }
@@ -124,6 +158,16 @@ macro_rules! unit {
 }
 
 unit!(Volt, "V", "12 V");
+unit!(
+    /// A voltage that can be negative.
+    SignedVolt,
+    "V",
+    "-500 mV",
+    "µμumk",
+    "[+-]?",
+    parse_signed,
+    show
+);
 unit!(Ampere, "A", "500 mA");
 unit!(Watt, "W", "5 W");
 unit!(Ohm, "Ohm", "10 Ohm");
@@ -133,6 +177,16 @@ unit!(
     Second,
     "s",
     "10 s"
+);
+unit!(
+    /// A time that can be much less than a millisecond.
+    ShortTime,
+    "s",
+    "200 us",
+    "nµμumk",
+    r"\+?",
+    parse_short,
+    show_short
 );
 
 #[cfg(test)]
@@ -164,5 +218,23 @@ mod tests {
         assert_eq!(Ampere(5.0).to_string(), "5 A");
         assert_eq!(Hertz(999.5).to_string(), "999.5 Hz");
         assert_eq!(Hertz(25e6).to_string(), "25 MHz");
+    }
+
+    #[test]
+    fn short_and_signed_values_keep_their_value() {
+        for (text, value) in [
+            ("200 ns", 2e-7),
+            ("1.5 us", 1.5e-6),
+            ("20 ms", 0.02),
+            ("2 s", 2.0),
+        ] {
+            let time: ShortTime = text.parse().unwrap();
+            assert_eq!((time.0, time.to_string().as_str()), (value, text));
+        }
+        assert_eq!(ShortTime(0.0).to_string(), "0 s");
+        assert!("-1 ns".parse::<ShortTime>().is_err() && "5 n".parse::<ShortTime>().is_err());
+        assert_eq!("-500 mV".parse(), Ok(SignedVolt(-0.5)));
+        assert_eq!(SignedVolt(-0.5).to_string(), "-0.5 V");
+        assert!("--1 V".parse::<SignedVolt>().is_err() && "-5".parse::<SignedVolt>().is_err());
     }
 }

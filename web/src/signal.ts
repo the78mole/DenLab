@@ -60,6 +60,12 @@ export const SignalDraftsContext = createContext<
   [SignalDrafts, Dispatch<SetStateAction<SignalDrafts>>]
 >([{}, () => {}]);
 
+/** What sets a signal, see `CommandContext`. */
+export const GenerateContext =
+  createContext<(...args: Parameters<typeof generate>) => Promise<Pick<Instrument, "state">>>(
+    generate,
+  );
+
 /** Reads a file with one number between -1 and 1 per line, or says what is wrong. */
 export function parseSamples(text: string): number[] | string {
   const words = text.split(/[\s,;]+/).filter(Boolean);
@@ -88,6 +94,7 @@ function parsePeriods(text: string): number | null | undefined {
 export function useGenerator(instrument: Instrument) {
   const { name, state, ratings } = instrument;
   const [drafts, setDrafts] = useContext(SignalDraftsContext);
+  const toInstrument = useContext(GenerateContext);
   const draft = drafts[name] ?? NOTHING;
   const change = (update: (now: Draft) => Partial<Draft>) =>
     setDrafts((all) => {
@@ -134,7 +141,7 @@ export function useGenerator(instrument: Instrument) {
     event.preventDefault();
     if (output.busy || !entered || !state || !next) return;
     void output.runAlone(async () => {
-      const answer = await generate(name, next);
+      const answer = await toInstrument(name, next);
       // Keeps what was entered in the meantime.
       change((now) => ({
         shape: now.shape === draft.shape ? null : now.shape,

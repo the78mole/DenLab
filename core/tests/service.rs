@@ -3768,3 +3768,221 @@ fn load_in_the_setup_needs_the_impedance_of_the_output() {
     let error = view["error"].as_str().unwrap();
     assert!(error.contains("does not state the impedance"), "{error}");
 }
+
+/// @relation(TST-001, TST-011, TST-013, TST-014, TST-041, INS-030, scope=function)
+#[test]
+fn test_captures_what_an_amplifier_does_with_a_signal() {
+    // Generator and oscilloscope once as own instruments, once in one case.
+    let own = "instruments:\n  gen: {class: FunctionGenerator, driver: simulated, limits: {voltage: 5 V}}\n  \
+        scope: {class: Oscilloscope, driver: simulated}\n\
+        connections:\n  in: [gen.OUT, scope.CH2, dut.IN]\n  out: [scope.CH1, dut.OUT]\n  \
+        ground: [gen.GND, scope.GND, dut.GND]\n";
+    let combined = "instruments:\n  combo:\n    driver: simulated\n    \
+        functions:\n      gen: {class: FunctionGenerator, limits: {voltage: 5 V}}\n      \
+        scope: {class: Oscilloscope}\n\
+        connections:\n  in: [combo.gen.OUT, combo.scope.CH2, dut.IN]\n  \
+        out: [combo.scope.CH1, dut.OUT]\n  \
+        ground: [combo.gen.GND, combo.scope.GND, dut.GND]\n";
+    for (setup, scope) in [(own, "scope"), (combined, "combo.scope")] {
+        let lab = Lab::new(setup);
+        let file = lab.directory.path().join("test.yaml");
+        let file = file.to_str().unwrap();
+        let model = |gain: &str| {
+            format!(
+                "{{amp: {{type: amplifier, signal: in, hi: dut.OUT, lo: dut.GND, gain: {gain}}}}}"
+            )
+        };
+        let write = |scale: &str, level: &str, more: &str| {
+            let text = format!(
+                "name: Amplifier\nsteps:\n- name: Gain\n  duration: 1 s\n  signals:\n    \
+                 in: {{type: waveform, hi: dut.IN, lo: dut.GND, events: [\
+                 {{at: 0 s, shape: sine, frequency: 2 kHz, amplitude: 1 V, offset: -500 mV, \
+                 output: true}}, {{at: 500 ms, offset: 0 V}}]}}\n  \
+                 captures:\n    shape:\n      at: 100 ms\n      time_per_div: 200 us\n      \
+                 trigger: {{channel: in, level: {level}, edge: falling, timeout: 300 ms}}\n      \
+                 channels:\n        \
+                 in: {{hi: dut.IN, lo: dut.GND, volt_per_div: 500 mV, \
+                 expected: {{minimum: {{min: -1.51 V, max: -1.49 V}}}}}}\n        \
+                 out: {{hi: dut.OUT, lo: dut.GND, volt_per_div: {scale}, \
+                 expected: {{maximum: {{min: 2.9 V, max: 3.1 V}}, mean: {{min: 900 mV, max: 1.1 V}}, \
+                 frequency: {{min: 1.9 kHz, max: 2.1 kHz}}}}}}\n  {more}\n"
+            );
+            std::fs::write(file, text).unwrap();
+        };
+        let run = |code: i32| -> Value {
+            let output = lab.run(&["--json", "test", "run", file]);
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let good = format!("model: {}", model("-2"));
+
+        let dead = format!("variants: {{dead: {{must: fail, model: {}}}}}", model("0"));
+        write("1 V", "0 V", &format!("{good}\n  {dead}"));
+        let passed = run(0);
+        assert_eq!(passed["verdict"], "passed", "{passed}");
+        let check = &passed["checks"][0];
+        assert_eq!(
+            (&check["capture"], &check["signal"], &check["quantity"]),
+            (&json!("shape"), &json!("in"), &json!("minimum"))
+        );
+        assert_eq!(
+            (&check["mode"], &check["instrument"]),
+            (&json!("simulation"), &json!(scope))
+        );
+        let dead = &passed["variants"][0]["checks"];
+        assert_eq!(dead[1]["highest"], 0.0, "{dead}");
+        assert_eq!(dead[3]["problem"], "less than one period");
+
+        // The oscilloscope has its own signals again.
+        let own = [
+            "--json",
+            "capture",
+            scope,
+            "--channel",
+            "1",
+            "--time",
+            "500 us",
+        ];
+        let capture = lab.run(&own);
+        let capture: Value = serde_json::from_slice(&capture.stdout).unwrap();
+        let volts = capture["channels"][0]["volt"].as_array().unwrap();
+        assert!(volts.contains(&json!(2.0)), "{capture}");
+
+        // What was not measured never passes, and finds no fault either.
+        let must_fail = format!(
+            "{good}\n  variants: {{x: {{must: fail, model: {}}}}}",
+            model("-2")
+        );
+        for (scale, level, problem) in [
+            ("500 mV", "0 V", "the signal is outside of the screen"),
+            ("1 V", "600 mV", "no trigger within 0.3 s"),
+        ] {
+            write(scale, level, &must_fail);
+            let failed = run(7);
+            let check = &failed["checks"][1];
+            assert_eq!(check["verdict"], "failed", "{failed}");
+            assert_eq!(
+                (&check["measurements"], &check["highest"]),
+                (&json!(0), &Value::Null)
+            );
+            assert!(
+                check["problem"].as_str().unwrap().contains(problem),
+                "{check}"
+            );
+            assert_eq!(failed["variants"][0]["verdict"], "failed", "{failed}");
+        }
+
+        write("1 V", "0 V", "");
+        let dry = run(0);
+        assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
+        assert_eq!(dry["checks"][0]["mode"], "dry_run");
+
+        // Somebody else uses the oscilloscope while the test wants to capture.
+        write("1 V", "0 V", &good);
+        let trigger = ["--trigger", "5 V", "--timeout", "4 s"];
+        let mut other = lab.command(&[&own[..], &trigger].concat());
+        let mut other = other.stdout(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let late = run(7);
+        let problem = &late["checks"][0]["problem"];
+        let problem = problem.as_str().unwrap();
+        assert!(problem.contains("oscilloscope was busy"), "{late}");
+        other.wait().unwrap();
+
+        // During the test, nobody else can use it.
+        write("1 V", "0 V", &good);
+        let generator = scope.replace("scope", "gen");
+        let test = lab.start_test_with(file, [&generator, &generator]);
+        let error = lab.fails(4, &own[1..]);
+        assert!(error.contains("a test is using"), "{error}");
+        assert_eq!(test.wait_with_output().unwrap().status.code(), Some(0));
+    }
+}
+
+/// @relation(TST-041, scope=function)
+#[test]
+fn example_of_the_amplifier_passes() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let lab = Lab::new(&std::fs::read_to_string(examples.join("generator.yaml")).unwrap());
+    let test = examples.join("amplifier-test.yaml");
+    let output = lab.run(&["--json", "test", "run", test.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["checks"][0]["highest"], 1.0, "{run}");
+    // Without the load that the setup states, the voltage is twice as high.
+    assert_eq!(run["variants"][1]["name"], "input not terminated");
+    let volt = run["variants"][1]["checks"][0]["highest"].as_f64().unwrap();
+    assert!((volt - 2.0).abs() < 1e-6, "{volt}");
+}
+
+/// The oscilloscope still waits for its trigger then.
+///
+/// @relation(TST-008, TST-041, scope=function)
+#[test]
+fn test_that_is_stopped_during_a_capture_ends_at_once() {
+    let lab = Lab::new(
+        "instruments:\n  gen: {class: FunctionGenerator, driver: simulated, limits: {voltage: 5 V}}\n  \
+         scope: {class: Oscilloscope, driver: simulated}\n\
+         connections:\n  in: [gen.OUT, scope.CH1, dut.IN]\n  \
+         ground: [gen.GND, scope.GND, dut.GND]\n",
+    );
+    let file = lab.directory.path().join("test.yaml");
+    let text = "name: Test\nsteps:\n- name: One\n  duration: 12 s\n  signals:\n    \
+        in: {type: waveform, hi: dut.IN, lo: dut.GND, events: [\
+        {at: 0 s, shape: sine, frequency: 1 kHz, amplitude: 1 V, output: true}]}\n  \
+        captures: {a: {at: 0 s, time_per_div: 1 ms, \
+        trigger: {channel: in, level: 2 V, timeout: 10 s}, channels: {in: {hi: dut.IN, \
+        lo: dut.GND, volt_per_div: 1 V, expected: {maximum: {min: 900 mV}}}}}}\n  model: {}\n";
+    std::fs::write(&file, text).unwrap();
+    let test = lab.start_test_with(file.to_str().unwrap(), ["gen", "gen"]);
+    std::thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    assert!(lab.run(&["test", "stop"]).status.success());
+    assert_eq!(test.wait_with_output().unwrap().status.code(), Some(5));
+    assert!(started.elapsed() < Duration::from_secs(4), "{started:?}");
+    assert!(!lab.instrument("gen").output_on);
+}
+
+/// @relation(SAF-001, INS-019, INS-029, TST-003, TST-035, scope=function)
+#[test]
+fn test_with_a_signal_above_a_limit_does_not_start() {
+    let setup = format!(
+        "{GENERATORS}connections:\n  in: [gen.OUT, dut.IN]\n  ground: [gen.GND, dut.GND]\n"
+    );
+    let lab = Lab::new(&setup);
+    let file = lab.directory.path().join("test.yaml");
+    let check = |event: &str| {
+        let text = format!(
+            "name: Test\nsteps:\n- name: One\n  duration: 1 s\n  signals:\n    \
+             in: {{type: waveform, hi: dut.IN, lo: dut.GND, events: [\
+             {{at: 0 s, shape: square, frequency: 1 kHz, amplitude: 4 V, output: true}}, \
+             {{at: 500 ms, {event}}}]}}\n"
+        );
+        std::fs::write(&file, text).unwrap();
+        lab.run(&["test", "run", file.to_str().unwrap()])
+    };
+    for (event, code, reason) in [
+        (
+            "offset: -6.1 V",
+            3,
+            "at 0.5 s: the signal reaches -10.1 V, which is above the limit",
+        ),
+        (
+            "frequency: 26 MHz",
+            4,
+            "at 0.5 s: gen: 26 MHz is more than the 25 MHz",
+        ),
+    ] {
+        let output = check(event);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(reason), "{error}");
+        assert!(!lab.instrument("gen").output_on);
+    }
+    let output = check("offset: -6 V");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    // With its load, the generator has to generate twice as much.
+    let signal = lab.instrument("gen").signal.unwrap();
+    assert_eq!((signal.peak_volt, signal.offset_volt), (8.0, -12.0));
+    assert!(!lab.instrument("gen").output_on);
+}
