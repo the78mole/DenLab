@@ -92,10 +92,12 @@ impl Capture {
         Ok(())
     }
 
-    /// How long the driver may wait for the trigger.
+    /// How long the driver may wait for the trigger and for all samples.
     pub(crate) fn waits(&self) -> Duration {
         let seconds = self.trigger.map_or(0.0, |trigger| trigger.timeout_second);
-        Duration::from_secs_f64(seconds)
+        // At most an hour, so that no value is too large for a `Duration`.
+        let samples = (10.0 * self.second_per_div).min(3600.0);
+        Duration::from_secs_f64(seconds + samples)
     }
 }
 

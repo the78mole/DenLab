@@ -93,6 +93,9 @@ const AMPLIFIER: Test = {
           },
         },
       },
+      model: {
+        amp: { type: "amplifier", signal: "in", hi: "dut.OUT", lo: "dut.GND", gain: 4 },
+      },
     },
   ],
 };
@@ -548,6 +551,9 @@ test("a waveform is changed on the timeline, and its captures are kept", async (
   expect(screen.getByText(/in, 200 us per division, starts at once/)).toBeTruthy();
   const generator = () => within(screen.getByRole("article", { name: "gen" }));
   await act(async () => fireEvent.click(generator().getByRole("button", { name: "Details" })));
+  // The editor could not add the amplifier again.
+  const model = screen.getByLabelText<HTMLInputElement>("This step has a model, for all signals");
+  expect([model.checked, model.disabled]).toEqual([true, true]);
   const signal = within(screen.getByRole("form", { name: "Signal" }));
   await act(async () => {
     fireEvent.change(signal.getByLabelText("Shape"), { target: { value: "square" } });

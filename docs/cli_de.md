@@ -731,7 +731,7 @@ Oszilloskop nimmt auf, was der Prüfling daraus macht:
         time_per_div: 500 us
         trigger: {channel: eingang, level: 0 V}
         channels:
-          eingang: {hi: dut.IN, lo: dut.GND, volt_per_div: 200 mV}
+          eingang: {hi: dut.IN, lo: dut.GND, volt_per_div: 500 mV}
           ausgang:
             hi: dut.OUT
             lo: dut.GND
@@ -750,11 +750,15 @@ Oszilloskop nimmt auf, was der Prüfling daraus macht:
   Zeit. DenLab findet das Oszilloskop und seine Eingänge über die `connections`.
   Der Schritt läuft weiter, während das Oszilloskop auf seinen Trigger wartet,
   höchstens `timeout` lang, ohne Angabe 2 s. `edge: falling` löst bei fallender
-  Flanke aus. Der Schritt muss für `timeout` und 10 Skalenteile lang genug sein.
+  Flanke aus. Der Schritt muss für `timeout`, 10 Skalenteile und 0,5 s für die
+  Antwort lang genug sein und darf in dieser Zeit nicht auf einen Messwert warten.
+  Benutzt jemand anderes das Oszilloskop und kann die Aufnahme nicht innerhalb von
+  0,2 s beginnen, fehlen ihre Werte.
 - **Erwartungswerte** eines Kanals sind Bereiche für `minimum`, `maximum`,
   `peak_to_peak` (Spitze-Spitze), `mean` (Mittelwert), `rms` (Effektivwert) und
   `frequency`. Die Frequenz findet DenLab nur, wenn mindestens eine ganze Periode
-  auf dem Bildschirm ist.
+  auf dem Bildschirm ist. Sonst ist die Frequenz wie jeder andere falsche Wert
+  nicht bestanden, sie findet also auch einen toten Ausgang.
 - Gab es keinen Trigger oder lag das Signal außerhalb des Bildschirms, fehlen die
   Werte, und der Schritt ist fehlgeschlagen. Bei einer der `variants` gilt der
   Fehler damit **nicht** als gefunden, denn es wurde nichts gemessen.

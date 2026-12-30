@@ -751,9 +751,21 @@ impl Step {
             let instrument = capture.check(self.duration, setup).map_err(error)?;
             let (start, end) = (capture.at.0, capture.end());
             let mut others = periods.iter().filter(|other| other.0 == instrument);
-            if let Some((.., other)) = others.find(|other| start < other.2 && other.1 < end) {
+            let overlaps = |other: &&(_, f64, f64, _)| {
+                start < other.2 + ANSWERING && other.1 < end + ANSWERING
+            };
+            if let Some((.., other)) = others.find(overlaps) {
                 return Err(error(format!(
                     "{instrument} may still be busy with the capture \"{other}\" then"
+                )));
+            }
+            // The oscilloscope does not wait longer for its trigger meanwhile.
+            let within = |wait: &&Wait| start < wait.at.0 && wait.at.0 < end;
+            if let Some(wait) = self.wait_until.iter().find(within) {
+                return Err(error(format!(
+                    "it can last until {}, but the step waits at {}",
+                    Second(end),
+                    wait.at
                 )));
             }
             periods.push((instrument, start, end, name));
@@ -764,6 +776,9 @@ impl Step {
 
 /// Number of divisions that a capture lasts.
 const DIVISIONS: f64 = 10.0;
+
+/// Time that an oscilloscope has to begin a capture and to answer, in seconds.
+const ANSWERING: f64 = 0.5;
 
 impl Capture {
     /// Returns the oscilloscope.
@@ -787,11 +802,13 @@ impl Capture {
         if self.channels.values().all(|c| c.expected.is_empty()) {
             return Err("nothing is expected of it".into());
         }
-        if self.end() > duration.0 {
+        let end = self.end() + ANSWERING;
+        if end > duration.0 {
             return Err(format!(
-                "with the longest waiting time for the trigger, it lasts until {}, but the step \
-                 ends at {duration}",
-                Second(self.end())
+                "with the longest waiting time for the trigger and {} for the answer, it lasts \
+                 until {}, but the step ends at {duration}",
+                Second(ANSWERING),
+                Second(end)
             ));
         }
         Ok(instrument)
@@ -1717,7 +1734,7 @@ steps:
         }
         for (from, to, expected) in [
             ("channel: x", "channel: z", "\"z\", which is not captured"),
-            ("at: 0 s", "at: 1.5 s", "it lasts until 3.500002 s"),
+            ("at: 0 s", "at: 1.5 s", "it lasts until 4.000002 s"),
             ("200 ns", "0 s", "above 0 s"),
             ("level: -1 V", "level: 0 V, timeout: 11 s", "at most 10 s"),
             ("EVENTS", "{at: 0 s, voltage: 1 V}", "no voltage"),
@@ -1784,10 +1801,19 @@ steps:
         // Another one must not begin before this one is over at the latest.
         let two = |at: &str| {
             let second = format!("    b: {{at: {at}, instrument: other, time_per_div: 1 ms, channels: {{x: CHANNEL}}}}\n  model: {{}}");
-            amplifier(&[one, ("  model: {}", &second)])
+            let long = ("duration: 3 s", "duration: 4 s");
+            amplifier(&[one, ("  model: {}", &second), long])
         };
-        let error = two("2 s").unwrap_err();
+        let error = two("2.4 s").unwrap_err();
         assert!(error.contains("busy with the capture \"a\""), "{error}");
-        two("2.1 s").unwrap();
+        let mut test = two("2.6 s").unwrap();
+        // While the step waits, the time of the trigger goes on.
+        let wait = "[{at: 1 s, signal: in, voltage: {min: 1 V}, timeout: 1 s}]";
+        test.steps[0].wait_until = serde_yaml_ng::from_str(wait).unwrap();
+        let setup = Setup::parse(AMPLIFIER).unwrap();
+        let error = test.steps[0].check_captures(&setup).unwrap_err();
+        assert!(error.contains("but the step waits at 1 s"), "{error}");
+        test.steps[0].wait_until[0].at = Second(2.6);
+        test.steps[0].check_captures(&setup).unwrap();
     }
 }

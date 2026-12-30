@@ -228,3 +228,55 @@ fn limits(expected: &Features) -> Vec<Limits> {
     ];
     limits.into_iter().flatten().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// @relation(TST-041, scope=function)
+    #[tokio::test]
+    async fn capture_after_the_end_of_the_step_is_not_evaluated() {
+        let check = Check {
+            step: 1,
+            step_name: "One".into(),
+            mode: Mode::Real,
+            capture: Some("a".into()),
+            signal: "x".into(),
+            instrument: "scope".into(),
+            quantity: Quantity::Mean,
+            from: 0.0,
+            to: 1.0,
+            min: None,
+            max: Some(1.0),
+            lowest: None,
+            highest: None,
+            measurements: 0,
+            problem: None,
+            verdict: Verdict::NotEvaluated,
+        };
+        let waveforms = Waveforms {
+            instrument: "scope".into(),
+            time: String::new(),
+            sample_interval_second: 1e-3,
+            trigger_sample: None,
+            channels: vec![],
+        };
+        let (finish, finished) = tokio::sync::oneshot::channel();
+        let mut capturing = Capturing {
+            checks: vec![(1, check)],
+            task: Some(tokio::spawn(async {
+                finished.await.unwrap();
+                Ok(waveforms)
+            })),
+            late: false,
+        };
+        capturing.end();
+        assert!(capturing.is_late());
+        finish.send(()).unwrap();
+        let (_abort, aborted) = watch::channel(None);
+        let check = capturing.checks(&aborted).await.unwrap().remove(0);
+        assert_eq!((check.verdict, check.measurements), (Verdict::Failed, 0));
+        let problem = check.problem.unwrap();
+        assert_eq!(problem, "not finished before the end of the step");
+    }
+}

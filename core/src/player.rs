@@ -1083,7 +1083,7 @@ impl Service {
 
     /// Simulates again what the setup says, not the model of the last step.
     async fn simulate_setup(
-        &self,
+        self: &Arc<Self>,
         instruments: &[String],
         oscilloscopes: &[String],
     ) -> Result<(), String> {

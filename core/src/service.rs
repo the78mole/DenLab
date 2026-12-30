@@ -53,6 +53,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Capturing and sending the samples, in addition to the wait for the trigger.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// How much later than wanted a capture of a test may begin.
+const CAPTURE_DELAY: Duration = Duration::from_millis(200);
 /// Time until a lost instrument is tried again.
 const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -2859,7 +2862,8 @@ impl Service {
     }
 
     /// Like `capture`, for the test that uses the oscilloscope. With `inputs`, a
-    /// simulated one sees these signals from now on.
+    /// simulated one sees these signals from now on. What it would capture much
+    /// later is not what the test wants to see, so that is an error.
     ///
     /// @relation(TST-041, scope=function)
     pub(crate) async fn capture_for_test(
@@ -2897,7 +2901,12 @@ impl Service {
     ) -> Result<Waveforms> {
         let Target { instrument, output } = target;
         settings.check().map_err(rejected)?;
-        let _capture = instrument.capturing.lock().await;
+        let _capture = match user {
+            User::Client => instrument.capturing.lock().await,
+            User::Test => timeout(CAPTURE_DELAY, instrument.capturing.lock())
+                .await
+                .map_err(|_| not_carried_out("the oscilloscope was busy"))?,
+        };
         self.may_change(output, user)?;
         if let Some(inputs) = inputs {
             self.simulate_inputs(target, &inputs).await?;
@@ -3439,11 +3448,19 @@ impl Service {
         Ok(())
     }
 
-    /// Gives a simulated oscilloscope its own signals again.
-    pub(crate) async fn simulate_own_inputs(&self, name: &str) -> Result<()> {
-        let target = self.oscilloscope(name)?;
-        let _capture = target.instrument.capturing.lock().await;
-        self.simulate_inputs(target, &[]).await
+    /// Gives a simulated oscilloscope its own signals again. If it still waits for
+    /// a trigger, for example after a test was stopped, that happens afterwards.
+    pub(crate) async fn simulate_own_inputs(self: &Arc<Self>, name: &str) -> Result<()> {
+        let (service, name) = (self.clone(), name.to_string());
+        let simulated = tokio::spawn(async move {
+            let target = service.oscilloscope(&name)?;
+            let _capture = target.instrument.capturing.lock().await;
+            service.simulate_inputs(target, &[]).await
+        });
+        match timeout(ANSWER_TIMEOUT, simulated).await {
+            Ok(simulated) => simulated.map_err(|e| not_carried_out(e.to_string()))?,
+            Err(_) => Ok(()),
+        }
     }
 
     /// An error if an oscilloscope is not connected.

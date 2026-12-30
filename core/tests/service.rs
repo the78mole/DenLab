@@ -3563,7 +3563,7 @@ fn test_captures_what_an_amplifier_does_with_a_signal() {
         assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
         assert_eq!(dry["checks"][0]["mode"], "dry_run");
 
-        // Somebody else uses the oscilloscope until the step is over.
+        // Somebody else uses the oscilloscope while the test wants to capture.
         write("1 V", "0 V", &good);
         let trigger = ["--trigger", "5 V", "--timeout", "4 s"];
         let mut other = lab.command(&[&own[..], &trigger].concat());
@@ -3571,7 +3571,7 @@ fn test_captures_what_an_amplifier_does_with_a_signal() {
         std::thread::sleep(Duration::from_millis(500));
         let late = run(7);
         let problem = &late["checks"][0]["problem"];
-        assert_eq!(problem, "not finished before the end of the step", "{late}");
+        assert_eq!(problem, "the oscilloscope was busy", "{late}");
         other.wait().unwrap();
 
         // During the test, nobody else can use it.
@@ -3582,6 +3582,44 @@ fn test_captures_what_an_amplifier_does_with_a_signal() {
         assert!(error.contains("a test is using"), "{error}");
         assert_eq!(test.wait_with_output().unwrap().status.code(), Some(0));
     }
+}
+
+/// @relation(TST-041, scope=function)
+#[test]
+fn example_of_the_amplifier_passes() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let lab = Lab::new(&std::fs::read_to_string(examples.join("generator.yaml")).unwrap());
+    let test = examples.join("amplifier-test.yaml");
+    let output = lab.run(&["test", "run", test.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// The oscilloscope still waits for its trigger then.
+///
+/// @relation(TST-008, TST-041, scope=function)
+#[test]
+fn test_that_is_stopped_during_a_capture_ends_at_once() {
+    let lab = Lab::new(
+        "instruments:\n  gen: {class: FunctionGenerator, driver: simulated, limits: {voltage: 5 V}}\n  \
+         scope: {class: Oscilloscope, driver: simulated}\n\
+         connections:\n  in: [gen.OUT, scope.CH1, dut.IN]\n  \
+         ground: [gen.GND, scope.GND, dut.GND]\n",
+    );
+    let file = lab.directory.path().join("test.yaml");
+    let text = "name: Test\nsteps:\n- name: One\n  duration: 12 s\n  signals:\n    \
+        in: {type: waveform, hi: dut.IN, lo: dut.GND, events: [\
+        {at: 0 s, shape: sine, frequency: 1 kHz, amplitude: 1 V, output: true}]}\n  \
+        captures: {a: {at: 0 s, time_per_div: 1 ms, \
+        trigger: {channel: in, level: 2 V, timeout: 10 s}, channels: {in: {hi: dut.IN, \
+        lo: dut.GND, volt_per_div: 1 V, expected: {maximum: {min: 900 mV}}}}}}\n  model: {}\n";
+    std::fs::write(&file, text).unwrap();
+    let test = lab.start_test_with(file.to_str().unwrap(), ["gen", "gen"]);
+    std::thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    assert!(lab.run(&["test", "stop"]).status.success());
+    assert_eq!(test.wait_with_output().unwrap().status.code(), Some(5));
+    assert!(started.elapsed() < Duration::from_secs(4), "{started:?}");
+    assert!(!lab.instrument("gen").output_on);
 }
 
 /// @relation(SAF-001, INS-019, INS-029, TST-003, TST-035, scope=function)

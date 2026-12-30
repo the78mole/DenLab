@@ -706,7 +706,7 @@ oscilloscope captures what the device under test makes of it:
         time_per_div: 500 us
         trigger: {channel: input, level: 0 V}
         channels:
-          input: {hi: dut.IN, lo: dut.GND, volt_per_div: 200 mV}
+          input: {hi: dut.IN, lo: dut.GND, volt_per_div: 500 mV}
           output:
             hi: dut.OUT
             lo: dut.GND
@@ -725,10 +725,13 @@ oscilloscope captures what the device under test makes of it:
   the oscilloscope and its inputs through the `connections`. The step goes on
   while the oscilloscope waits for its trigger, at most for `timeout`, 2 s if not
   stated. `edge: falling` triggers on the falling edge. The step must be long
-  enough for `timeout` and 10 divisions.
+  enough for `timeout`, 10 divisions and 0.5 s for the answer, and must not wait
+  for a value during that time. If somebody else is using the oscilloscope and the
+  capture cannot begin within 0.2 s, its values are missing.
 - **Expected values** of a channel are ranges for `minimum`, `maximum`,
   `peak_to_peak`, `mean`, `rms` and `frequency`. DenLab only finds the frequency
-  if at least one whole period is on the screen.
+  if at least one whole period is on the screen. Otherwise, the frequency has
+  failed like any other wrong value, so it also finds a dead output.
 - If there was no trigger, or the signal was outside of the screen, the values are
   missing and the step has failed. With one of the `variants`, that does **not**
   count as a fault that was found, because nothing was measured.

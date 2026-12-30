@@ -23,12 +23,12 @@ steps:
       gain:
         at: 500 ms
         time_per_div: 500 us
-        trigger: {channel: input, level: 0 V, timeout: 1 s}
+        trigger: {channel: input, level: 0 V, timeout: 500 ms}
         channels:
           input:
             hi: dut.IN
             lo: dut.GND
-            volt_per_div: 200 mV
+            volt_per_div: 500 mV
             expected:
               peak_to_peak: {min: 950 mV, max: 1.05 V}
           output:

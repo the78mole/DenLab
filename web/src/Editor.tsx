@@ -1355,6 +1355,7 @@ function Simulated(props: {
 }) {
   const { step, signal, editStep } = props;
   const variants = Object.entries(step.variants ?? {});
+  const amplifies = Object.values(step.model ?? {}).some(({ type }) => type === "amplifier");
   return (
     <>
       <h3>Device under test in a simulation</h3>
@@ -1362,6 +1363,8 @@ function Simulated(props: {
         <input
           type="checkbox"
           checked={step.model !== undefined}
+          // This editor could not add them again.
+          disabled={amplifies}
           onChange={({ target }) =>
             editStep(({ model: _, ...step }) =>
               target.checked ? { ...step, model: {} } : step,
@@ -1370,6 +1373,7 @@ function Simulated(props: {
         />
         This step has a model, for all signals
       </label>
+      {amplifies && <small>It has an amplifier, which can only be changed in the test file.</small>}
       {step.model ? (
         <Entry
           label="Resistance here, empty if nothing is connected"
