@@ -2803,7 +2803,7 @@ fn what_an_output_does_while_it_is_off_is_shown() {
         lab.ok(&["off", name]);
     }
     assert!(status("free").contains("may not be disconnected"));
-    assert!(status("blind").contains("does not measure it, so check this yourself"));
+    assert!(status("blind").contains("may not notice it, so check this yourself"));
     // Only the other output that switches together sees one.
     let error = lab.fails(4, &["on", "pair.a"]);
     assert!(error.contains("from outside"), "{error}");
@@ -2816,7 +2816,10 @@ fn what_an_output_does_while_it_is_off_is_shown() {
     lab.ok(&["set", "battery", "--voltage", "12 V", "--current", "1 A"]);
     let error = lab.fails(4, &["on", "battery"]);
     assert!(error.contains("from outside"), "{error}");
-    assert!(!status("battery").contains("while it is off"));
+    let shown = status("battery");
+    assert!(!shown.contains("while it is off"), "{shown}");
+    assert!(shown.contains("The output stays on if the connection is lost."));
+    assert!(shown.contains("from outside is applied to the output.\n"));
 
     // It short-circuits the battery.
     let state = lab.ok(&["measure", "short"])["state"].take();

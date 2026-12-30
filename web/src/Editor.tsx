@@ -324,7 +324,6 @@ function Editor(props: {
       warnings: [],
       // They matter to somebody who operates it.
       notes: [],
-      info: instrument.info && { ...instrument.info, output_stays_on: false },
       state: {
         time: "",
         output_on: on,

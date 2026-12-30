@@ -691,9 +691,9 @@ impl InstrumentView {
             notes.extend(note.map(|note| format!("The output {note}.")));
         }
         if let Some(ratings) = ratings.filter(|ratings| ratings.no_external_voltage) {
-            let measured = match ratings.sees_external_voltage() {
+            let measured = match ratings.always_sees_external_voltage() {
                 true => "",
-                false => " The instrument does not measure it, so check this yourself.",
+                false => " DenLab may not notice it, so check this yourself.",
             };
             notes.push(format!(
                 "Do not switch on while a voltage from outside is applied to the output.{measured}"

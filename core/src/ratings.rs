@@ -212,11 +212,19 @@ impl TryFrom<pb::Ratings> for Ratings {
 
 impl Ratings {
     /// Whether the instrument measures a voltage from outside while the output is
-    /// switched off. One that holds 0 V only measures these.
+    /// switched off.
     ///
     /// @relation(SAF-026, scope=function)
     pub fn sees_external_voltage(&self) -> bool {
-        !self.unmeasured_volt && !self.unmeasured_when_off && self.when_off != WhenOff::ZeroVolt
+        !self.unmeasured_volt && !self.unmeasured_when_off
+    }
+
+    /// Whether DenLab notices such a voltage for certain. An output that holds 0 V
+    /// mostly short-circuits its source and then only measures 0 V.
+    ///
+    /// @relation(SAF-026, scope=function)
+    pub fn always_sees_external_voltage(&self) -> bool {
+        self.sees_external_voltage() && self.when_off != WhenOff::ZeroVolt
     }
 
     /// Whether nothing is known that a user could read.
@@ -514,6 +522,20 @@ mod tests {
         no_external_voltage: false,
         unmeasured_when_off: false,
     };
+
+    /// @relation(SAF-026, scope=function)
+    #[test]
+    fn output_that_holds_0_v_still_checks_the_voltage() {
+        let ratings = |when_off, unmeasured_volt| Ratings {
+            when_off,
+            unmeasured_volt,
+            ..Default::default()
+        };
+        let zero = ratings(WhenOff::ZeroVolt, false);
+        assert!(zero.sees_external_voltage() && !zero.always_sees_external_voltage());
+        assert!(ratings(WhenOff::Disconnected, false).always_sees_external_voltage());
+        assert!(!ratings(WhenOff::Disconnected, true).sees_external_voltage());
+    }
 
     #[test]
     fn set_values_must_be_within_the_ratings() {
