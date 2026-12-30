@@ -22,6 +22,8 @@ USB_ID = (0x1234, 0x5678)
 IDENTITY = "ExampleCorp,PS-3005"
 BAUD_RATE = 115200
 
+# CHANGE: lowest set voltage of the instrument in volts, or None if you do not know it.
+LOWEST_VOLT = 0.0
 # CHANGE: highest set values of the instrument in volts and amperes.
 HIGHEST_SET = (30.0, 5.0)
 # CHANGE: highest power in watts, or None if you do not know it.
@@ -52,7 +54,7 @@ class MySupply(driver.PowerSupply):
         CHANGE: ``limits_power=True`` if the instrument lowers the voltage or the
         current by itself at its highest power. Switching off does not count.
         """
-        return Ratings(0.0, *HIGHEST_SET, HIGHEST_POWER)
+        return Ratings(LOWEST_VOLT, *HIGHEST_SET, HIGHEST_POWER)
 
     def check(self, volt: float | None, ampere: float | None) -> None:
         """Checks set values without the instrument, while a test is edited.

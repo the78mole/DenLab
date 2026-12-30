@@ -21,6 +21,9 @@ use link::{Link, ANSWER_TIMEOUT};
 const IDENTITY: &str = "ExampleCorp,PS-3005";
 const BAUD_RATE: u32 = 115_200;
 
+/// CHANGE: lowest set voltage of the instrument. Remove it and `min_volt` below if
+/// you do not know it.
+const LOWEST_VOLT: f64 = 0.0;
 /// CHANGE: highest set values of the instrument.
 const HIGHEST_VOLT: f64 = 30.0;
 const HIGHEST_AMPERE: f64 = 5.0;
@@ -68,7 +71,7 @@ impl PowerSupply for MySupply {
     /// current by itself at its highest power. Switching off does not count.
     fn ratings(_config: &Config) -> Option<Ratings> {
         Some(Ratings {
-            min_volt: Some(0.0),
+            min_volt: Some(LOWEST_VOLT),
             max_volt: Some(HIGHEST_VOLT),
             max_ampere: Some(HIGHEST_AMPERE),
             max_watt: Some(HIGHEST_WATT),
