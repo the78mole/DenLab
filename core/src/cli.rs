@@ -1194,6 +1194,10 @@ fn print_limits(view: &InstrumentView) {
     if let Some(watt) = limits.watt {
         print!(", {}", Watt(watt));
     }
+    // @relation(SAF-028, scope=line)
+    if let Some(volt) = limits.lowest_volt {
+        print!(", at least {} while it absorbs power", Volt(volt));
+    }
     println!();
     // @relation(INS-031, scope=line)
     if view.class == Class::FunctionGenerator {

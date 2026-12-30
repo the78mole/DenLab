@@ -522,6 +522,7 @@ instruments:
       current: 2 A           # aus + heraus
       current_in: 1 A        # in + hinein, ohne Angabe wie current
       power: 20 W            # für Abgeben und Aufnehmen
+      lowest_voltage: 10.5 V # der Quelle, während der Ausgang Leistung aufnimmt
     simulation:
       load: 1 Ohm            # Innenwiderstand der Quelle
       source: 12 V           # zum Beispiel ein Akku
@@ -541,6 +542,38 @@ instruments:
   Deiner Quelle passt.
 - Beim Einschalten stellt der Treiber OVP und OCP für beide Vorzeichen ein, soweit
   das Gerät sie hat.
+
+**Ein zu tief entladener Akku nimmt Schaden und kann später brennen.** Gib deshalb
+seine niedrigste Spannung `lowest_voltage` an, ohne Vorzeichen. DenLab
+
+- schaltet dann den Ausgang aus, wenn die gemessene Spannung darunter liegt, während
+  er Leistung aufnimmt, etwa 0,1 s nach der Messung des Geräts. Während der Ausgang den
+  Akku lädt, darf sie niedriger sein.
+- lehnt eine Sollspannung unter `lowest_voltage` ab, wenn der Ausgang nach einem
+  Verbindungsverlust eingeschaltet bleibt und das Gerät das Entladen nicht selbst
+  beendet. Ab dieser Spannung beendet die Sollspannung das Entladen ohnehin.
+- lehnt das Einschalten ab, wenn der Ausgang ausgeschaltet nicht getrennt ist, weil er
+  den Akku dann entladen könnte.
+- schaltet aus, wenn es Spannung und Strom 1 s lang nicht lesen kann.
+
+Ohne `lowest_voltage` schaltet DenLab den Ausgang aus, sobald er Leistung aufnimmt, auch
+wenn er beim Verbinden schon eingeschaltet war. Das passiert auch bei einem
+Kondensator, der sich entlädt, weil Du die Sollspannung senkst. Auch am Ende
+des Ladens kann es passieren. Ein Strom bis 1 % des eingestellten, mindestens aber
+0,1 mA und höchstens 10 mA, zählt nicht, weil kein Gerät genau 0 A misst. Der
+Grund wird angezeigt, bis Du wieder einschaltest.
+
+Zum Ausprobieren ohne echten Akku gibt es für ein simuliertes Gerät
+`undervoltage_protection: true` in `ratings`: Es beendet das Entladen dann selbst.
+
+Mit `allow` in den `limits` kannst Du jedes davon erlauben, wenn Du weißt, dass es
+sicher ist:
+
+| `allow` | Was DenLab dann nicht mehr ablehnt |
+| --- | --- |
+| `absorb_without_lowest_voltage` | Leistung bis 0 V aufzunehmen, nur für eine Quelle, die dadurch keinen Schaden nimmt, etwa einen Kondensator |
+| `not_disconnected_when_off` | einzuschalten, obwohl der Ausgang ausgeschaltet nicht getrennt ist |
+| `discharge_without_own_protection` | eine Sollspannung unter `lowest_voltage`, obwohl bei einem Verbindungsverlust nichts das Entladen beendet |
 
 ![Prüfplatz mit einer Source-Measure-Unit, die Leistung aus einem Akku aufnimmt](images/source-measure-unit.png)
 

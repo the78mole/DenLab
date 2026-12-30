@@ -5,12 +5,15 @@
 #   denlab --setup examples/smu.yaml set smu --voltage "13 V" --current "1 A"
 #   denlab --setup examples/smu.yaml on smu       delivers 1 A
 #   denlab --setup examples/smu.yaml set smu --voltage "11 V"    absorbs 1 A
+#
+# DenLab refuses a set voltage below 10.5 V, because it would discharge the battery too
+# far if the connection is lost.
 #   denlab --setup examples/smu.yaml stop
 instruments:
   smu:
     class: SourceMeasureUnit
     driver: simulated
-    limits: {voltage: 15 V, current: 2 A, current_in: 1 A, power: 30 W}
+    limits: {voltage: 15 V, current: 2 A, current_in: 1 A, power: 30 W, lowest_voltage: 10.5 V}
     simulation: {load: 1 Ohm, source: 12 V}
 connections:
   plus: [smu.+, dut.+]

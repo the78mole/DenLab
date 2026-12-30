@@ -35,6 +35,9 @@ use crate::units::{Ampere, Ohm, Volt, Watt};
 ///
 /// @relation(OPS-007, scope=line)
 const MEASURING: Duration = Duration::from_millis(100);
+/// An output that can discharge a source is switched off if the instrument cannot be
+/// read for this time.
+const UNREAD_TIMEOUT: Duration = Duration::from_secs(1);
 const HEARTBEAT: Duration = Duration::from_millis(250);
 /// @relation(SAF-009, scope=line)
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -201,6 +204,11 @@ pub struct LimitsView {
     /// For the current into `+`.
     #[serde(default)]
     pub ampere_in: Option<f64>,
+    /// Lowest voltage of a source while the output absorbs power, without the sign.
+    ///
+    /// @relation(SAF-028, scope=line)
+    #[serde(default)]
+    pub lowest_volt: Option<f64>,
     pub watt: Option<f64>,
     /// Load of a function generator that all its voltages apply to. `null`: they
     /// are those without a load.
@@ -286,6 +294,7 @@ impl State {
             pb::Protection::OverCurrent => Some("OCP"),
             pb::Protection::OverPower => Some("OPP"),
             pb::Protection::OverTemperature => Some("OTP"),
+            pb::Protection::UnderVoltage => Some("UVP"),
             pb::Protection::Other => Some("other"),
         };
         // One without a number is as good as unknown.
@@ -313,8 +322,24 @@ impl State {
     }
 }
 
+#[cfg(test)]
+impl State {
+    /// An output that is on.
+    pub(crate) fn on(set_volt: f64, set_ampere: f64, volt: f64, ampere: f64) -> Self {
+        let state = pb::PowerSupplyState {
+            output_on: true,
+            set_volt,
+            set_ampere,
+            volt,
+            ampere,
+            ..Default::default()
+        };
+        Self::new(&state, 0)
+    }
+}
+
 /// Around 0 V, a measured voltage may be a little negative.
-const AROUND_ZERO: f64 = 0.1;
+pub(crate) const AROUND_ZERO: f64 = 0.1;
 
 impl Limits {
     /// Checks set values. The current limit applies to both directions, and the
@@ -611,6 +636,7 @@ fn without_thresholds(ratings: Option<&Ratings>) -> Option<Ratings> {
     ratings.cloned().map(|ratings| Ratings {
         has_ocp: false,
         has_opp: false,
+        has_uvp: false,
         ..ratings
     })
 }
@@ -680,6 +706,14 @@ fn note_when_off(ratings: Option<&Ratings>) -> Option<&'static str> {
 }
 
 impl InstrumentView {
+    /// Whether the output stays on if the connection is lost. Yes if it is unknown.
+    ///
+    /// @relation(SAF-015, scope=function)
+    fn stays_on(&self) -> bool {
+        let info = self.info.as_ref();
+        info.is_none_or(|info| info.output_stays_on)
+    }
+
     fn all_notes(&self) -> Vec<String> {
         let ratings = self.ratings.as_ref();
         let mut notes = Vec::new();
@@ -712,6 +746,14 @@ pub struct OffResult {
     pub detail: String,
 }
 
+/// Why DenLab itself has switched off an output.
+struct Stopped {
+    message: String,
+    /// The instrument has confirmed it. If the output is on later, somebody else has
+    /// switched it on.
+    was_off: bool,
+}
+
 /// An output of an instrument, as far as the setup uses it. A function without
 /// one, such as an oscilloscope, counts as one too.
 struct Output {
@@ -728,6 +770,10 @@ struct Output {
     view: Mutex<InstrumentView>,
     /// Warnings of the last measurement that come from the rest of the instrument.
     others: Mutex<Vec<String>>,
+    /// Why DenLab itself has switched off the output, until it is switched on again.
+    ///
+    /// @relation(SAF-028, scope=line)
+    stopped: Mutex<Option<Stopped>>,
     /// Counts how often the output was switched off, so that a command that
     /// has started before does not switch it on again.
     switched_off: AtomicU64,
@@ -744,6 +790,42 @@ impl Output {
         view
     }
 
+    /// Whether the output stays on if the connection is lost. Yes if it is unknown.
+    ///
+    /// @relation(SAF-015, scope=function)
+    fn stays_on(&self) -> bool {
+        self.view().stays_on()
+    }
+
+    /// The ratings, but only with the thresholds that DenLab has set.
+    fn with_set_thresholds(&self, ratings: Option<&Ratings>) -> Option<Ratings> {
+        match self.has_thresholds.load(Ordering::SeqCst) {
+            true => ratings.cloned(),
+            false => without_thresholds(ratings),
+        }
+    }
+
+    /// Why DenLab has switched off the output, if it is still off.
+    ///
+    /// @relation(SAF-028, scope=function)
+    fn why_stopped(&self, output_on: bool) -> Option<String> {
+        let mut stopped = self.stopped.lock().unwrap();
+        if output_on {
+            stopped.take_if(|stopped| stopped.was_off);
+            return None;
+        }
+        let stopped = stopped.as_mut()?;
+        stopped.was_off = true;
+        Some(stopped.message.clone())
+    }
+
+    /// Whether DenLab has switched off the output, but has not seen since then that
+    /// it is off.
+    fn waits_for_off(&self) -> bool {
+        let stopped = self.stopped.lock().unwrap();
+        stopped.as_ref().is_some_and(|stopped| !stopped.was_off)
+    }
+
     /// Keeps a measurement and its warnings, and says whether it is a new one.
     fn keep(&self, view: &mut InstrumentView, state: &State, others: &[String]) -> bool {
         if view.connection != Connection::Connected {
@@ -758,14 +840,24 @@ impl Output {
         }
         // Also if it is an old one: the newer one may have come before it was
         // known that the thresholds are set.
-        let ratings = match self.has_thresholds.load(Ordering::SeqCst) {
-            true => view.ratings.clone(),
-            false => without_thresholds(view.ratings.as_ref()),
-        };
+        let ratings = self.with_set_thresholds(view.ratings.as_ref());
         let kept = view.state.as_ref().unwrap_or(state);
         let mut warnings = self.warnings(kept, ratings.as_ref());
         warnings.extend(self.contradiction(view.ratings.as_ref()));
         warnings.extend_from_slice(&self.others.lock().unwrap());
+        // @relation(SAF-028, scope=line)
+        let check = self
+            .limits
+            .check_discharge(kept, ratings.as_ref(), view.stays_on());
+        let reason = check.err().filter(|_| kept.output_on);
+        warnings.extend(reason.map(|reason| format!("The output is on, but {reason}")));
+        warnings.extend(self.why_stopped(kept.output_on));
+        match self.limits.check_absorbing(kept) {
+            Err(reason) if view.ratings.as_ref().is_some_and(|r| r.unswitchable) => {
+                warnings.push(format!("DenLab cannot switch the output, but {reason}"));
+            }
+            _ => {}
+        }
         view.warnings = warnings;
         is_new
     }
@@ -802,6 +894,9 @@ impl Output {
                 ));
             }
         }
+        // @relation(SAF-028, scope=line)
+        limits.check_disconnects(ratings.as_ref())?;
+        limits.check_discharge(state, ratings.as_ref(), self.stays_on())?;
         if let Some(ratings) = &ratings {
             let settable = state.set_ampere.filter(|_| !fixed_ampere);
             ratings.check(state.set_volt, None)?;
@@ -826,6 +921,10 @@ impl Output {
             ovp_negative_volt: is_bipolar
                 .then(|| limits.negative_voltage.map_or(0.0, |limit| limit.0)),
             ocp_in_ampere: limits.current_in.filter(|_| is_bipolar).map(|l| l.0),
+            uvp_volt: limits
+                .lowest_voltage
+                .filter(|_| fixed(|r| r.has_uvp))
+                .map(|lowest| lowest.0),
             output: self.output.clone(),
             together: Vec::new(),
             signal: None,
@@ -1767,6 +1866,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
                 ampere_in: limits.current_in.map(|l| l.0),
                 ampere: limits.current.map(|l| l.0),
                 watt: limits.power.map(|l| l.0),
+                lowest_volt: limits.lowest_voltage.map(|l| l.0),
                 load_ohm: supply.signal_load.map(|load| load.0),
             },
             ratings: None,
@@ -1776,6 +1876,7 @@ fn output(address: &str, supply: &setup::Supply, driver: &Driver) -> Output {
             notes: Vec::new(),
         }),
         others: Mutex::default(),
+        stopped: Mutex::default(),
         switched_off: AtomicU64::new(0),
         has_thresholds: AtomicBool::new(false),
         measured: broadcast::Sender::new(MEASUREMENTS_WAITING),
@@ -2216,7 +2317,8 @@ impl Service {
     }
 
     /// Reads the instrument regularly until that fails.
-    async fn measure(&self, instrument: &Instrument, token: &str) -> String {
+    async fn measure(self: &Arc<Self>, instrument: &Arc<Instrument>, token: &str) -> String {
+        let mut last_read = Instant::now();
         loop {
             let started = Instant::now();
             // A capture can take longer than an answer may take. An instrument
@@ -2226,11 +2328,72 @@ impl Service {
                 true => None,
                 false => Some(instrument.capturing.lock().await),
             };
-            if let Err(error) = self.read(instrument, token).await {
-                return error;
+            match self.read(instrument, token).await {
+                Err(error) => return error,
+                // @relation(SAF-028, scope=line)
+                Ok(None) if last_read.elapsed() < UNREAD_TIMEOUT => {}
+                Ok(None) => self.protect_sources(instrument, None).await,
+                Ok(Some(states)) => {
+                    last_read = Instant::now();
+                    self.protect_sources(instrument, Some(&states)).await;
+                }
             }
             drop(capturing);
             sleep(MEASURING.saturating_sub(started.elapsed())).await;
+        }
+    }
+
+    /// Switches off every output that discharges a source too far, also if it was
+    /// already on when DenLab connected. Without `states`, the instrument has not
+    /// been read for some time.
+    ///
+    /// @relation(SAF-028, scope=function)
+    async fn protect_sources(
+        self: &Arc<Self>,
+        instrument: &Arc<Instrument>,
+        states: Option<&[Measured]>,
+    ) {
+        let unswitchable = instrument.unswitchable();
+        for (i, output) in instrument.outputs.iter().enumerate() {
+            if unswitchable.contains(&output.output) {
+                continue;
+            }
+            let checked = match states {
+                Some(states) => {
+                    let state = states.iter().find(|state| state.output == output.output);
+                    state.map_or(Ok(()), |state| output.limits.check_absorbing(&state.state))
+                }
+                None => match output.view().state {
+                    // It may be on. Once is enough: ending the driver again and
+                    // again would also switch off the other instruments. A reason
+                    // from before, when it was seen to be off, does not count.
+                    None if output.waits_for_off() => Ok(()),
+                    None => output.limits.check_unread(true),
+                    Some(last) => output.limits.check_unread(last.output_on),
+                },
+            };
+            let Err(reason) = checked else { continue };
+            let message = format!("DenLab has switched off {}: {reason}", output.name);
+            log(&output.name, &message);
+            let (together, _) = instrument.together(output);
+            for output in &together {
+                *output.stopped.lock().unwrap() = Some(Stopped {
+                    message: message.clone(),
+                    was_off: false,
+                });
+            }
+            if together.iter().any(|output| self.player.uses(&output.name)) {
+                self.player.abort(&message);
+            }
+            // A task of its own: measuring ends as soon as the driver is ended,
+            // and that must not interrupt its switch-off function.
+            let (service, instrument) = (self.clone(), instrument.clone());
+            let off = tokio::spawn(async move {
+                let output = &instrument.outputs[i];
+                let result = service.switch_off(&instrument, Some(output)).await;
+                log(&output.name, &result.detail);
+            });
+            let _ = off.await;
         }
     }
 
@@ -2927,6 +3090,24 @@ impl Service {
                 .command_to(target, &token, Request::Read(pb::Read {}))
                 .await;
         }
+        // @relation(SAF-028, scope=line)
+        if state.output_on && volt.is_some() {
+            let known = output.with_set_thresholds(ratings.as_ref());
+            let check =
+                |state: &State| limits.check_discharge(state, known.as_ref(), output.stays_on());
+            let new = State {
+                set_volt: volt,
+                ..state.clone()
+            };
+            // It may already have been too low when DenLab connected. Then a
+            // higher one is better, although it may still be too low.
+            let is_higher = volt
+                .zip(state.set_volt)
+                .is_some_and(|(new, old)| new * old >= 0.0 && above(new.abs(), old.abs()));
+            if check(state).is_ok() || !is_higher {
+                check(&new).map_err(rejected)?;
+            }
+        }
         let (old_volt, old_ampere) = highest(state, ratings.as_ref());
         let (new_volt, new_ampere) = (volt.or(old_volt), ampere.or(old_ampere));
         // The value that is not changed may already be above its limit. That
@@ -3212,6 +3393,9 @@ impl Service {
             }
             let on = Request::SwitchOn(on);
             self.send(&token, id, on).await.map_err(not_carried_out)?;
+            for output in &outputs {
+                *output.stopped.lock().unwrap() = None;
+            }
         }
         // The driver sets the thresholds of each of them.
         let limit = ANSWER_TIMEOUT * outputs.len() as u32;
@@ -3430,6 +3614,8 @@ mod tests {
             current_in: Some(Ampere(1.0)),
             power: Some(Watt(6.0)),
             absorbs: false,
+            lowest_voltage: None,
+            allow: Vec::new(),
         }
     }
 
@@ -3491,6 +3677,8 @@ mod tests {
         let state = State::of(&state, 0, None);
         let unit = Limits {
             absorbs: true,
+            lowest_voltage: None,
+            allow: Vec::new(),
             ..limits()
         };
         // A source could bring the output up to 12 V.
@@ -3652,6 +3840,8 @@ mod tests {
                 current_in: ampere.map(Ampere),
                 power: watt.map(Watt),
                 absorbs: false,
+                lowest_voltage: None,
+                allow: Vec::new(),
             };
             let state = State::of(&unknown, 0, Some(&ratings));
             let problem = limits.check_on(&state, Some(&ratings)).err();

@@ -85,6 +85,7 @@ pub struct Values {
     pub ampere: Option<f64>,
 }
 
+const NO_LOWEST_VOLTAGE: &str = "the driver does not set the protection for the lowest voltage";
 const NO_NEGATIVE_PROTECTION: &str =
     "the driver does not set the protections for negative voltages and the current into +";
 
@@ -141,6 +142,14 @@ pub trait PowerSupply: Sized + Send + 'static {
     /// @relation(SAF-025, scope=function)
     fn set_negative_protection(&mut self, _volt: f64, _ampere: Option<f64>) -> Outcome<()> {
         Err(Failure::Refused(NO_NEGATIVE_PROTECTION.into()))
+    }
+    /// Below this voltage, without the sign, the instrument must switch off by itself
+    /// while the output absorbs power. The service only asks for this if the ratings
+    /// state `has_uvp`.
+    ///
+    /// @relation(SAF-028, scope=function)
+    fn set_lowest_voltage(&mut self, _volt: f64) -> Outcome<()> {
+        Err(Failure::Refused(NO_LOWEST_VOLTAGE.into()))
     }
     fn switch(&mut self, on: bool) -> Outcome<()>;
     fn release(&mut self) -> Outcome<()>;
@@ -213,6 +222,14 @@ pub trait PowerSupplies: Sized + Send + 'static {
         _ampere: Option<f64>,
     ) -> Outcome<()> {
         Err(Failure::Refused(NO_NEGATIVE_PROTECTION.into()))
+    }
+    /// Below this voltage, without the sign, the instrument must switch off by itself
+    /// while the output absorbs power. The service only asks for this if the ratings
+    /// state `has_uvp`.
+    ///
+    /// @relation(SAF-028, scope=function)
+    fn set_lowest_voltage(&mut self, _output: &str, _volt: f64) -> Outcome<()> {
+        Err(Failure::Refused(NO_LOWEST_VOLTAGE.into()))
     }
     /// Switches an output, and with it those that only switch together with it.
     fn switch(&mut self, output: &str, on: bool) -> Outcome<()>;
@@ -289,6 +306,9 @@ impl<T: PowerSupply> PowerSupplies for Single<T> {
         ampere: Option<f64>,
     ) -> Outcome<()> {
         self.device.set_negative_protection(volt, ampere)
+    }
+    fn set_lowest_voltage(&mut self, _output: &str, volt: f64) -> Outcome<()> {
+        self.device.set_lowest_voltage(volt)
     }
     fn switch(&mut self, _output: &str, on: bool) -> Outcome<()> {
         self.device.switch(on)
@@ -620,6 +640,10 @@ fn carry_out<T: PowerSupplies>(
                 device.set_protection(&on.output, on.ovp_volt, on.ocp_ampere, on.opp_watt)?;
                 if let Some(volt) = on.ovp_negative_volt {
                     device.set_negative_protection(&on.output, volt, on.ocp_in_ampere)?;
+                }
+                // @relation(SAF-028, scope=line)
+                if let Some(volt) = on.uvp_volt {
+                    device.set_lowest_voltage(&on.output, volt)?;
                 }
             }
             let states = device.read()?;

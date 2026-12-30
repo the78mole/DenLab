@@ -291,13 +291,14 @@ def test_outputs_of_one_instrument(tmp_path, state):
 
 @pytest.mark.parametrize("output", ["", "ch1"])
 def test_source_measure_unit(tmp_path, state, output):
-    """@relation(INS-022, SAF-025, SAF-003, scope=function)"""
+    """@relation(INS-022, SAF-025, SAF-003, SAF-028, scope=function)"""
     driver = [sys.executable, str(Path(__file__).with_name("unit.py")), *([output] if output else [])]
     lab = Lab(tmp_path, "", driver)
     file = tmp_path / "denlab.yaml"
     setup = json.loads(file.read_text())
     unit = setup["instruments"]["supply"]
     limits = {"voltage": "12 V", "negative_voltage": "5 V", "current": "2 A", "current_in": "1 A"}
+    limits |= {"lowest_voltage": "4 V", "allow": ["not_disconnected_when_off"]}
     unit |= {"class": "SourceMeasureUnit", "limits": limits, "connection": {"port": str(state)}}
     name = "supply"
     if output:
@@ -315,14 +316,15 @@ def test_source_measure_unit(tmp_path, state, output):
         lab.ok("set", name, "--voltage", "-5 V", "--current", "1 A")
         view = lab.ok("on", name)["state"]
         assert (view["volt"], view["ampere"], view["watt"]) == (-5, 0.5, -2.5)
-        assert json.loads(state.read_text())["negative_protection"] == [5, 1]
+        written = json.loads(state.read_text())
+        assert (written["negative_protection"], written["lowest_voltage"]) == ([5, 1], 4)
         lab.ok("off", name)
         # The setup must not call it a mere power supply: nobody would check the
         # current into "+".
         lab.run("stop")
         unit["class"] = "PowerSupply"
         for limits in (unit.get("limits"), unit.get("outputs", {}).get(output, {}).get("limits")):
-            for limit in ("negative_voltage", "current_in") if limits else ():
+            for limit in ("negative_voltage", "current_in", "lowest_voltage", "allow") if limits else ():
                 del limits[limit]
         file.write_text(json.dumps(setup))
         view = lab.ok("status", name)

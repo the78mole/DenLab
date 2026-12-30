@@ -10,14 +10,16 @@ import {
 import { brief, parse } from "./quantity";
 import { command as toService, isUnit, type Instrument } from "./service";
 
-/** @relation(SAF-025, scope=function) */
+/** @relation(SAF-025, SAF-028, scope=function) */
 export const limitsText = (limits: Instrument["limits"]) => {
-  const { volt, negative_volt, ampere, ampere_in, watt } = limits;
+  const { volt, negative_volt, ampere, ampere_in, lowest_volt, watt } = limits;
   return [
     `${negative_volt ? `-${brief(negative_volt)} V to ` : ""}${brief(volt)} V`,
     ampere !== null && `${brief(ampere)} A`,
     ampere_in !== null && ampere_in !== ampere && `${brief(ampere_in)} A into +`,
     watt !== null && `${brief(watt)} W`,
+    // An older service does not state it.
+    typeof lowest_volt === "number" && `at least ${brief(lowest_volt)} V while absorbing power`,
   ]
     .filter(Boolean)
     .join(", ");

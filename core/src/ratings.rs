@@ -76,6 +76,12 @@ pub struct Ratings {
     /// While it is switched off, the voltage at the terminals is not measured.
     #[serde(default)]
     pub unmeasured_when_off: bool,
+    /// While the output absorbs power, the instrument switches it off below a
+    /// voltage that DenLab can set.
+    ///
+    /// @relation(SAF-028, scope=line)
+    #[serde(default)]
+    pub has_uvp: bool,
 }
 
 /// What an output does while it is switched off.
@@ -139,6 +145,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             when_off: _,
             no_external_voltage,
             unmeasured_when_off,
+            has_uvp,
             mut min_volt,
             mut max_volt,
             max_ampere,
@@ -206,6 +213,7 @@ impl TryFrom<pb::Ratings> for Ratings {
             when_off,
             no_external_voltage,
             unmeasured_when_off,
+            has_uvp,
         })
     }
 }
@@ -283,6 +291,7 @@ impl Ratings {
             unmeasured_ampere: self.unmeasured_ampere || model.unmeasured_ampere,
             has_ocp: self.has_ocp,
             has_opp: self.has_opp,
+            has_uvp: self.has_uvp,
             unswitchable: self.unswitchable || model.unswitchable,
             switched_with: model.switched_with.clone(),
             signals: match (self.signals, &model.signals) {
@@ -501,6 +510,7 @@ mod tests {
     use super::*;
 
     const KNOWN: pb::Ratings = pb::Ratings {
+        has_uvp: false,
         min_volt: Some(2.0),
         max_volt: Some(30.0),
         max_ampere: Some(5.0),

@@ -18,6 +18,7 @@ RATINGS = Ratings(
     max_watt=20.0,
     max_watt_in=12.0,
     when_off="zero_volt",
+    has_uvp=True,
 )
 
 
@@ -49,6 +50,9 @@ class Unit(SourceMeasureUnit):
     def set_negative_protection(self, volt, ampere):
         self.change(negative_protection=[volt, ampere])
 
+    def set_lowest_voltage(self, volt):
+        self.change(lowest_voltage=volt)
+
     def switch(self, on):
         self.change(on=on)
 
@@ -75,6 +79,9 @@ class Units(SourceMeasureUnits):
 
     def set_negative_protection(self, output, volt, ampere):
         self.unit.set_negative_protection(volt, ampere)
+
+    def set_lowest_voltage(self, output, volt):
+        self.unit.set_lowest_voltage(volt)
 
     def switch(self, output, on):
         self.unit.switch(on)

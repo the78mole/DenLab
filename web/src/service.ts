@@ -72,6 +72,8 @@ export interface Instrument {
     ampere: number | null;
     /** For the current into `+`, only of a source measure unit. */
     ampere_in: number | null;
+    /** Lowest voltage of a source while the output absorbs power, without the sign. */
+    lowest_volt: number | null;
     watt: number | null;
     /** Load of a function generator that its voltages apply to. */
     load_ohm: number | null;

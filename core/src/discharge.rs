@@ -1,0 +1,213 @@
+//! Keeps a source at an output, such as a battery, from being discharged too far.
+//!
+//! @relation(SAF-028, scope=file)
+
+use crate::ratings::{above, Ratings, WhenOff};
+use crate::service::{State, AROUND_ZERO};
+use crate::setup::{Limits, Permission};
+use crate::units::Volt;
+
+/// Without a source, a measured current is not exactly 0 A either. Up to this part
+/// of the set current, but within these limits in ampere, it does not count.
+const INACCURACY: f64 = 0.01;
+const INACCURACY_LIMITS: (f64, f64) = (0.0001, 0.01);
+
+/// Whether an output absorbs power, or delivers a current that only a source can
+/// cause.
+fn absorbs(state: &State, volt: f64, ampere: f64) -> bool {
+    let set_ampere = state.set_ampere.unwrap_or(f64::INFINITY);
+    let (lowest, highest) = INACCURACY_LIMITS;
+    if ampere.abs() <= (set_ampere * INACCURACY).clamp(lowest, highest) {
+        return false;
+    }
+    if volt.abs() > AROUND_ZERO {
+        return volt * ampere < 0.0;
+    }
+    // The sign of the measured voltage says nothing here. The output drives a
+    // current in the direction of its set voltage. With 0 V, it drives none.
+    match state.set_volt {
+        Some(set) => set == 0.0 || set * ampere < 0.0,
+        None => volt * ampere < 0.0,
+    }
+}
+
+impl Limits {
+    fn allows(&self, permission: Permission) -> bool {
+        self.allow.contains(&permission)
+    }
+
+    /// Whether an output that is on with this state may stay on. Otherwise, why
+    /// not.
+    pub(crate) fn check_absorbing(&self, state: &State) -> Result<(), String> {
+        if !self.absorbs || !state.output_on || self.allows(Permission::AbsorbWithoutLowestVoltage)
+        {
+            return Ok(());
+        }
+        let Some((volt, ampere)) = state.volt.zip(state.ampere) else {
+            return self.check_unread(state.output_on);
+        };
+        match self.lowest_voltage {
+            _ if !absorbs(state, volt, ampere) => Ok(()),
+            None => Err(
+                "it absorbs power, but the setup states no \"lowest_voltage\" of the source. \"allow: \
+ [absorb_without_lowest_voltage]\" in the limits allows it for one that this cannot \
+ damage".into(),
+            ),
+            Some(lowest) if above(lowest.0, volt.abs()) => Err(format!(
+                "it absorbs power at {}, which is below the lowest voltage of {lowest}",
+                Volt(volt)
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The same if voltage and current are unknown.
+    pub(crate) fn check_unread(&self, output_on: bool) -> Result<(), String> {
+        let is_safe = !self.absorbs || self.allows(Permission::AbsorbWithoutLowestVoltage);
+        match is_safe || !output_on {
+            true => Ok(()),
+            false => Err(
+                "the instrument does not report voltage and current, so a source could be \
+                 discharged unnoticed"
+                    .into(),
+            ),
+        }
+    }
+
+    /// Whether the output may be on with the set voltage in `state`. `ratings`
+    /// must only have the thresholds that DenLab sets.
+    pub(crate) fn check_discharge(
+        &self,
+        state: &State,
+        ratings: Option<&Ratings>,
+        stays_on: bool,
+    ) -> Result<(), String> {
+        if !self.absorbs || self.allows(Permission::AbsorbWithoutLowestVoltage) {
+            return Ok(());
+        }
+        if ratings.is_some_and(|r| r.unmeasured_volt || r.unmeasured_ampere) {
+            return Err(
+                "the instrument does not measure voltage and current, so DenLab would not notice \
+                 if it discharges a source too far"
+                    .into(),
+            );
+        }
+        let Some(lowest) = self.lowest_voltage else {
+            return Ok(());
+        };
+        // A source only becomes empty down to the set voltage.
+        let is_negative = state.volt.is_some_and(|volt| volt < -AROUND_ZERO);
+        let sign = if is_negative { -1.0 } else { 1.0 };
+        let ends_above = |set: f64| !above(lowest.0, set * sign);
+        if state.set_volt.is_some_and(ends_above) {
+            return Ok(());
+        }
+        let stops = !stays_on || ratings.is_some_and(|ratings| ratings.has_uvp);
+        if stops || self.allows(Permission::DischargeWithoutOwnProtection) {
+            return Ok(());
+        }
+        Err(format!(
+            "the set voltage must be at least the lowest voltage of {lowest}, because the output \
+             stays on if the connection is lost, and the driver does not state that the \
+             instrument then stops discharging. \"allow: [discharge_without_own_protection]\" in \
+             the limits allows it"
+        ))
+    }
+
+    /// Whether a battery at the output is safe after switching off.
+    pub(crate) fn check_disconnects(&self, ratings: Option<&Ratings>) -> Result<(), String> {
+        let when_off = ratings.map_or(WhenOff::Unknown, |ratings| ratings.when_off);
+        match when_off.note() {
+            Some(note)
+                if self.lowest_voltage.is_some()
+                    && !self.allows(Permission::NotDisconnectedWhenOff) =>
+            {
+                Err(format!(
+                    "the setup states a lowest voltage, but the output {note}. \"allow: \
+                     [not_disconnected_when_off]\" in the limits allows it"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits(lowest: Option<f64>) -> Limits {
+        Limits {
+            absorbs: true,
+            lowest_voltage: lowest.map(Volt),
+            ..Default::default()
+        }
+    }
+
+    fn on(set_volt: f64, volt: f64, ampere: f64) -> State {
+        State::on(set_volt, 1.0, volt, ampere)
+    }
+
+    #[test]
+    fn output_goes_off_before_a_source_is_empty() {
+        let (without, with) = (limits(None), limits(Some(10.0)));
+        for (state, is_ok, is_ok_with) in [
+            (on(12.0, 12.0, 0.5), true, true),
+            // Only an inaccuracy.
+            (on(12.0, 12.0, -0.009), true, true),
+            (on(5.0, 11.0, -1.0), false, true),
+            (on(5.0, 9.9, -1.0), false, false),
+            (on(-5.0, -9.9, 1.0), false, false),
+            // A load with a low resistance, and a short-circuited battery.
+            (on(5.0, -0.01, 1.0), true, true),
+            (on(0.0, -0.01, -1.0), false, false),
+            (on(0.0, 0.01, 1.0), false, false),
+            (on(0.05, 0.05, 0.1), true, true),
+            (State::on(12.0, 0.0, 12.0, -0.00005), true, true),
+            (on(5.0, f64::NAN, -1.0), false, false),
+        ] {
+            assert_eq!(without.check_absorbing(&state).is_ok(), is_ok, "{state:?}");
+            assert_eq!(
+                with.check_absorbing(&state).is_ok(),
+                is_ok_with,
+                "{state:?}"
+            );
+            let harmless = Limits {
+                allow: vec![Permission::AbsorbWithoutLowestVoltage],
+                ..limits(None)
+            };
+            assert!(harmless.check_absorbing(&state).is_ok());
+        }
+    }
+
+    #[test]
+    fn something_must_stop_discharging_without_a_connection() {
+        let with = limits(Some(10.0));
+        let measured = Ratings::default();
+        let check = |limits: &Limits, state: &State, ratings: &Ratings, stays_on| {
+            limits
+                .check_discharge(state, Some(ratings), stays_on)
+                .is_ok()
+        };
+        let low = on(5.0, 0.0, 0.0);
+        assert!(!check(&with, &low, &measured, true));
+        assert!(check(&with, &low, &measured, false));
+        assert!(check(&with, &on(10.0, 0.0, 0.0), &measured, true));
+        // The battery is connected the other way round.
+        assert!(!check(&with, &on(11.0, -12.0, 0.0), &measured, true));
+        assert!(check(&with, &on(-11.0, -12.0, 0.0), &measured, true));
+        assert!(!check(&with, &on(-11.0, 12.0, 0.0), &measured, true));
+        let own = Ratings {
+            has_uvp: true,
+            ..Default::default()
+        };
+        assert!(check(&with, &low, &own, true));
+        let blind = Ratings {
+            unmeasured_ampere: true,
+            ..own
+        };
+        assert!(!check(&with, &low, &blind, true));
+        assert!(!check(&with, &on(12.0, 0.0, 0.0), &blind, true));
+        assert!(!check(&limits(None), &low, &blind, true));
+    }
+}

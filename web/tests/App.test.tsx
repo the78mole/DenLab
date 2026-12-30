@@ -56,7 +56,7 @@ function supply(
       serial_number: "1",
       output_stays_on: false,
     },
-    limits: { volt: 12, negative_volt: null, ampere: 1, ampere_in: null, watt: null, load_ohm: null },
+    limits: { volt: 12, negative_volt: null, ampere: 1, ampere_in: null, lowest_volt: null, watt: null, load_ohm: null },
     ratings: null,
     state: state && { ...STATE, ...state },
     warnings: [],
@@ -229,20 +229,20 @@ test("shows what an output does while it is off", async () => {
   await waitFor(() => expect(status.textContent).toBe("supply holds 0 V while it is off."), { timeout: 6000 });
 }, 10000);
 
-/** @relation(INS-022, SAF-025, scope=function) */
+/** @relation(INS-022, SAF-025, SAF-028, scope=function) */
 test("a source measure unit has negative voltages and shows its direction", async () => {
   render(<App />);
   const unit = (state: Partial<SupplyState>) =>
     supply(state, {
       class: "SourceMeasureUnit",
-      limits: { volt: 12, negative_volt: 5, ampere: 2, ampere_in: 1, watt: 20, load_ohm: null },
+      limits: { volt: 12, negative_volt: 5, ampere: 2, ampere_in: 1, lowest_volt: 10, watt: 20, load_ohm: null },
     });
   const direction = () =>
     within(screen.getByRole("list", { name: "Status" }))
       .queryAllByRole("listitem")
       .map((item) => item.textContent);
   send(unit({ output_on: true, volt: 5, ampere: -1, watt: -5, regulation: "CV" }));
-  screen.getByText("Limits: -5 V to 12 V, 2 A, 1 A into +, 20 W");
+  screen.getByText("Limits: -5 V to 12 V, 2 A, 1 A into +, 20 W, at least 10 V while absorbing power");
   expect(direction()).toEqual(["CV", "Absorbs"]);
   expect(screen.getByTestId("ampere").textContent).toBe("-1.000");
   send(unit({ output_on: true, volt: -5, ampere: -1, watt: 5, regulation: "CV" }));
@@ -761,7 +761,7 @@ const generator = (signal: Signal | null = SIGNAL, state: Partial<SupplyState> =
     {
       name: "gen",
       class: "FunctionGenerator",
-      limits: { volt: 5, negative_volt: null, ampere: null, ampere_in: null, watt: null, load_ohm: 50 },
+      limits: { volt: 5, negative_volt: null, ampere: null, ampere_in: null, lowest_volt: null, watt: null, load_ohm: 50 },
     },
   );
 };

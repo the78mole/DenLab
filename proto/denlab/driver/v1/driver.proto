@@ -184,6 +184,10 @@ message Ratings {
   // at the terminals, for example because its relay is open. DenLab then only shows
   // the restriction.
   bool unmeasured_when_off = 20;
+  // Only for the class SourceMeasureUnit: while the output absorbs power, the
+  // instrument switches it off by itself below the threshold uvp_volt in
+  // SwitchOn (SAF-028).
+  bool has_uvp = 21;
 }
 
 enum WhenOff {
@@ -303,6 +307,10 @@ message SwitchOn {
   // it as close to 0 V as the instrument allows.
   optional double ovp_negative_volt = 9;
   optional double ocp_in_ampere = 10;
+  // Only with has_uvp in the ratings, and if the setup states a lowest voltage:
+  // threshold for the absolute value of the voltage while the output absorbs
+  // power (SAF-028).
+  optional double uvp_volt = 11;
 }
 
 // Has priority: the driver answers all requests that are still waiting with
@@ -368,6 +376,7 @@ enum Protection {
   PROTECTION_OVER_POWER = 3;
   PROTECTION_OVER_TEMPERATURE = 4;
   PROTECTION_OTHER = 5;
+  PROTECTION_UNDER_VOLTAGE = 6;
 }
 
 // The class FunctionGenerator gets the same requests as PowerSupply, but Generate
