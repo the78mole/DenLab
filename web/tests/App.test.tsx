@@ -55,7 +55,7 @@ function supply(
       serial_number: "1",
       output_stays_on: false,
     },
-    limits: { volt: 12, ampere: 1, watt: null, load_ohm: null },
+    limits: { volt: 12, negative_volt: null, ampere: 1, ampere_in: null, watt: null, load_ohm: null },
     ratings: null,
     state: state && { ...STATE, ...state },
     warnings: [],
@@ -121,6 +121,8 @@ test("a fixed value cannot be entered, and possible ones are shown", () => {
     max_volt: 5,
     max_ampere: 3,
     max_watt: null,
+    max_ampere_in: null,
+    max_watt_in: null,
     limits_power: false,
     volts: [3.3, 5],
     fixed_volt: false,
@@ -199,6 +201,29 @@ test("set values are sent and the output is switched", async () => {
   send(supply({ output_on: true }));
   await click("Off");
   expect(requests.at(-1)).toEqual(["POST /api/v1/instruments/supply/off", null]);
+});
+
+/** @relation(INS-022, SAF-025, scope=function) */
+test("a source measure unit has negative voltages and shows its direction", async () => {
+  render(<App />);
+  const unit = (state: Partial<SupplyState>) =>
+    supply(state, {
+      class: "SourceMeasureUnit",
+      limits: { volt: 12, negative_volt: 5, ampere: 2, ampere_in: 1, watt: 20, load_ohm: null },
+    });
+  const direction = () =>
+    within(screen.getByRole("list", { name: "Status" }))
+      .queryAllByRole("listitem")
+      .map((item) => item.textContent);
+  send(unit({ output_on: true, volt: 5, ampere: -1, watt: -5, regulation: "CV" }));
+  screen.getByText("Limits: -5 V to 12 V, 2 A, 1 A into +, 20 W");
+  expect(direction()).toEqual(["CV", "Absorbs"]);
+  expect(screen.getByTestId("ampere").textContent).toBe("-1.000");
+  send(unit({ output_on: true, volt: -5, ampere: -1, watt: 5, regulation: "CV" }));
+  expect(direction()).toEqual(["CV", "Delivers"]);
+  enter("Voltage in V", "-3,3");
+  await click("Set");
+  expect(requests).toEqual([["POST /api/v1/instruments/supply/set", { volt: -3.3 }]]);
 });
 
 test("a wrong entry is not sent", () => {
@@ -594,6 +619,8 @@ test("an output that cannot be switched is never shown as off", async () => {
     max_volt: 12,
     max_ampere: 1,
     max_watt: null,
+    max_ampere_in: null,
+    max_watt_in: null,
     limits_power: false,
     volts: [12],
     fixed_volt: true,
@@ -625,6 +652,8 @@ test("shows which outputs switch together", async () => {
     max_volt: null,
     max_ampere: null,
     max_watt: null,
+    max_ampere_in: null,
+    max_watt_in: null,
     limits_power: false,
     volts: [],
     fixed_volt: false,
@@ -684,7 +713,7 @@ const generator = (signal: Signal | null = SIGNAL, state: Partial<SupplyState> =
     {
       name: "gen",
       class: "FunctionGenerator",
-      limits: { volt: 5, ampere: null, watt: null, load_ohm: 50 },
+      limits: { volt: 5, negative_volt: null, ampere: null, ampere_in: null, watt: null, load_ohm: 50 },
     },
   );
 };

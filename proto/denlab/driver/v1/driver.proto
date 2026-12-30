@@ -154,7 +154,8 @@ message Ratings {
   bool unmeasured_volt = 9;
   bool unmeasured_ampere = 10;
   // The instrument switches the output off by itself above the threshold for
-  // OCP or OPP in SwitchOn. Only matters if fixed_ampere is stated (SAF-019).
+  // OCP or OPP in SwitchOn. Matters if fixed_ampere is stated (SAF-019),
+  // and for a SourceMeasureUnit (SAF-025).
   bool has_ocp = 11;
   bool has_opp = 12;
   // DenLab cannot switch the output, so it may always be on (SAF-018). The
@@ -168,6 +169,11 @@ message Ratings {
   // What an output of the class FunctionGenerator can generate (INS-031). Of the
   // fields above, only unswitchable and switched_with matter for it.
   SignalRatings signals = 15;
+  // Only for the class SourceMeasureUnit (INS-022): the highest current into "+"
+  // and the highest power that the output can absorb. max_ampere and max_watt
+  // are then those out of "+" and for delivering, and min_volt can be negative.
+  optional double max_ampere_in = 16;
+  optional double max_watt_in = 17;
 }
 
 // Every value that is unknown is missing.
@@ -271,6 +277,12 @@ message SwitchOn {
   // one. set_volt and set_ampere are then "not a number". ovp_volt is the
   // highest instantaneous value for both polarities.
   Signal signal = 8;
+  // Only for the class SourceMeasureUnit: thresholds for OVP of negative
+  // voltages, without the sign, and for OCP of the current into "+" (SAF-025).
+  // ovp_negative_volt is 0 if no negative voltage may appear. The driver then sets
+  // it as close to 0 V as the instrument allows.
+  optional double ovp_negative_volt = 9;
+  optional double ocp_in_ampere = 10;
 }
 
 // Has priority: the driver answers all requests that are still waiting with

@@ -132,7 +132,9 @@ impl Check {
             check.lowest = Some(check.lowest.map_or(value, |lowest| lowest.min(value)));
             check.highest = Some(check.highest.map_or(value, |highest| highest.max(value)));
             good &= check.min.is_none_or(|min| value >= min);
-            good &= check.max.is_none_or(|max| value <= max);
+            // A source measure unit can have a negative voltage or current, which must
+            // not pass as a low one. The range itself is never negative.
+            good &= check.max.is_none_or(|max| value.abs() <= max);
         }
         check.verdict = match check.mode {
             Mode::DryRun => Verdict::NotEvaluated,
@@ -1230,6 +1232,22 @@ mod tests {
             verdict: Verdict::NotEvaluated,
         };
         check.evaluated(values.iter().copied())
+    }
+
+    /// @relation(INS-022, scope=function)
+    #[test]
+    fn a_negative_value_does_not_pass_as_a_low_one() {
+        for (value, verdict) in [(-0.01, Verdict::Passed), (-3.0, Verdict::Failed)] {
+            let at_most = Check {
+                min: None,
+                ..check(Mode::DryRun, &[])
+            };
+            let check = Check {
+                mode: Mode::Real,
+                ..at_most
+            };
+            assert_eq!(check.evaluated([value].into_iter()).verdict, verdict);
+        }
     }
 
     /// @relation(INS-019, scope=function)

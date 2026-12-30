@@ -131,6 +131,26 @@ driver sets the thresholds of all, compares the set values of all and then
 switches once. `SwitchOff` for one of them switches off all, and it also replaces
 a waiting `SwitchOn` that has this output in `together`.
 
+## Source measure units
+
+The class `SourceMeasureUnit` is for a power supply whose outputs can have a negative
+voltage, absorb power or both. All rules for a power supply apply. In addition:
+
+- A voltage is positive if `+` has the higher potential, a current if it flows out
+  of `+`. The driver converts the values if the instrument does it differently.
+- In the ratings, `min_volt` can be negative. `max_ampere_in` and `max_watt_in` are
+  the highest current into `+` and the highest power that it can absorb. The service
+  rejects a driver of another class that states one of them. The set current must
+  be within both ratings. `max_watt_in` is only shown so far.
+- State whether the instrument has OPP (`has_opp`). While an output absorbs power, a
+  source determines its voltage. Without OPP, the service therefore checks the power
+  with the voltage limit instead of the set voltage.
+- The set current has no sign and applies to both directions. If the instrument has
+  separate values for them, the driver sets both.
+- `SwitchOn` also contains `ovp_negative_volt`, without the sign, and `ocp_in_ampere`
+  for the current into `+`. The driver sets them as far as the instrument has them.
+  With 0 V, no negative voltage may appear.
+
 ## Function generators
 
 The class `FunctionGenerator` gets the same requests as `PowerSupply`, with

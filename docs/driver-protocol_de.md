@@ -137,6 +137,29 @@ sendet die Version 4 des Protokolls. `SwitchOn` enthält die anderen dann in
 und schaltet dann einmal. `SwitchOff` für einen davon schaltet alle ab und ersetzt
 auch ein wartendes `SwitchOn`, das diesen Ausgang in `together` nennt.
 
+## Source-Measure-Units
+
+Die Klasse `SourceMeasureUnit` ist für ein Netzteil, dessen Ausgänge eine negative
+Spannung haben, Leistung aufnehmen oder beides können. Alle Regeln für ein Netzteil
+gelten. Dazu kommt:
+
+- Eine Spannung ist positiv, wenn `+` das höhere Potential hat, ein Strom, wenn er
+  aus `+` herausfließt. Der Treiber rechnet die Werte um, wenn das Gerät es anders
+  macht.
+- In den Nenndaten kann `min_volt` negativ sein. `max_ampere_in` und `max_watt_in`
+  sind der höchste Strom in `+` hinein und die höchste Leistung, die er aufnehmen
+  kann. Der Dienst lehnt einen Treiber einer anderen Klasse ab, der sie angibt.
+  Der Sollstrom muss innerhalb beider Nennwerte liegen. `max_watt_in` wird bisher nur
+  angezeigt.
+- Gib an, ob das Gerät OPP hat (`has_opp`). Während ein Ausgang Leistung aufnimmt,
+  bestimmt eine Quelle seine Spannung. Ohne OPP prüft der Dienst die Leistung deshalb
+  mit dem Spannungslimit statt mit der Sollspannung.
+- Der Sollstrom hat kein Vorzeichen und gilt für beide Richtungen. Hat das Gerät
+  dafür getrennte Werte, stellt der Treiber beide ein.
+- `SwitchOn` enthält auch `ovp_negative_volt`, ohne Vorzeichen, und `ocp_in_ampere`
+  für den Strom in `+` hinein. Der Treiber stellt sie ein, soweit das Gerät sie hat.
+  Bei 0 V darf keine negative Spannung auftreten.
+
 ## Funktionsgeneratoren
 
 Die Klasse `FunctionGenerator` bekommt dieselben Anfragen wie `PowerSupply`, mit

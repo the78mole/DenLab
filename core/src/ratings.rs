@@ -18,6 +18,14 @@ pub struct Ratings {
     pub max_volt: Option<f64>,
     pub max_ampere: Option<f64>,
     pub max_watt: Option<f64>,
+    /// Of a source measure unit: the highest current into `+`, and the highest
+    /// power that the output can absorb.
+    ///
+    /// @relation(INS-022, scope=line)
+    #[serde(default)]
+    pub max_ampere_in: Option<f64>,
+    #[serde(default)]
+    pub max_watt_in: Option<f64>,
     /// The instrument itself keeps the power below `max_watt`.
     pub limits_power: bool,
     /// The only voltages that the output can have, the lowest one first. Empty:
@@ -69,6 +77,8 @@ impl TryFrom<pb::Ratings> for Ratings {
             mut max_volt,
             max_ampere,
             max_watt,
+            max_ampere_in,
+            max_watt_in,
             limits_power,
             mut volts,
             fixed_volt,
@@ -85,14 +95,18 @@ impl TryFrom<pb::Ratings> for Ratings {
         switched_with.dedup();
         let single = volts.iter().map(|volt| ("volts", Some(*volt)));
         for (name, value) in single.chain([
-            ("min_volt", min_volt),
             ("max_volt", max_volt),
             ("max_ampere", max_ampere),
             ("max_watt", max_watt),
+            ("max_ampere_in", max_ampere_in),
+            ("max_watt_in", max_watt_in),
         ]) {
             if let Some(value) = value.filter(|value| !value.is_finite() || *value < 0.0) {
                 return Err(format!("the driver states {value} as rating {name}"));
             }
+        }
+        if let Some(min) = min_volt.filter(|min| !min.is_finite()) {
+            return Err(format!("the driver states {min} as rating min_volt"));
         }
         volts.sort_by(f64::total_cmp);
         if let [lowest, ..] = volts[..] {
@@ -110,6 +124,8 @@ impl TryFrom<pb::Ratings> for Ratings {
             max_volt,
             max_ampere,
             max_watt,
+            max_ampere_in,
+            max_watt_in,
             limits_power,
             volts,
             fixed_volt,
@@ -135,6 +151,8 @@ impl Ratings {
             max_volt: self.max_volt.or(model.max_volt),
             max_ampere: self.max_ampere.or(model.max_ampere),
             max_watt: self.max_watt.or(model.max_watt),
+            max_ampere_in: self.max_ampere_in.or(model.max_ampere_in),
+            max_watt_in: self.max_watt_in.or(model.max_watt_in),
             limits_power: self.limits_power,
             volts: match self.volts.is_empty() {
                 true => model.volts.clone(),
@@ -193,6 +211,15 @@ impl Ratings {
                 return Err(format!("{ampere} is more than the {max} of the instrument"));
             }
         }
+        // The set current applies to both directions.
+        if let (Some(ampere), Some(max)) = (ampere, self.max_ampere_in) {
+            if above(ampere, max) {
+                let (ampere, max) = (Ampere(ampere), Ampere(max));
+                return Err(format!(
+                    "{ampere} is more than the {max} into + of the instrument"
+                ));
+            }
+        }
         match (volt, ampere) {
             (Some(volt), Some(ampere)) => self.check_power(volt, ampere),
             _ => Ok(()),
@@ -204,11 +231,11 @@ impl Ratings {
         match self.max_watt {
             // Nobody can set such an output to more than it can do.
             _ if self.fixed_volt && self.fixed_ampere => Ok(()),
-            Some(max) if !self.limits_power && above(volt * ampere, max) => Err(format!(
+            Some(max) if !self.limits_power && above(volt.abs() * ampere, max) => Err(format!(
                 "{} and {} allow {}, which is more than the {} of the instrument",
                 Volt(volt),
                 Ampere(ampere),
-                Watt(volt * ampere),
+                Watt(volt.abs() * ampere),
                 Watt(max)
             )),
             _ => Ok(()),
@@ -343,7 +370,13 @@ impl fmt::Display for Ratings {
         let current = self.max_ampere.map(|max| Ampere(max).to_string());
         let current = or_unknown(current, "current", self.fixed_ampere);
         let power = self.max_watt.map(|max| Watt(max).to_string());
-        let known: Vec<_> = [voltage, current, power].into_iter().flatten().collect();
+        let absorbed = [
+            self.max_ampere_in
+                .map(|max| format!("{} into +", Ampere(max))),
+            self.max_watt_in.map(|max| format!("absorbs {}", Watt(max))),
+        ];
+        let known = [voltage, current, power].into_iter().chain(absorbed);
+        let known: Vec<_> = known.flatten().collect();
         match known.is_empty() {
             true => f.write_str("unknown"),
             false => f.write_str(&known.join(", ")),
@@ -354,7 +387,7 @@ impl fmt::Display for Ratings {
 /// Instruments often calculate with 32 bit, so 0.1 A can be 0.1000000015 A.
 /// The tolerance is relative, because a rating can be some microamperes. A value that is not a number may be anything, so it counts as above.
 pub(crate) fn above(value: f64, limit: f64) -> bool {
-    value.is_nan() || value > limit * (1.0 + 1e-6)
+    value.is_nan() || value > limit + limit.abs() * 1e-6
 }
 
 /// Whether two values are the same, apart from the exactness of 32 bit.
@@ -371,6 +404,8 @@ mod tests {
         max_volt: Some(30.0),
         max_ampere: Some(5.0),
         max_watt: Some(100.0),
+        max_ampere_in: None,
+        max_watt_in: None,
         limits_power: false,
         volts: Vec::new(),
         fixed_volt: false,
@@ -439,6 +474,27 @@ mod tests {
         assert_eq!(actual.to_string(), "2 V to 4 V, 5 A, 100 W");
     }
 
+    /// @relation(INS-022, scope=function)
+    #[test]
+    fn source_measure_unit_has_ratings_for_both_directions() {
+        let ratings = Ratings::try_from(pb::Ratings {
+            min_volt: Some(-10.0),
+            max_ampere_in: Some(2.0),
+            max_watt_in: Some(12.0),
+            ..KNOWN
+        });
+        let ratings = ratings.unwrap();
+        assert_eq!(
+            ratings.to_string(),
+            "-10 V to 30 V, 5 A, 100 W, 2 A into +, absorbs 12 W"
+        );
+        assert_eq!(ratings.check(Some(-10.0), Some(2.0)), Ok(()));
+        let error = ratings.check(None, Some(2.1)).unwrap_err();
+        assert!(error.contains("2 A into +"), "{error}");
+        assert!(ratings.check(Some(-10.1), None).is_err());
+        assert!(above(-9.9, -10.0) && !above(-10.0, -10.0) && !above(-10.1, -10.0));
+    }
+
     /// @relation(INS-018, scope=function)
     #[test]
     fn only_the_stated_voltages_are_possible() {
@@ -501,7 +557,7 @@ mod tests {
 
     #[test]
     fn impossible_ratings_are_refused() {
-        for wrong in [f64::NAN, f64::INFINITY, -1.0, 31.0] {
+        for wrong in [f64::NAN, f64::INFINITY, 31.0] {
             let min_volt = Some(wrong);
             assert!(Ratings::try_from(pb::Ratings { min_volt, ..KNOWN }).is_err());
         }
