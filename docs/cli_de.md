@@ -112,6 +112,12 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 
   ![Erwartungswerte und Modell des Prüflings im Editor](images/expected-values.png)
 
+- Dort gibt es auch **Add wait point**. Der Schritt wartet dann zum gewählten
+  Zeitpunkt, bis ein Messwert in seinen Grenzen liegt. Die Zeitleiste zeigt
+  Wartepunkte als gelbe Balken.
+
+  ![Wartepunkt im Editor](images/wait-point.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
   ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
@@ -550,6 +556,9 @@ steps:
   bleibt. Mit `transition: linear` ändern sich Spannung und Strombegrenzung
   gleichmäßig ab dem letzten Ereignis, das sie nennt. Im Beispiel steigt die
   Spannung von 12 V bei 10 s auf 24 V bei 20 s.
+- **Wartepunkte** (`wait_until`): Der Schritt wartet, bis ein Messwert in seinem
+  Bereich liegt, zum Beispiel bis die Versorgungsspannung erreicht ist. Siehe
+  [Auf einen Messwert warten](#auf-einen-messwert-warten).
 - **Erwartungswerte:** Jede Messung zwischen `from` und `to` muss zwischen `min`
   und `max` liegen, und es muss mindestens eine geben. Die Spannung ist die am
   Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind.
@@ -580,10 +589,40 @@ nur Du kannst sagen, welche Werte erwartet werden. Was fehlt, steht als Kommenta
 am Anfang der Datei, etwa ein abgelehnter Sollwert oder ein ausgelöster Schutz.
 JSON kennt keine Kommentare, dort wird es nur angezeigt.
 
+### Auf einen Messwert warten
+
+Oft kommt es nur auf die Reihenfolge an: einschalten, warten, bis die Spannung
+erreicht ist, dann weiter. Das macht ein Wartepunkt:
+
+```yaml
+    wait_until:
+      - {at: 5 s, signal: eingang, voltage: {min: 11.5 V}, for: 200 ms, timeout: 10 s}
+```
+
+- `voltage` oder `current` nennt den Bereich, mit `min`, `max` oder beiden. Mit
+  `for` müssen alle Messungen so lange darin liegen, und mindestens zwei. Ohne
+  `for` genügt eine. Ist die Bedingung schon erfüllt, geht es nach der nächsten
+  Messung weiter.
+- **Solange der Schritt wartet, steht seine Zeit still**, und die Ausgänge
+  behalten ihre Werte. Ereignisse zur Zeit des Wartepunkts kommen vorher, alle
+  späteren erst danach. Eine lineare Rampe darf nicht über einen Wartepunkt gehen.
+- Erwartungswerte, in deren Zeit der Wartepunkt liegt, werden auch beim Warten
+  geprüft. Bei Werten, die erst dann erreicht werden, `from` etwas später
+  beginnen lassen.
+- `timeout` ist die längste Wartezeit. Ist die Bedingung bis dahin nicht erfüllt,
+  ist der Schritt fehlgeschlagen, DenLab schaltet ab, und der Test bricht ab. Bei
+  einer der `variants` gilt der Fehler damit als gefunden, und der Test läuft
+  weiter.
+- Ohne Modell gibt es in einer Simulation nichts, worauf man warten könnte.
+  DenLab überspringt den Wartepunkt dann und sagt das.
+- DenLab wertet dafür die Messungen aus, etwa 5 je Sekunde. Für einen genauen
+  gemeinsamen Beginn zweier Signale ist das nicht gedacht.
+
 ### Einen Test ausführen
 
 `denlab test run` startet einen Test im Dienst und wartet auf sein Ende. Strg+C
-beendet ihn. Das Ergebnis nennt zu jedem Erwartungswert, was gemessen wurde, und
+beendet ihn. Das Ergebnis nennt zu jedem Wartepunkt, wie lange der Test gewartet
+hat, zu jedem Erwartungswert, was gemessen wurde, und
 ob das ein Trockenlauf, eine Simulation oder ein echtes Gerät war. Der Exit-Code
 ist 0, wenn nichts falsch war, 7, wenn ein Messwert nicht wie erwartet war, und 5,
 wenn der Test abgebrochen wurde. Die Ausgänge des Tests müssen am Anfang aus sein.

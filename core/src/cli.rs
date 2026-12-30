@@ -827,6 +827,16 @@ fn warn(views: &[InstrumentView]) {
 }
 
 fn print_test(run: &TestRun) {
+    for wait in &run.waits {
+        say(format!(
+            "  Step {}, waiting at {} for {}: {}, {}",
+            wait.step,
+            Second(wait.at),
+            wait.condition(),
+            wait.verdict,
+            wait.result(),
+        ));
+    }
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {
         say(format!(

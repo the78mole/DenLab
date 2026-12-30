@@ -139,6 +139,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
             name: "Recorded session".into(),
             duration: seconds(end.max(1)),
             signals,
+            wait_until: Vec::new(),
             expected: Vec::new(),
             model: None,
             variants: Default::default(),

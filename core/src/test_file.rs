@@ -40,6 +40,9 @@ pub struct Step {
     #[serde(deserialize_with = "unique")]
     #[schemars(extend("minProperties" = 1))]
     pub signals: BTreeMap<String, Signal>,
+    /// Where the step waits for a measured value, in the order of time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_until: Vec<Wait>,
     /// What is measured if the device under test is good.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expected: Vec<Expected>,
@@ -124,6 +127,47 @@ pub struct Expected {
     )]
     #[schemars(with = "Range<Ampere>")]
     pub current: Option<Range<Ampere>>,
+}
+
+/// The step waits here until a measured value is within a range. Meanwhile, its
+/// time stands still and its outputs keep their settings.
+///
+/// @relation(TST-039, TST-040, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{"required": ["voltage"]}, {"required": ["current"]}]))]
+pub struct Wait {
+    /// Time in the step. Events at the same time come first.
+    pub at: Second,
+    /// Name of a signal of this step, at which is measured.
+    pub signal: String,
+    /// Either the voltage or the current.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<Volt>")]
+    pub voltage: Option<Range<Volt>>,
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Range<Ampere>")]
+    pub current: Option<Range<Ampere>>,
+    /// How long all measurements must be within the range, at least two of
+    /// them. Without it, one measurement is enough.
+    #[serde(
+        default,
+        rename = "for",
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Second")]
+    pub hold: Option<Second>,
+    /// Longest waiting time. After that, the step has failed.
+    pub timeout: Second,
 }
 
 /// Lowest and highest value that is good. At least one of them.
@@ -374,6 +418,15 @@ impl Step {
             let limits = &setup.outputs[instrument].limits;
             signal.check(self.duration, limits).map_err(error)?;
         }
+        let mut before = None;
+        for wait in &self.wait_until {
+            let error = |e| format!("waiting at {}: {e}", wait.at);
+            if before.is_some_and(|before| before >= wait.at) {
+                return Err(error("it must be later than the one before".into()));
+            }
+            before = Some(wait.at);
+            wait.check(self).map_err(error)?;
+        }
         for expected in &self.expected {
             expected
                 .check(self)
@@ -385,7 +438,7 @@ impl Step {
             if self.model.is_none() {
                 return Err(error("the step itself has no model".into()));
             }
-            if self.expected.is_empty() {
+            if self.expected.is_empty() && self.wait_until.is_empty() {
                 return Err(error("the step has no expected values".into()));
             }
             self.check_models(&variant.model).map_err(error)?;
@@ -446,6 +499,44 @@ impl Expected {
         }
         self.voltage.iter().try_for_each(Range::check)?;
         self.current.iter().try_for_each(Range::check)
+    }
+}
+
+impl Wait {
+    /// @relation(TST-039, TST-040, scope=function)
+    fn check(&self, step: &Step) -> Result<(), String> {
+        if !step.signals.contains_key(&self.signal) {
+            return Err(format!("the step has no signal \"{}\"", self.signal));
+        }
+        if self.at > step.duration {
+            return Err(format!("the step ends at {}", step.duration));
+        }
+        match (&self.voltage, &self.current) {
+            (Some(voltage), None) => voltage.check()?,
+            (None, Some(current)) => current.check()?,
+            _ => return Err("either \"voltage\" or \"current\" must be stated".into()),
+        }
+        if self.timeout.0 <= 0.0 {
+            return Err("\"timeout\" must be more than 0 s".into());
+        }
+        if self.timeout > LONGEST {
+            return Err(format!("\"timeout\" must be at most {LONGEST}"));
+        }
+        if self.hold.is_some_and(|hold| hold.0 <= 0.0) {
+            return Err("\"for\" must be more than 0 s".into());
+        }
+        if self.hold.is_some_and(|hold| hold >= self.timeout) {
+            return Err("\"for\" must be less than \"timeout\"".into());
+        }
+        for (name, signal) in &step.signals {
+            if let Some(end) = signal.ramp_across(self.at) {
+                return Err(format!(
+                    "the signal \"{name}\" has a linear transition until {end}, which must not \
+                     go across it"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -536,6 +627,18 @@ impl Signal {
             return Err("there is no event".into());
         }
         self.check_limits(limits)
+    }
+
+    /// End of a linear transition that begins before this time and ends after it.
+    fn ramp_across(&self, time: Second) -> Option<Second> {
+        let of = |is_stated: fn(&Event) -> bool| {
+            let mut stated = self.events.iter().filter(|event| is_stated(event));
+            let before = stated.clone().rfind(|event| event.at <= time)?;
+            let next = stated.find(|event| event.at > time)?;
+            let ramp = next.transition == Transition::Linear && before.at < time;
+            ramp.then_some(next.at)
+        };
+        of(|event| event.voltage.is_some()).or_else(|| of(|event| event.current_limit.is_some()))
     }
 
     /// Between two events, voltage and current limit are straight lines. So
@@ -663,6 +766,7 @@ connections:
                 name: "One".into(),
                 duration: Second(30.0),
                 signals: signals.collect(),
+                wait_until: vec![],
                 expected: vec![],
                 model: None,
                 variants: BTreeMap::new(),
@@ -875,6 +979,53 @@ connections:
         }
     }
 
+    /// @relation(TST-039, TST-040, scope=function)
+    #[test]
+    fn wait_point_needs_one_range_and_no_ramp_across_it() {
+        let checked = |wait: &str| {
+            // Ramps from 1 s to 2 s and from 4 s to 6 s.
+            let text = format!(
+                "name: a\nsteps:\n- {{name: b, duration: 10 s, wait_until: [{wait}], signals: \
+                 {{vin: {{type: dc_supply, hi: dut.VIN, lo: dut.GND, events: [\
+                 {{at: 1 s, voltage: 5 V, current_limit: 1 A, output: true}}, \
+                 {{at: 2 s, voltage: 6 V, transition: linear}}, \
+                 {{at: 4 s, current_limit: 1 A}}, {{at: 5 s, output: true}}, \
+                 {{at: 6 s, current_limit: 2 A, transition: linear}}]}}}}}}"
+            );
+            let test: Test = serde_yaml_ng::from_str(&text).map_err(|e| e.to_string())?;
+            let again = serde_yaml_ng::from_str::<Test>(&test.yaml(&[])).unwrap();
+            assert_eq!(again, test);
+            test.check(&Setup::parse(SETUP).unwrap())
+        };
+        let wait = |at: &str, more: &str| {
+            format!("{{at: {at}, signal: vin, timeout: 5 s, voltage: {{min: 4 V}}{more}}}")
+        };
+        for at in ["0 s", "1 s", "2 s", "3 s", "4 s", "6 s", "10 s"] {
+            assert_eq!(checked(&wait(at, ", for: 1 s")), Ok(()), "{at}");
+        }
+        let base = "at: 3 s, signal: vin";
+        for (wait, reason) in [
+            (wait("1.5 s", ""), "linear transition until 2 s"),
+            (wait("5 s", ""), "linear transition until 6 s"),
+            (wait("11 s", ""), "ends at 10 s"),
+            (wait("3 s", ", current: {min: 1 A}"), "either"),
+            (format!("{{{base}, timeout: 5 s}}"), "either"),
+            (format!("{{{base}, timeout: 5 s, current: {{}}}}"), "stated"),
+            (format!("{{{base}, voltage: {{min: 1 V}}}}"), "`timeout`"),
+            (
+                format!("{{{base}, voltage: {{min: 1 V}}, timeout: 0 s}}"),
+                "more than 0 s",
+            ),
+            (wait("3 s", ", for: 0 s"), "more than 0 s"),
+            (wait("3 s", ", for: 5 s"), "less than"),
+            (wait("3 s", "").replace("vin", "vout"), "no signal \"vout\""),
+            (format!("{0}, {0}", wait("3 s", "")), "later"),
+        ] {
+            let error = checked(&wait).unwrap_err();
+            assert!(error.contains(reason), "{error} instead of {reason}");
+        }
+    }
+
     /// @relation(TST-013, scope=function)
     #[test]
     fn variant_needs_a_model_of_the_step_and_expected_values() {
@@ -955,6 +1106,7 @@ connections:
                 name: "yes".into(),
                 duration: Second(0.25),
                 signals: [("on".to_string(), signal(RAMP))].into(),
+                wait_until: vec![],
                 expected: vec![],
                 model: Some(BTreeMap::new()),
                 variants: [(

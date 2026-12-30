@@ -18,8 +18,8 @@ use crate::driver::Values;
 use crate::ratings::{same, Ratings};
 use crate::recording::rfc3339;
 use crate::service::{not_carried_out, rejected, Connection, Error, OffResult, Service, State};
-use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test};
-use crate::units::{Ampere, Volt};
+use crate::test_file::{self, Expected, Models, Must, Range, Settings, Signal, Step, Test, Wait};
+use crate::units::{Ampere, Second, Volt};
 
 /// Time between two set values of a ramp and between two looks at the
 /// instruments.
@@ -91,29 +91,148 @@ pub struct Check {
     pub verdict: Verdict,
 }
 
-impl Check {
-    fn show(&self, value: f64) -> String {
-        match self.quantity {
-            Quantity::Voltage => Volt(value).to_string(),
-            Quantity::Current => Ampere(value).to_string(),
+impl Quantity {
+    fn show(self, value: f64) -> String {
+        match self {
+            Self::Voltage => Volt(value).to_string(),
+            Self::Current => Ampere(value).to_string(),
         }
     }
 
-    /// The limits in words.
-    pub fn expected(&self) -> String {
-        match (self.min, self.max) {
+    /// Limits in words.
+    fn range(self, min: Option<f64>, max: Option<f64>) -> String {
+        match (min, max) {
             (Some(min), Some(max)) => format!("{} to {}", self.show(min), self.show(max)),
             (Some(min), None) => format!("at least {}", self.show(min)),
             (None, Some(max)) => format!("at most {}", self.show(max)),
             (None, None) => "nothing".into(),
         }
     }
+}
+
+/// Whether a measured value is within the limits. One that is not a number is
+/// not.
+fn within(value: f64, min: Option<f64>, max: Option<f64>) -> bool {
+    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+}
+
+/// A point at which a step has waited for a measured value. Values in volts and
+/// amperes, times in seconds.
+///
+/// @relation(TST-039, scope=class)
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitResult {
+    /// Number of the step, from 1.
+    pub step: usize,
+    pub step_name: String,
+    pub mode: Mode,
+    pub signal: String,
+    pub instrument: String,
+    pub quantity: Quantity,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// Time in the step.
+    pub at: f64,
+    /// How long the value had to be within the limits.
+    pub hold: Option<f64>,
+    pub timeout: f64,
+    /// How long the step has waited. `null` if it has skipped the point,
+    /// because there is no model.
+    pub waited: Option<f64>,
+    /// The last measured value.
+    pub last: Option<f64>,
+    pub verdict: Verdict,
+}
+
+impl WaitResult {
+    fn new(wait: &Wait, step: &Step, number: usize, instrument: &str, mode: Mode) -> Self {
+        let (quantity, min, max) = match (&wait.voltage, &wait.current) {
+            (Some(Range { min, max }), _) => {
+                (Quantity::Voltage, min.map(|v| v.0), max.map(|v| v.0))
+            }
+            (_, Some(Range { min, max })) => {
+                (Quantity::Current, min.map(|a| a.0), max.map(|a| a.0))
+            }
+            _ => unreachable!("the test was checked"),
+        };
+        Self {
+            step: number,
+            step_name: step.name.clone(),
+            mode,
+            signal: wait.signal.clone(),
+            instrument: instrument.into(),
+            quantity,
+            min,
+            max,
+            at: wait.at.0,
+            hold: wait.hold.map(|hold| hold.0),
+            timeout: wait.timeout.0,
+            waited: None,
+            last: None,
+            verdict: Verdict::NotEvaluated,
+        }
+    }
+
+    /// What the step waits for, in words.
+    pub fn condition(&self) -> String {
+        let range = self.quantity.range(self.min, self.max);
+        let hold = self.hold.map(|hold| format!(" for {}", Second(hold)));
+        let hold = hold.unwrap_or_default();
+        format!("{} of {} {range}{hold}", self.quantity, self.signal)
+    }
+
+    /// What has happened, in words.
+    pub fn result(&self) -> String {
+        let Some(waited) = self.waited else {
+            return format!("skipped, {}", self.mode);
+        };
+        let waited = format!("{waited:.1} s");
+        let last = self.last.map(|last| self.quantity.show(last));
+        let last = last.unwrap_or("nothing".into());
+        match self.verdict {
+            Verdict::Passed => format!("met after {waited}"),
+            Verdict::Failed => format!("not met within {waited}, last measured {last}"),
+            Verdict::NotEvaluated => format!("aborted after {waited}, last measured {last}"),
+        }
+    }
+
+    /// Whether the condition is met with another measurement. `since` is the
+    /// time of the first one without interruption that is within the limits.
+    fn is_met(&mut self, state: &State, since: &mut Option<u64>) -> Result<bool, String> {
+        let value = match self.quantity {
+            Quantity::Voltage => state.volt,
+            Quantity::Current => state.ampere,
+        };
+        let value = value.filter(|value| value.is_finite());
+        let value = value
+            .ok_or_else(|| format!("{} does not measure the {}", self.instrument, self.quantity))?;
+        self.last = Some(value);
+        if !within(value, self.min, self.max) {
+            *since = None;
+            return Ok(false);
+        }
+        let Some(hold) = self.hold else {
+            return Ok(true);
+        };
+        // The first one alone does not last for any time.
+        let first = *since.get_or_insert(state.time_ns);
+        let lasted = state.time_ns.saturating_sub(first);
+        Ok(lasted > 0 && lasted as f64 >= hold * 1e9)
+    }
+}
+
+impl Check {
+    /// The limits in words.
+    pub fn expected(&self) -> String {
+        self.quantity.range(self.min, self.max)
+    }
 
     /// The lowest and the highest measured value.
     pub fn measured(&self) -> String {
         match (self.lowest, self.highest) {
             (Some(lowest), Some(highest)) => {
-                let (lowest, highest) = (self.show(lowest), self.show(highest));
+                let show = |value| self.quantity.show(value);
+                let (lowest, highest) = (show(lowest), show(highest));
                 match lowest == highest {
                     true => lowest,
                     false => format!("{lowest} to {highest}"),
@@ -131,8 +250,7 @@ impl Check {
             check.measurements += 1;
             check.lowest = Some(check.lowest.map_or(value, |lowest| lowest.min(value)));
             check.highest = Some(check.highest.map_or(value, |highest| highest.max(value)));
-            good &= check.min.is_none_or(|min| value >= min);
-            good &= check.max.is_none_or(|max| value <= max);
+            good &= within(value, check.min, check.max);
         }
         check.verdict = match check.mode {
             Mode::DryRun => Verdict::NotEvaluated,
@@ -158,15 +276,20 @@ pub struct VariantResult {
     /// the case if it must fail and a check has failed. Without a measurement,
     /// nobody knows whether the fault was found, so that is never good.
     pub verdict: Verdict,
+    /// If the condition of a wait point was not met, only what was expected
+    /// until then.
     pub checks: Vec<Check>,
+    #[serde(default)]
+    pub waits: Vec<WaitResult>,
 }
 
 impl VariantResult {
     fn evaluated(mut self) -> Self {
-        let is = |verdict| move |check: &Check| check.verdict == verdict;
-        let found = if self.checks.iter().any(is(Verdict::Failed)) {
+        let checks = self.checks.iter().map(|check| check.verdict);
+        let mut verdicts = checks.chain(self.waits.iter().map(|wait| wait.verdict));
+        let found = if verdicts.clone().any(|verdict| verdict == Verdict::Failed) {
             Some(Must::Fail)
-        } else if !self.checks.is_empty() && self.checks.iter().all(is(Verdict::Passed)) {
+        } else if verdicts.clone().count() > 0 && verdicts.all(|v| v == Verdict::Passed) {
             Some(Must::Pass)
         } else {
             None
@@ -211,6 +334,9 @@ pub struct TestRun {
     /// The other model with which the step is running.
     #[serde(default)]
     pub variant: Option<String>,
+    /// What the step is waiting for now, in words.
+    #[serde(default)]
+    pub waiting: Option<String>,
     /// Longest time in seconds by which a change was started too late.
     pub delay: f64,
     /// Why the test was aborted.
@@ -230,6 +356,9 @@ pub struct TestRun {
     /// Results of the steps that are over.
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Where these steps have waited, also the one that has failed there.
+    #[serde(default)]
+    pub waits: Vec<WaitResult>,
     #[serde(default)]
     pub variants: Vec<VariantResult>,
 }
@@ -271,7 +400,9 @@ impl TestRun {
             (Progress::Aborted, _) => "Aborted",
             (_, Verdict::Passed) => "Passed",
             (_, Verdict::Failed) => "Failed",
-            _ if self.checks.is_empty() => "Completed, nothing was expected",
+            _ if self.checks.is_empty() && self.waits.is_empty() => {
+                "Completed, nothing was expected"
+            }
             _ => "Completed, not everything was evaluated",
         }
     }
@@ -282,11 +413,13 @@ impl TestRun {
     /// @relation(TST-012, TST-013, TST-014, scope=function)
     fn verdict(&self) -> Verdict {
         let checks = self.checks.iter().map(|check| check.verdict);
-        let mut verdicts = checks.chain(self.variants.iter().map(|variant| variant.verdict));
+        let steps = checks.chain(self.waits.iter().map(|wait| wait.verdict));
+        let evaluated = steps.clone().count() > 0;
+        let mut verdicts = steps.chain(self.variants.iter().map(|variant| variant.verdict));
         if verdicts.clone().any(|verdict| verdict == Verdict::Failed) {
             Verdict::Failed
         } else if self.progress == Progress::Completed
-            && !self.checks.is_empty()
+            && evaluated
             && verdicts.all(|verdict| verdict == Verdict::Passed)
         {
             Verdict::Passed
@@ -355,6 +488,7 @@ impl Player {
                 true => Progress::Completed,
                 false => Progress::Aborted,
             };
+            run.waiting = None;
             run.error = (!errors.is_empty()).then(|| errors.join("; "));
             run.outputs_off = off;
             run.ended = Some(rfc3339(ended_ns));
@@ -404,14 +538,60 @@ struct Measured<'a> {
     states: Vec<State>,
 }
 
-/// Compares the measurements of a step that started at `started_ns` with what it
-/// expects. `mode` says where those of an instrument come from.
+/// The timeline of a running step. It stands still while the step waits.
+///
+/// @relation(TST-040, scope=class)
+struct Timeline {
+    started_ns: u64,
+    pauses: Vec<Pause>,
+}
+
+struct Pause {
+    /// Time in the step.
+    at: f64,
+    begin_ns: u64,
+    /// Not known while it lasts.
+    end_ns: Option<u64>,
+}
+
+impl Timeline {
+    /// Time in the step in seconds, for a time on the clock of the measurements.
+    /// It is negative before the step.
+    fn time(&self, clock_ns: u64) -> f64 {
+        let mut before = 0;
+        for pause in &self.pauses {
+            if clock_ns < pause.begin_ns {
+                break;
+            }
+            match pause.end_ns {
+                Some(end) if clock_ns >= end => before += end - pause.begin_ns,
+                _ => return pause.at,
+            }
+        }
+        (clock_ns as f64 - self.started_ns as f64 - before as f64) / 1e9
+    }
+
+    /// Whether something is expected of a measurement.
+    fn is_in(&self, expected: &Expected, state: &State) -> bool {
+        (expected.from.0..=expected.to.0).contains(&self.time(state.time_ns))
+    }
+}
+
+/// What a step has shown.
+struct Played {
+    checks: Vec<Check>,
+    waits: Vec<WaitResult>,
+    /// Why the step has ended before its time. Its outputs are off then.
+    failed: Option<String>,
+}
+
+/// Compares the measurements of a step with what it expects. `mode` says where those of an instrument come from.
 ///
 /// @relation(TST-011, TST-012, TST-015, scope=function)
 fn checks(
     step: &Step,
     number: usize,
-    started_ns: u64,
+    timeline: &Timeline,
     measured: &BTreeMap<&str, Measured>,
     mode: impl Fn(&str) -> Mode,
 ) -> Vec<Check> {
@@ -422,7 +602,7 @@ fn checks(
         } = &measured[expected.signal.as_str()];
         let states = states
             .iter()
-            .filter(|state| is_in(expected, state, started_ns));
+            .filter(|state| timeline.is_in(expected, state));
         let check = |quantity, min, max| Check {
             step: number,
             step_name: step.name.clone(),
@@ -542,9 +722,10 @@ fn switched_alone(
     })
 }
 
-/// Says which expected value an instrument does not measure.
+/// Says which value an instrument does not measure that a test expects or waits
+/// for.
 ///
-/// @relation(INS-018, scope=function)
+/// @relation(INS-018, TST-039, scope=function)
 fn not_measured(
     test: &Test,
     setup: &crate::setup::Setup,
@@ -552,29 +733,28 @@ fn not_measured(
     ratings: &Ratings,
 ) -> Option<String> {
     let of_step = |step: &Step| {
-        step.expected.iter().find_map(|expected| {
-            let signal = step.signals.get(&expected.signal)?;
-            if signal.instrument(setup).ok()? != name {
-                return None;
-            }
-            let what = match expected {
-                _ if expected.voltage.is_some() && ratings.unmeasured_volt => "voltage",
-                _ if expected.current.is_some() && ratings.unmeasured_ampere => "current",
-                _ => return None,
-            };
-            Some(format!(
-                "step \"{}\": signal \"{}\": {name} does not measure the {what}",
-                step.name, expected.signal
-            ))
-        })
+        let expected = step.expected.iter();
+        let expected = expected.map(|e| (&e.signal, e.voltage.is_some(), e.current.is_some()));
+        let waits = step.wait_until.iter();
+        let waits = waits.map(|w| (&w.signal, w.voltage.is_some(), w.current.is_some()));
+        expected
+            .chain(waits)
+            .find_map(|(signal, voltage, current)| {
+                if step.signals.get(signal)?.instrument(setup).ok()? != name {
+                    return None;
+                }
+                let what = match () {
+                    _ if voltage && ratings.unmeasured_volt => "voltage",
+                    _ if current && ratings.unmeasured_ampere => "current",
+                    _ => return None,
+                };
+                Some(format!(
+                    "step \"{}\": signal \"{signal}\": {name} does not measure the {what}",
+                    step.name
+                ))
+            })
     };
     test.steps.iter().find_map(of_step)
-}
-
-/// Whether something is expected of a measurement.
-fn is_in(expected: &Expected, state: &State, started_ns: u64) -> bool {
-    let time = state.time_ns as f64 - started_ns as f64;
-    (expected.from.0 * 1e9..=expected.to.0 * 1e9).contains(&time)
 }
 
 impl Service {
@@ -699,6 +879,7 @@ impl Service {
                 steps: test.steps.len(),
                 step_name: test.steps[0].name.clone(),
                 variant: None,
+                waiting: None,
                 delay: 0.0,
                 error: None,
                 outputs_off: None,
@@ -706,6 +887,7 @@ impl Service {
                 ended: None,
                 verdict: Verdict::NotEvaluated,
                 checks: Vec::new(),
+                waits: Vec::new(),
                 variants: Vec::new(),
             });
             let abort = watch::Sender::new(None);
@@ -872,8 +1054,15 @@ impl Service {
             let result = self.play_step(step, step.model.as_ref(), run, abort).await;
             // A command that fails because of the abort is not the reason.
             aborted(abort)?;
-            let checks = result.map_err(|e| format!("step \"{}\": {e}", step.name))?;
-            run.send_modify(|run| run.checks.extend(checks));
+            let error = |e| format!("step \"{}\": {e}", step.name);
+            let played = result.map_err(error)?;
+            run.send_modify(|run| {
+                run.checks.extend(played.checks);
+                run.waits.extend(played.waits);
+            });
+            // The next steps would begin without what this one has waited for.
+            // @relation(TST-008, TST-039, scope=line)
+            played.failed.map_or(Ok(()), |e| Err(error(e)))?;
             self.play_variants(step, run, abort).await?;
         }
         Ok(())
@@ -898,7 +1087,8 @@ impl Service {
             run.send_modify(|run| run.variant = Some(name.clone()));
             let result = self.play_step(step, Some(&variant.model), run, abort).await;
             aborted(abort)?;
-            let checks =
+            // If it has waited in vain, that is what the step shows with this model.
+            let Played { checks, waits, .. } =
                 result.map_err(|e| format!("step \"{}\", variant \"{name}\": {e}", step.name))?;
             run.send_modify(|run| {
                 let result = VariantResult {
@@ -908,6 +1098,7 @@ impl Service {
                     must: variant.must,
                     verdict: Verdict::NotEvaluated,
                     checks,
+                    waits,
                 };
                 run.variants.push(result.evaluated());
             });
@@ -921,7 +1112,7 @@ impl Service {
         model: Option<&Models>,
         run: &watch::Sender<TestRun>,
         abort: &Abort,
-    ) -> Result<Vec<Check>, String> {
+    ) -> Result<Played, String> {
         let mut signals = BTreeMap::new();
         let mut measurements = BTreeMap::new();
         let setup = &self.setup.setup;
@@ -967,19 +1158,31 @@ impl Service {
             .signals
             .values()
             .flat_map(|signal| signal.events.iter().map(|event| event.at.0))
+            .chain(step.wait_until.iter().map(|wait| wait.at.0))
             .collect();
         events.sort_by(f64::total_cmp);
         events.dedup();
         let mut events = events.into_iter().peekable();
         let duration = step.duration.0;
-        let started = Instant::now();
-        let started_ns = self.now_ns();
+        let mode = |instrument: &str| match model {
+            _ if !self.simulated(instrument) => Mode::Real,
+            Some(_) => Mode::Simulation,
+            None => Mode::DryRun,
+        };
+        let number = run.borrow().step;
+        let mut waits = Vec::new();
+        let mut failed = None;
+        let mut started = Instant::now();
+        let mut timeline = Timeline {
+            started_ns: self.now_ns(),
+            pauses: Vec::new(),
+        };
         // A long step has many measurements.
-        let needed = |signal: &str, state: &State| {
+        let needed = |timeline: &Timeline, signal: &str, state: &State| {
             let expected = step.expected.iter();
             expected
                 .filter(|expected| expected.signal == signal)
-                .any(|expected| is_in(expected, state, started_ns))
+                .any(|expected| timeline.is_in(expected, state))
         };
         let mut look = 0.0;
         loop {
@@ -1026,7 +1229,55 @@ impl Service {
             try_join_all(changes).await?;
             for (signal, measured) in &mut measurements {
                 receive(measured)?;
-                measured.states.retain(|state| needed(signal, state));
+                let states = &mut measured.states;
+                states.retain(|state| needed(&timeline, signal, state));
+            }
+            let mut here = step.wait_until.iter();
+            if let Some(wait) = here.find(|wait| event == Some(wait.at.0)) {
+                let name = measurements[wait.signal.as_str()].instrument;
+                let mut result = WaitResult::new(wait, step, number, name, mode(name));
+                if result.mode != Mode::DryRun {
+                    // What came late until here does not move the timeline either.
+                    let begin_ns = self.now_ns() - due.elapsed().as_nanos() as u64;
+                    timeline.pauses.push(Pause {
+                        at: time,
+                        begin_ns,
+                        end_ns: None,
+                    });
+                    run.send_modify(|run| run.waiting = Some(result.condition()));
+                    let look = |measurements: &mut BTreeMap<&str, Measured>| {
+                        for (signal, measured) in measurements {
+                            let states = &mut measured.states;
+                            states.retain(|state| needed(&timeline, signal, state));
+                        }
+                        let mut groups = groups.values();
+                        groups.try_for_each(|group| self.all_still_on(group))
+                    };
+                    let waited = self
+                        .wait_for(&mut result, &mut measurements, look, abort)
+                        .await;
+                    run.send_modify(|run| {
+                        run.waiting = None;
+                        // Otherwise, nothing would say how long it has waited.
+                        if waited.is_err() && run.variant.is_none() {
+                            run.waits.append(&mut waits);
+                            run.waits.push(result.clone());
+                        }
+                    });
+                    waited?;
+                    let pause = due.elapsed();
+                    started += pause;
+                    let pauses = timeline.pauses.last_mut();
+                    pauses.expect("it was added").end_ns = Some(begin_ns + pause.as_nanos() as u64);
+                }
+                if result.verdict == Verdict::Failed {
+                    let (condition, result) = (result.condition(), result.result());
+                    failed = Some(format!("waiting for {condition}: {result}"));
+                }
+                waits.push(result);
+                if failed.is_some() {
+                    break;
+                }
             }
             look = started.elapsed().as_secs_f64().max(time) + TICK.as_secs_f64();
         }
@@ -1035,14 +1286,79 @@ impl Service {
             .map(|output| (output.name, output.settings.output_on))
             .collect();
         self.planned_off(&outputs).await?;
-        measurements.values_mut().try_for_each(receive)?;
-        let mode = |instrument: &str| match model {
-            _ if !self.simulated(instrument) => Mode::Real,
-            Some(_) => Mode::Simulation,
-            None => Mode::DryRun,
+        if failed.is_none() {
+            measurements.values_mut().try_for_each(receive)?;
+        }
+        let mut checks = checks(step, number, &timeline, &measurements, mode);
+        if let (true, Some(last)) = (failed.is_some(), waits.last()) {
+            // The others were never reached.
+            checks.retain(|check| check.from <= last.at);
+        }
+        Ok(Played {
+            checks,
+            waits,
+            failed,
+        })
+    }
+
+    /// Waits until a condition is met or its time is over. `look` is called after
+    /// each look at the instruments and says why the step must end.
+    ///
+    /// @relation(TST-039, TST-040, scope=function)
+    async fn wait_for(
+        &self,
+        result: &mut WaitResult,
+        measurements: &mut BTreeMap<&str, Measured<'_>>,
+        look: impl Fn(&mut BTreeMap<&str, Measured<'_>>) -> Result<(), String>,
+        abort: &Abort,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        let timeout = Duration::from_secs_f64(result.timeout);
+        let last_ns = self.now_ns() + timeout.as_nanos() as u64;
+        let wait = async {
+            // An answer that is on its way can be from before the last change.
+            let view = self.read_alone(&result.instrument).await;
+            let state = view.map_err(|e| e.message)?.state;
+            let first_ns = state.ok_or("the instrument cannot be read")?.time_ns;
+            let mut since = None;
+            loop {
+                aborted(abort)?;
+                let over = started.elapsed() >= timeout;
+                let signal = result.signal.as_str();
+                let known = measurements[signal].states.len();
+                measurements.values_mut().try_for_each(receive)?;
+                let new = measurements[signal].states[known..].to_vec();
+                look(measurements)?;
+                for state in new {
+                    if !(first_ns..=last_ns).contains(&state.time_ns) {
+                        continue;
+                    }
+                    if result.is_met(&state, &mut since)? {
+                        return Ok(Verdict::Passed);
+                    }
+                }
+                if over {
+                    // Then nobody knows whether the condition was met.
+                    result.last.ok_or("a measurement is missing")?;
+                    return Ok(Verdict::Failed);
+                }
+                let next = (started + timeout).min(Instant::now() + TICK);
+                let mut abort_now = abort.clone();
+                tokio::select! {
+                    _ = abort_now.wait_for(Option::is_some) => {}
+                    _ = sleep_until(next.into()) => {}
+                }
+            }
         };
-        let number = run.borrow().step;
-        Ok(checks(step, number, started_ns, &measurements, mode))
+        let verdict: Result<_, String> = wait.await;
+        let waited = started.elapsed().as_secs_f64();
+        result.waited = Some(waited);
+        let error = |e| {
+            let condition = result.condition();
+            format!("after waiting {waited:.1} s for {condition}: {e}")
+        };
+        result.verdict = verdict.map_err(error)?;
+        Ok(())
     }
 
     /// The same for all outputs that only switch together.
@@ -1283,7 +1599,11 @@ mod tests {
             };
             // The step has started 10 s after the clock.
             let measured = BTreeMap::from([("a", measured)]);
-            checks(&step, 2, 10_000_000_000, &measured, |_| Mode::Simulation)
+            let timeline = Timeline {
+                started_ns: 10_000_000_000,
+                pauses: Vec::new(),
+            };
+            checks(&step, 2, &timeline, &measured, |_| Mode::Simulation)
         };
         let outside = || [state(10_999, 9.0, 9.0), state(12_001, 9.0, 9.0)];
         let mut states = vec![state(11_000, 4.0, 0.5), state(12_000, 6.0, 1.5)];
@@ -1300,6 +1620,116 @@ mod tests {
         assert!(checks.iter().all(|check| check.verdict == Verdict::Failed));
     }
 
+    /// @relation(TST-040, scope=function)
+    #[test]
+    fn timeline_stands_still_while_the_step_waits() {
+        const S: u64 = 1_000_000_000;
+        let pause = |at, begin: u64, end: Option<u64>| Pause {
+            at,
+            begin_ns: begin * S,
+            end_ns: end.map(|end| end * S),
+        };
+        let timeline = Timeline {
+            started_ns: 10 * S,
+            pauses: vec![pause(2.0, 12, Some(15)), pause(4.0, 17, None)],
+        };
+        for (clock, time) in [
+            (9, -1.0),
+            (11, 1.0),
+            (12, 2.0),
+            (14, 2.0),
+            (15, 2.0),
+            (16, 3.0),
+            (17, 4.0),
+            (99, 4.0),
+        ] {
+            assert_eq!(timeline.time(clock * S), time, "{clock}");
+        }
+    }
+
+    fn state(ms: u64, volt: Option<f64>) -> State {
+        State {
+            time: String::new(),
+            output_on: true,
+            set_volt: Some(5.0),
+            set_ampere: Some(1.0),
+            volt,
+            ampere: None,
+            watt: None,
+            regulation: None,
+            tripped: None,
+            controls_locked: false,
+            signal: None,
+            time_ns: ms * 1_000_000,
+        }
+    }
+
+    fn wait(hold: Option<f64>) -> WaitResult {
+        WaitResult {
+            step: 1,
+            step_name: "One".into(),
+            mode: Mode::Simulation,
+            signal: "a".into(),
+            instrument: "b".into(),
+            quantity: Quantity::Voltage,
+            min: Some(4.0),
+            max: None,
+            at: 1.0,
+            hold,
+            timeout: 10.0,
+            waited: None,
+            last: None,
+            verdict: Verdict::NotEvaluated,
+        }
+    }
+
+    /// @relation(TST-039, TST-040, scope=function)
+    #[test]
+    fn condition_must_last_without_interruption() {
+        // At which measurement, 200 ms apart, the condition is met.
+        let met = |hold, volts: &[f64]| {
+            let (mut wait, mut since) = (wait(hold), None);
+            let mut states = volts.iter().enumerate();
+            states.position(|(i, volt)| {
+                let state = state(200 * i as u64, Some(*volt));
+                wait.is_met(&state, &mut since).unwrap()
+            })
+        };
+        assert_eq!(met(None, &[3.0, 4.0]), Some(1));
+        assert_eq!(met(Some(0.4), &[3.0, 4.0, 5.0, 4.0]), Some(3));
+        assert_eq!(met(Some(0.4), &[4.0, 4.0, 3.9, 4.0, 4.0]), None);
+        // Always at least two measurements.
+        assert_eq!(met(Some(0.001), &[4.0, 4.0]), Some(1));
+        // The set value of 5 V is not a measurement.
+        for volt in [None, Some(f64::NAN)] {
+            let error = wait(None).is_met(&state(0, volt), &mut None).unwrap_err();
+            assert_eq!(error, "b does not measure the voltage");
+        }
+    }
+
+    /// @relation(TST-013, TST-039, scope=function)
+    #[test]
+    fn wait_in_vain_shows_a_fault() {
+        let verdict = |must, wait_verdict| {
+            let mut wait = wait(None);
+            wait.verdict = wait_verdict;
+            let result = VariantResult {
+                step: 1,
+                step_name: "One".into(),
+                name: "Open".into(),
+                must,
+                verdict: Verdict::NotEvaluated,
+                checks: Vec::new(),
+                waits: vec![wait],
+            };
+            result.evaluated().verdict
+        };
+        assert_eq!(verdict(Must::Fail, Verdict::Failed), Verdict::Passed);
+        assert_eq!(verdict(Must::Fail, Verdict::Passed), Verdict::Failed);
+        assert_eq!(verdict(Must::Pass, Verdict::Failed), Verdict::Failed);
+        assert_eq!(verdict(Must::Pass, Verdict::Passed), Verdict::Passed);
+    }
+
     /// @relation(TST-013, scope=function)
     #[test]
     fn a_fault_must_be_found() {
@@ -1311,6 +1741,7 @@ mod tests {
                 must,
                 verdict: Verdict::NotEvaluated,
                 checks,
+                waits: Vec::new(),
             };
             result.evaluated().verdict
         };

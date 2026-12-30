@@ -623,7 +623,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 82e9eee8ef6a4d319643c393fc314e3f
 UID: TST-039
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Wait for a condition
 STATEMENT: >>>
@@ -651,7 +651,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 9c7f6e4fb0d94912a5c94d74c7777d00
 UID: TST-040
-STATUS: Agreed
+STATUS: Verified
 STAGE: Later
 TITLE: Behaviour while waiting for a condition
 STATEMENT: >>>

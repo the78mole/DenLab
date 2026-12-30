@@ -16,6 +16,8 @@ export interface TestRun {
   step_name: string;
   /** The other model with which the step is running. */
   variant: string | null;
+  /** What the step is waiting for now, in words. */
+  waiting: string | null;
   /** Longest time in seconds by which a change was too late. */
   delay: number;
   error: string | null;
@@ -23,7 +25,27 @@ export interface TestRun {
   outputs_off: boolean | null;
   verdict: Verdict;
   checks: Check[];
+  waits: Wait[];
   variants: Variant[];
+}
+
+/** A point at which a step has waited for a measured value. */
+export interface Wait {
+  step: number;
+  mode: Check["mode"];
+  signal: string;
+  quantity: Check["quantity"];
+  min: number | null;
+  max: number | null;
+  at: number;
+  /** How long the value had to be within the limits. */
+  hold: number | null;
+  timeout: number;
+  /** `null` if the point was skipped. */
+  waited: number | null;
+  /** The last measured value. */
+  last: number | null;
+  verdict: Verdict;
 }
 
 /** What a step has shown with one of its other models. */
@@ -58,11 +80,11 @@ export const VERDICTS: Record<Verdict, string> = {
 };
 
 /** What the test has shown, once it is over in the same words as the command line. */
-export function outcome({ progress, verdict, checks }: TestRun): string {
+export function outcome({ progress, verdict, checks, waits }: TestRun): string {
   if (progress === "running") return "Test is running";
   if (progress === "aborted") return "Aborted";
   if (verdict !== "not_evaluated") return VERDICTS[verdict];
-  return checks.length === 0
+  return checks.length === 0 && waits.length === 0
     ? "Completed, nothing was expected"
     : "Completed, not everything was evaluated";
 }
@@ -77,7 +99,7 @@ export function variantResult(must: Variant["must"], verdict: Verdict): string {
 
 /** Limits or measured values in words. */
 export function range(
-  { quantity }: Check,
+  { quantity }: Pick<Check, "quantity">,
   min: number | null,
   max: number | null,
 ): string {
@@ -86,4 +108,14 @@ export function range(
   if (min === null) return max === null ? "" : `at most ${show(max)}`;
   if (max === null) return `at least ${show(min)}`;
   return min === max ? show(min) : `${show(min)} to ${show(max)}`;
+}
+
+/** What has happened at a wait point, in the same words as the command line. */
+export function waitResult(wait: Wait): string {
+  if (wait.waited === null) return "skipped, dry run without a model";
+  const waited = `${wait.waited.toFixed(1)} s`;
+  if (wait.verdict === "passed") return `met after ${waited}`;
+  const last = wait.last === null ? "nothing" : range(wait, wait.last, wait.last);
+  const what = wait.verdict === "failed" ? "not met within" : "aborted after";
+  return `${what} ${waited}, last measured ${last}`;
 }
