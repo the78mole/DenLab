@@ -106,6 +106,12 @@ makes one of a recording. A test opens as a test bench with a timeline:
 
   ![Expected values and the model of the device under test in the editor](images/expected-values.png)
 
+- **Add wait point** is there too. The step waits at the selected time until a
+  measured value is within its limits. The timeline shows wait points as yellow
+  bars.
+
+  ![Wait point in the editor](images/wait-point.png)
+
 - DenLab checks the test against the setup and its limits after every change and
   says why it cannot run. The drivers also check whether
   their instruments accept the values, without setting them and also if the
@@ -574,6 +580,9 @@ steps:
   is. With `transition: linear`, voltage and current limit change evenly from
   the last event that states them. In the example, the voltage rises from 12 V at
   10 s to 24 V at 20 s.
+- **Wait points** (`wait_until`): the step waits until a measured value is within
+  its range, for example until the supply voltage has been reached. See
+  [Waiting for a value](#waiting-for-a-value).
 - **Expected values:** every measurement between `from` and `to` must be within
   `min` and `max`, and there must be at least one. The voltage is that at the
   instrument. Leave time for the values to settle after a change. If a source
@@ -602,10 +611,40 @@ because only you can say which values are expected. What is missing is a comment
 at the beginning of the file, such as a rejected set value or a protection that
 has tripped. JSON has no comments, there it is only shown.
 
+### Waiting for a value
+
+Often, only the order matters: switch on, wait until the voltage has been
+reached, then go on. A wait point does that:
+
+```yaml
+    wait_until:
+      - {at: 5 s, signal: input, voltage: {min: 11.5 V}, for: 200 ms, timeout: 10 s}
+```
+
+- `voltage` or `current` states the range, with `min`, `max` or both. With `for`,
+  all measurements must be within it for that time, and at least two of them.
+  Without it, one is enough. If the condition is already met, the step goes on
+  after the next measurement. As for expected values, `max` applies to the absolute
+  value.
+- **While the step waits, its time stands still** and the outputs keep their
+  values. Events at the same time as the wait point come first, all later ones
+  only after it. A linear ramp must not go across a wait point.
+- Expected values are also checked during the wait if the wait point is between
+  their `from` and `to`. Those that begin or end exactly at the wait point are
+  only checked after or before it.
+- `timeout` is the longest waiting time. If the condition is not met by then, the
+  step has failed, DenLab switches off, and the test is aborted. With one of the
+  `variants`, that counts as a fault that was found, and the test goes on.
+- Without a model, there is nothing to wait for in a simulation. DenLab skips the
+  wait point then and says so.
+- DenLab looks at the measurements for that, about 5 per second. It is not meant
+  for an exact start of two signals.
+
 ### Running a test
 
 `denlab test run` starts a test in the service and waits for its end. Ctrl+C
-stops it. The result says for every expected value what was measured, and whether
+stops it. The result says how long the test has waited at every wait point, and
+for every expected value what was measured, and whether
 that was a dry run, a simulation or a real instrument. The exit code is 0 if
 nothing was wrong, 7 if a measured value was not as expected, and 5 if the test
 was aborted. The outputs of the test must be off at the beginning.

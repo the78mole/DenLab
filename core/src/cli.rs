@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::api::{ServiceInfo, SetValues, Status};
 use crate::capture::{self, Capture, Channel, Trigger, Waveforms};
-use crate::player::{Check, Progress, TestRun, Verdict};
+use crate::player::{Check, Progress, TestRun, Verdict, WaitResult};
 use crate::recording::{self, Format, Running};
 use crate::report;
 use crate::service::{Connection, Error, ErrorKind, InstrumentView, OffResults, Views};
@@ -829,8 +829,24 @@ fn warn(views: &[InstrumentView]) {
 }
 
 fn print_test(run: &TestRun) {
+    let print_wait = |wait: &WaitResult, model: &str| {
+        say(format!(
+            "  Step {}{model}, waiting at {} for {}: {}, {}",
+            wait.step,
+            Second(wait.at),
+            wait.condition(),
+            wait.verdict,
+            wait.result(),
+        ));
+    };
+    run.waits.iter().for_each(|wait| print_wait(wait, ""));
     run.checks.iter().for_each(print_check);
     for variant in &run.variants {
+        let model = format!(" with the model {}", variant.name);
+        variant
+            .waits
+            .iter()
+            .for_each(|wait| print_wait(wait, &model));
         say(format!(
             "  Step {} with the model {}: {}, {}",
             variant.step,

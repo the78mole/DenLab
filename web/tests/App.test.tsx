@@ -553,7 +553,9 @@ test("a running test can be stopped and its result is shown", async () => {
     error: null as string | null,
     outputs_off: null as boolean | null,
     verdict: "not_evaluated",
+    waiting: null as string | null,
     checks: [] as object[],
+    waits: [] as object[],
     variants: [] as object[],
   };
   const live = (change: Partial<typeof run>) =>
@@ -589,20 +591,33 @@ test("a running test can be stopped and its result is shown", async () => {
   expect(cells).toEqual([
     "1", "vin, voltage", "1 s to 2 s", "at least 4.9 V", "4.5 V to 5 V", "Failed", "Simulation",
   ]);
+  // @relation(TST-039, scope=line)
+  live({ id: 2, waiting: "voltage of vin at least 4.9 V" });
+  expect(result().textContent).toContain("Rises, waiting for voltage of vin at least 4.9 V");
+  const wait = {
+    step: 1, mode: "simulation", signal: "vin", quantity: "voltage", min: 4.9, max: null,
+    at: 1, hold: 0.2, timeout: 10, waited: 10, last: 3, verdict: "failed",
+  };
+  live({ id: 2, progress: "aborted", verdict: "failed", waits: [wait] });
+  expect(within(result()).getByRole("listitem").textContent).toBe(
+    "Step 1, waiting at 1 s for voltage of vin at least 4.9 V for 0.2 s: " +
+      "Failed, not met within 10.0 s, last measured 3 V",
+  );
   // @relation(TST-013, scope=line)
   live({ id: 2, variant: "open" });
   expect(result().textContent).toContain("step 1 of 2: Rises, model open");
   live({
     id: 2, progress: "completed", outputs_off: true, verdict: "failed",
     variants: [
-      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check] },
-      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check] },
-      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }] },
+      { step: 1, name: "open", must: "fail", verdict: "passed", checks: [check], waits: [wait] },
+      { step: 1, name: "short", must: "fail", verdict: "failed", checks: [check], waits: [] },
+      { step: 2, name: "open", must: "fail", verdict: "failed", checks: [{ ...check, highest: null }], waits: [] },
     ],
   });
   const items = within(result()).getAllByRole("listitem").map((item) => item.textContent);
   expect(items).toEqual([
-    "Step 1 with the model open: Passed, it fails, as it must",
+    "Step 1 with the model open: Passed, it fails, as it must" +
+      ". Waiting at 1 s: not met within 10.0 s, last measured 3 V",
     "Step 1 with the model short: Failed, it passes, but it must fail",
     "Step 2 with the model open: Failed, a measurement is missing",
   ]);

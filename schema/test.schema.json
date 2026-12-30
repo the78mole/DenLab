@@ -290,6 +290,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/Variant"
           }
+        },
+        "wait_until": {
+          "description": "Where the step waits for a measured value, in the order of time.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Wait"
+          }
         }
       },
       "additionalProperties": false,
@@ -339,6 +346,53 @@
       "description": "Value with the unit V, such as \"12 V\"",
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?V\\s*$"
+    },
+    "Wait": {
+      "description": "The step waits here until a measured value is within a range. Meanwhile, its\ntime stands still and its outputs keep their settings.\n\n@relation(TST-039, TST-040, scope=class)",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Time in the step. Events at the same time come first.",
+          "$ref": "#/$defs/Second"
+        },
+        "current": {
+          "$ref": "#/$defs/Range2"
+        },
+        "for": {
+          "description": "How long all measurements must be within the range, at least two of\nthem. Without it, one measurement is enough.",
+          "$ref": "#/$defs/Second"
+        },
+        "signal": {
+          "description": "Name of a signal of this step, at which is measured.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Longest waiting time. After that, the step has failed.",
+          "$ref": "#/$defs/Second"
+        },
+        "voltage": {
+          "description": "Either the voltage or the current.",
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "voltage"
+          ]
+        },
+        {
+          "required": [
+            "current"
+          ]
+        }
+      ],
+      "required": [
+        "at",
+        "signal",
+        "timeout"
+      ]
     }
   }
 }

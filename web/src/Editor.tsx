@@ -20,6 +20,7 @@ import {
   asSettings,
   canRamp,
   change,
+  describeWait,
   eventAt,
   fileName,
   loadOf,
@@ -31,6 +32,7 @@ import {
   settingsAt,
   signalOf,
   ticks,
+  waitAt,
   withLimit,
   withLoad,
   withNewStep,
@@ -39,6 +41,7 @@ import {
   withTransition,
   withUnit,
   withVariant,
+  withWait,
   withoutEvent,
   withoutStep,
   type Event,
@@ -47,6 +50,7 @@ import {
   type Variant,
   type Step,
   type Test,
+  type Wait,
 } from "./test";
 
 interface Stored {
@@ -378,9 +382,11 @@ function Editor(props: {
             const found = signal(name);
             return found ? [{ name, signal: found }] : [];
           })}
+          step={step}
           chosen={chosen}
           select={(time) => editor.update({ time })}
           edit={editSignal}
+          editStep={editStep}
         />
       </CommandContext>
     </DraftsContext>
@@ -666,14 +672,19 @@ function Timeline(props: {
   time: number;
   duration: number;
   signals: { name: string; signal: Signal }[];
+  step: Step;
   chosen: string | null;
   select: (time: number) => void;
   edit: (name: string, update: (signal: Signal) => Signal) => void;
+  editStep: (update: (step: Step) => Step) => void;
 }) {
-  const { time, duration, signals, chosen, select, edit } = props;
+  const { time, duration, signals, step, chosen, select, edit } = props;
   const marks = useMemo(() => marksOf(signals, chosen), [signals, chosen]);
-  const before = marks.findLast(([at]) => at < time)?.[0];
-  const after = marks.find(([at]) => at > time)?.[0];
+  const waits = (step.wait_until ?? []).map(({ at }) => number(at));
+  const times = [...marks.map(([at]) => at), ...waits];
+  const before = Math.max(...times.filter((at) => at < time));
+  const after = Math.min(...times.filter((at) => at > time));
+  const wait = waitAt(step, time);
   const events = signals.flatMap(({ name, signal }) => {
     const event = eventAt(signal, time);
     return event ? [{ name, signal, event }] : [];
@@ -690,16 +701,16 @@ function Timeline(props: {
         <button
           type="button"
           aria-label="Previous event"
-          disabled={before === undefined}
-          onClick={() => select(before!)}
+          disabled={!Number.isFinite(before)}
+          onClick={() => select(before)}
         >
           ◂
         </button>
         <button
           type="button"
           aria-label="Next event"
-          disabled={after === undefined}
-          onClick={() => select(after!)}
+          disabled={!Number.isFinite(after)}
+          onClick={() => select(after)}
         >
           ▸
         </button>
@@ -726,7 +737,21 @@ function Timeline(props: {
               />
             </li>
           ))}
-          {events.length === 0 && (
+          {wait && (
+            <li>
+              <strong>Wait for</strong> {describeWait(wait)}
+              <button
+                type="button"
+                aria-label={`Delete wait point at ${wait.at}`}
+                onClick={() =>
+                  props.editStep((step) => withWait(step, wait, null))
+                }
+              >
+                Delete
+              </button>
+            </li>
+          )}
+          {events.length === 0 && !wait && (
             <li>No event at this time. A change on an instrument adds one.</li>
           )}
         </ul>
@@ -747,6 +772,19 @@ function Timeline(props: {
       </div>
       <div className="track">
         <div className="marks">
+          {waits.map((at, i) => (
+            <button
+              // Two can be at the same time until that is corrected.
+              key={`wait ${i}`}
+              type="button"
+              tabIndex={-1}
+              className="wait"
+              aria-label={`Go to the wait point at ${seconds(at)}`}
+              title={`${seconds(at)}: wait point`}
+              style={place(at)}
+              onClick={() => select(at)}
+            />
+          ))}
           {marks.map(([at, own]) => (
             <button
               key={at}
@@ -898,6 +936,12 @@ function Events(props: {
       {list}
       {signal && (
         <>
+          <WaitPoints
+            step={step}
+            signal={signal[0]}
+            time={time}
+            editStep={editStep}
+          />
           <ExpectedValues
             step={step}
             signal={signal[0]}
@@ -907,6 +951,118 @@ function Events(props: {
           <Simulated step={step} signal={signal[1]} editStep={editStep} />
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * Where the step waits for a value that is measured at a signal.
+ *
+ * @relation(TST-039, scope=function)
+ */
+function WaitPoints(props: {
+  step: Step;
+  signal: string;
+  time: number;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, signal, time, editStep } = props;
+  const waits = step.wait_until ?? [];
+  const taken = waitAt(step, time) !== undefined;
+  const add = () => {
+    const at = withUnit(time, "s");
+    editStep((step) =>
+      withWait(step, null, { at, signal, voltage: {}, timeout: "10 s" }),
+    );
+  };
+  return (
+    <>
+      <h3>Wait points</h3>
+      {waits.map((wait, i) => {
+        if (wait.signal !== signal) return null;
+        const replace = (by: Wait | null) =>
+          editStep((step) => withWait(step, wait, by));
+        const quantity = wait.current ? "current" : "voltage";
+        const unit = wait.current ? "A" : "V";
+        const { voltage, current, ...others } = wait;
+        const limits = voltage ?? current ?? {};
+        const limit = (label: string, limit: "min" | "max") => (
+          <Entry
+            label={label}
+            short
+            value={limits[limit] ?? ""}
+            hint={`A value in ${unit}, or empty`}
+            read={optional(unit)}
+            commit={(value) => {
+              const { [limit]: _, ...rest } = limits;
+              const range = value ? { ...rest, [limit]: value } : rest;
+              replace({ ...others, [quantity]: range });
+            }}
+          />
+        );
+        return (
+          <fieldset key={`${waits.length} ${i}`}>
+            <legend>Wait point {i + 1}</legend>
+            <Entry
+              label="At"
+              short
+              value={wait.at}
+              hint="A time in the step, such as 1.5 s"
+              read={(text) => optional("s")(text) || null}
+              commit={(at) => replace({ ...wait, at })}
+            />
+            <label>
+              Measured
+              <select
+                value={quantity}
+                // The limits have another unit then.
+                onChange={({ target }) =>
+                  replace({ ...others, [target.value]: {} })
+                }
+              >
+                <option value="voltage">Voltage</option>
+                <option value="current">Current</option>
+              </select>
+            </label>
+            <Entry
+              label="Longest wait"
+              short
+              value={wait.timeout}
+              hint="A time of more than 0 s, such as 10 s"
+              read={(text) => {
+                const value = parse(text, "s");
+                return value ? withUnit(value, "s") : null;
+              }}
+              commit={(timeout) => replace({ ...wait, timeout })}
+            />
+            {limit("At least", "min")}
+            {limit("At most", "max")}
+            <Entry
+              label="Must last"
+              short
+              value={wait.for ?? ""}
+              hint="A time such as 0.5 s, or empty"
+              read={optional("s")}
+              commit={(value) => {
+                const { for: _, ...rest } = wait;
+                replace(value ? { ...rest, for: value } : rest);
+              }}
+            />
+            <button type="button" onClick={() => replace(null)}>
+              Delete
+            </button>
+          </fieldset>
+        );
+      })}
+      <p className="note">
+        The step waits here until the measured value is within the limits. Its
+        time stands still meanwhile, and the outputs keep their values.
+      </p>
+      <button type="button" disabled={taken} onClick={add}>
+        {taken
+          ? `There is a wait point at ${seconds(time)}`
+          : `Add wait point at ${seconds(time)}`}
+      </button>
     </>
   );
 }

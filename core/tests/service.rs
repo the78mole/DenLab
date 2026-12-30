@@ -900,6 +900,167 @@ fn test_compares_measurements_with_expected_values() {
     assert_eq!(view["state"]["ampere"], 1.0);
 }
 
+/// @relation(TST-008, TST-013, TST-039, TST-040, scope=function)
+#[test]
+fn test_waits_until_a_value_has_been_reached() {
+    let lab = Lab::new(TWO_CONNECTED);
+    lab.ok(&["status"]);
+    let file = lab.directory.path().join("test.yaml");
+    let file = file.to_str().unwrap();
+    // The load is too much for the current limit, so there are only 2 V.
+    let limited = "model: {relay: {type: load, hi: dut.A, lo: dut.GND, resistance: 10 Ohm}}";
+    let good = "model: {}";
+    let write = |timeout: &str, more: &str| {
+        let text = format!(
+            "name: Power-up\nsteps:\n- name: On\n  duration: 1 s\n  signals:\n    \
+             a: {{type: dc_supply, hi: dut.A, lo: dut.GND, events: [\
+             {{at: 0 s, voltage: 5 V, current_limit: 200 mA, output: true}}, \
+             {{at: 600 ms, voltage: 3 V}}]}}\n    \
+             b: {{type: dc_supply, hi: dut.B, lo: dut.GND, events: [\
+             {{at: 0 s, voltage: 1 V, current_limit: 1 A, output: true}}]}}\n  \
+             wait_until: [{{at: 300 ms, signal: a, voltage: {{min: 4.9 V}}, for: 250 ms, \
+             timeout: {timeout}}}]\n  \
+             expected:\n  - {{signal: b, from: 200 ms, to: 400 ms, voltage: {{max: 1 V}}}}\n  \
+             - {{signal: a, from: 310 ms, to: 590 ms, voltage: {{min: 4.9 V}}}}\n  \
+             - {{signal: a, from: 750 ms, to: 1 s, voltage: {{min: 2.9 V, max: 3 V}}}}\n  {more}\n"
+        );
+        std::fs::write(file, text).unwrap();
+    };
+    let run = |code: i32, timeout: &str, more: &str| -> Value {
+        write(timeout, more);
+        let output = lab.run(&["--json", "test", "run", file]);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let now = || -> Value {
+        let answer = lab.get("/api/v1/test");
+        serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let waiting = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while now()["waiting"].is_null() {
+            assert!(Instant::now() < deadline, "the test does not wait");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // The load takes less after a while.
+    write("20 s", limited);
+    let test = lab.start_test(file);
+    waiting();
+    let what = "voltage of a at least 4.9 V for 0.25 s";
+    assert_eq!(now()["waiting"], what);
+    std::thread::sleep(Duration::from_millis(700));
+    let mut first = lab.instrument("first");
+    assert_eq!(first.set_volt, 5.0, "a later event does not wait");
+    first.set_ampere = 1.0;
+    lab.prepare("first", &first);
+    let output = test.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let passed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(passed["verdict"], "passed", "{passed}");
+    assert!(passed["waiting"].is_null());
+    let wait = &passed["waits"][0];
+    assert_eq!(wait["verdict"], "passed");
+    let waited = wait["waited"].as_f64().unwrap();
+    assert!((0.9..15.0).contains(&waited), "{wait}");
+    // Checked while waiting too, not only in its 0.2 s.
+    let measurements = passed["checks"][0]["measurements"].as_u64().unwrap();
+    assert!(measurements >= 4, "{passed}");
+
+    // Already met: only as long as the measurements take.
+    let at_once = run(0, "10 s", good);
+    let waited = at_once["waits"][0]["waited"].as_f64().unwrap();
+    assert!((0.25..5.0).contains(&waited), "{at_once}");
+
+    // Not met in time. The fault of the variant is found, and the test goes on.
+    let must = |must| format!("{good}\n  variants: {{short: {{must: {must}, {limited}}}}}");
+    let found = run(0, "1.5 s", &must("fail"));
+    assert_eq!(found["verdict"], "passed", "{found}");
+    let variant = &found["variants"][0];
+    assert_eq!(variant["verdict"], "passed");
+    assert_eq!(variant["waits"][0]["verdict"], "failed");
+    // The end of what is expected was never reached.
+    assert_eq!(variant["checks"], json!([]), "{variant}");
+    assert_eq!(run(7, "1.5 s", &must("pass"))["verdict"], "failed");
+    let failed = run(5, "600 ms", limited);
+    assert_eq!(
+        (&failed["progress"], &failed["verdict"]),
+        (&json!("aborted"), &json!("failed"))
+    );
+    assert_eq!(failed["outputs_off"], true);
+    assert_eq!(
+        failed["error"],
+        format!("step \"On\": waiting for {what}: not met within 0.6 s, last measured 2 V")
+    );
+    assert_eq!(failed["waits"][0]["last"], 2.0);
+
+    // Without a model, there is nothing to wait for.
+    let dry = run(0, "20 s", "");
+    assert_eq!(dry["verdict"], "not_evaluated", "{dry}");
+    assert!(dry["waits"][0]["waited"].is_null(), "{dry}");
+
+    // Switching off ends the waiting.
+    write("20 s", limited);
+    let test = lab.start_test(file);
+    waiting();
+    lab.ok(&["off", "second"]);
+    assert_eq!(lab.aborted(test), "second was switched off");
+    let wait = &now()["waits"][0];
+    assert_eq!(wait["verdict"], "not_evaluated");
+    assert!(wait["waited"].as_f64().unwrap() < 10.0, "{wait}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    // The same if an output goes off by itself.
+    let test = lab.start_test(file);
+    waiting();
+    let mut second = lab.instrument("second");
+    second.output_on = false;
+    lab.prepare("second", &second);
+    let error = lab.aborted(test);
+    assert!(error.contains(&format!("s for {what}: ")), "{error}");
+    assert!(error.contains("second is off, but must be on"), "{error}");
+    assert_eq!(lab.instrument("first").set_volt, 5.0, "a later event");
+
+    write("20 s", &must("fail"));
+    let variant_waits = || {
+        let test = lab.start_test(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while now()["variant"].is_null() || now()["waiting"].is_null() {
+            assert!(Instant::now() < deadline, "the variant does not wait");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        test
+    };
+    // The waiting time stays in the result.
+    let aborted_wait = |run: &Value| {
+        let variant = &run["variants"][0];
+        assert_eq!(variant["name"], "short", "{run}");
+        assert_eq!(variant["verdict"], "not_evaluated", "{run}");
+        let wait = &variant["waits"][0];
+        assert_eq!(wait["verdict"], "not_evaluated", "{run}");
+        assert!(wait["waited"].as_f64().unwrap() < 20.0, "{run}");
+    };
+    // Somebody stops the test there.
+    let test = variant_waits();
+    lab.ok(&["test", "stop"]);
+    assert_eq!(lab.aborted(test), "the test was stopped");
+    let run = now();
+    aborted_wait(&run);
+    let report = lab.get(&format!("/api/v1/test/{}/html", run["id"]));
+    assert!(report.contains(": aborted after "), "{report}");
+
+    // If nothing can be measured, that is not the fault that was looked for. The
+    // connection stays lost, so this is the last one.
+    let test = variant_waits();
+    lab.fault("first", "crash");
+    let error = lab.aborted(test);
+    assert!(error.contains("connection to first was lost"), "{error}");
+    let run = now();
+    assert_eq!(run["verdict"], "not_evaluated", "{run}");
+    aborted_wait(&run);
+}
+
 /// @relation(TST-008, scope=function)
 #[test]
 fn test_with_an_error_switches_off() {
@@ -1857,6 +2018,10 @@ connections:
     lab.ok(&["test", "run", &test(on, "")]);
     let voltage = "expected: [{signal: a, from: 0 s, to: 400 ms, voltage: {min: 4 V}}], ";
     let error = lab.fails(4, &["test", "run", &test(on, voltage)]);
+    assert!(error.contains("does not measure the voltage"), "{error}");
+    // Its set value is not a measurement either.
+    let wait = "model: {}, wait_until: [{at: 0 s, signal: a, voltage: {min: 4 V}, timeout: 1 s}], ";
+    let error = lab.fails(4, &["test", "run", &test(on, wait)]);
     assert!(error.contains("does not measure the voltage"), "{error}");
     let other = on.replace("5 V", "3 V");
     let error = lab.fails(4, &["test", "run", &test(&other, "")]);

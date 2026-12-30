@@ -15,6 +15,8 @@ export interface Step {
   name: string;
   duration: string;
   signals: Record<string, Signal>;
+  /** Where the step waits for a measured value, in the order of time. */
+  wait_until?: Wait[];
   expected?: Expected[];
   /**
    * The device under test in a simulation. Empty: nothing is connected.
@@ -48,6 +50,17 @@ export interface Expected {
   to: string;
   voltage?: Range;
   current?: Range;
+}
+
+/** The step waits until one of the two is within its range. */
+export interface Wait {
+  at: string;
+  signal: string;
+  voltage?: Range;
+  current?: Range;
+  /** How long without interruption. */
+  for?: string;
+  timeout: string;
 }
 
 export interface Signal {
@@ -258,7 +271,13 @@ export function withSignal(
   if (signal.events.length > 0) return { ...step, signals };
   delete signals[name];
   const expected = step.expected?.filter((expected) => expected.signal !== name);
-  const rest = { ...step, signals, ...(expected && { expected }) };
+  const waits = step.wait_until?.filter((wait) => wait.signal !== name);
+  const rest = {
+    ...step,
+    signals,
+    ...(expected && { expected }),
+    ...(waits && { wait_until: waits }),
+  };
   const shared = Object.values(signals).some(
     ({ hi, lo }) => hi === signal.hi && lo === signal.lo,
   );
@@ -355,6 +374,42 @@ export function withLimit(
   const range = value === null ? others : { ...others, [limit]: value };
   const { [quantity]: __, ...rest } = expected;
   return Object.keys(range).length > 0 ? { ...rest, [quantity]: range } : rest;
+}
+
+export const waitAt = (step: Step, time: number) =>
+  step.wait_until?.find(({ at }) => number(at) === time);
+
+/**
+ * The step with a wait point replaced, or with another one. They stay in the
+ * order of time.
+ *
+ * @relation(TST-039, scope=function)
+ */
+export function withWait(step: Step, old: Wait | null, by: Wait | null): Step {
+  const waits = (step.wait_until ?? []).filter((wait) => wait !== old);
+  if (by) waits.push(by);
+  waits.sort((a, b) => number(a.at) - number(b.at));
+  return { ...step, wait_until: waits };
+}
+
+/** What a step waits for, in the same words as in the result. */
+export function describeWait(wait: Wait): string {
+  const { min, max } = wait.voltage ?? wait.current ?? {};
+  const range =
+    min && max
+      ? `${min} to ${max}`
+      : min
+        ? `at least ${min}`
+        : max
+          ? `at most ${max}`
+          : "without limits";
+  return [
+    `${wait.current ? "current" : "voltage"} of ${wait.signal} ${range}`,
+    wait.for && ` for ${wait.for}`,
+    `, no longer than ${wait.timeout}`,
+  ]
+    .filter(Boolean)
+    .join("");
 }
 
 /** The test with an empty step at a place. */
