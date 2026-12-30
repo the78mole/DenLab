@@ -777,7 +777,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: 11b400edfbfb453084cb4cc9c408832d
 UID: INS-032
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Chargers
 STATEMENT: >>>
@@ -787,7 +787,7 @@ RATIONALE: >>>
 The programs of a charger control the voltage and the current themselves, which does not fit an output with set values. With the iCharger X12, the same command starts charging or the power supply, depending on the selected program. Balancing is left to the instrument.
 <<<
 COMMENT: >>>
-[Claude] Wish of the78mole of 27.12.2026 (iCharger chargers as instruments with two quadrants), details proposed by Claude, not yet confirmed.
+[Claude] Wish of the78mole of 27.12.2026 (iCharger chargers as instruments with two quadrants), details proposed by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Ladegeräte
@@ -796,7 +796,7 @@ Aussage: DenLab muss eine Geräteklasse ``Charger`` für Geräte haben, die Akku
 
 Begründung: Die Programme eines Ladegeräts regeln Spannung und Strom selbst, was nicht zu einem Ausgang mit Sollwerten passt. Beim iCharger X12 startet derselbe Befehl je nach gewähltem Programm das Laden oder das Netzteil. Das Balancieren bleibt dem Gerät überlassen.
 
-Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (iCharger-Ladegeräte als Zweiquadranten-Geräte), Einzelheiten von Claude vorgeschlagen, noch nicht bestätigt.
+Kommentar: [Claude] Wunsch von the78mole vom 27.12.2026 (iCharger-Ladegeräte als Zweiquadranten-Geräte), Einzelheiten von Claude vorgeschlagen, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -807,7 +807,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: c739a5e674814faa8538a8387d0cde43
 UID: INS-033
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Values that cannot change while the output is on
 STATEMENT: >>>
@@ -817,7 +817,7 @@ RATIONALE: >>>
 Some instruments take over new values only at the next start, for example the iCharger X12. A test that expects a ramp would otherwise measure something else than it states.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Werte, die sich bei eingeschaltetem Ausgang nicht ändern lassen
@@ -826,7 +826,7 @@ Aussage: Der Treiber muss für jeden Ausgang angeben, welche Sollwerte sich nur 
 
 Begründung: Manche Geräte übernehmen neue Werte erst beim nächsten Start, zum Beispiel der iCharger X12. Ein Test, der eine Rampe erwartet, würde sonst etwas anderes messen, als er angibt.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent

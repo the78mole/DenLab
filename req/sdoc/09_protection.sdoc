@@ -607,7 +607,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a0700ca0b6274e5486604db24885764d
 UID: SAF-028
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Lowest voltage of a source at an output
 STATEMENT: >>>
@@ -617,7 +617,7 @@ RATIONALE: >>>
 A battery that is discharged too far is damaged and can catch fire when it is charged again. An upper limit does not protect against this. An output that holds 0 V when it is switched off would short-circuit the battery.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Niedrigste Spannung einer Quelle am Ausgang
@@ -626,7 +626,7 @@ Aussage: Der Aufbau muss für einen Ausgang, der Leistung aufnehmen kann, eine n
 
 Begründung: Ein zu tief entladener Akku nimmt Schaden und kann beim nächsten Laden brennen. Eine obere Grenze schützt davor nicht. Ein Ausgang, der ausgeschaltet 0 V hält, würde den Akku kurzschließen.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -635,7 +635,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: fe195c31508e46a0ab16e021221ceb4b
 UID: SAF-029
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Instrument that stops by itself
 STATEMENT: >>>
@@ -645,7 +645,7 @@ RATIONALE: >>>
 A charger stops when the battery is full, when it is too hot or when a time limit is reached. If DenLab took the output as still on, a test could pass without having measured anything.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Gerät, das selbst stoppt
@@ -654,7 +654,7 @@ Aussage: Der Treiber muss angeben, ob das Gerät einen Ausgang selbst ausschalte
 
 Begründung: Ein Ladegerät stoppt, wenn der Akku voll ist, wenn es zu heiß wird oder wenn eine Zeitgrenze erreicht ist. Hielte DenLab den Ausgang für weiterhin eingeschaltet, könnte ein Test bestehen, ohne etwas gemessen zu haben.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -663,7 +663,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: a9f3a7c2b23e40a0a147cb3cf1d34ab7
 UID: SAF-030
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Energy fed back into the supply
 STATEMENT: >>>
@@ -673,7 +673,7 @@ RATIONALE: >>>
 Some chargers feed the energy of the battery back into their input. A usual power supply cannot absorb it: its voltage can rise until it switches off or is damaged. DenLab cannot detect what the instrument is supplied with.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] In die Versorgung zurückgespeiste Energie
@@ -682,7 +682,7 @@ Aussage: Der Treiber muss angeben, was mit der Leistung geschieht, die ein Ausga
 
 Begründung: Manche Ladegeräte speisen die Energie des Akkus in ihren Eingang zurück. Ein übliches Netzteil kann sie nicht aufnehmen: Seine Spannung kann steigen, bis es abschaltet oder Schaden nimmt. DenLab kann nicht erkennen, womit das Gerät versorgt wird.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -691,7 +691,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: d700fba66ef347fdabbea5f7be17cec6
 UID: SAF-031
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Battery at a charger
 STATEMENT: >>>
@@ -701,7 +701,7 @@ RATIONALE: >>>
 A program for the wrong chemistry or too many cells overcharges the battery, which can then burn. A charger only ends the program that was selected, and cannot know which battery is meant. In a pack, a single weak cell can be empty while the voltage of the whole pack still looks right.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Akku am Ladegerät
@@ -710,7 +710,7 @@ Aussage: Der Aufbau muss Zellchemie, Zellenzahl und die höchsten Ströme beim L
 
 Begründung: Ein Programm für die falsche Zellchemie oder für zu viele Zellen überlädt den Akku, der dann brennen kann. Ein Ladegerät beendet nur das gewählte Programm und kann nicht wissen, welcher Akku gemeint ist. In einem Pack kann eine einzelne schwache Zelle leer sein, während die Spannung des ganzen Packs noch richtig aussieht.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
@@ -719,7 +719,7 @@ RELATIONS:
 [REQUIREMENT]
 MID: bc4cb5556cce43bc8c4164b2fa106e29
 UID: SAF-032
-STATUS: Proposed
+STATUS: Agreed
 STAGE: Later
 TITLE: Instruments that switch off slowly
 STATEMENT: >>>
@@ -729,7 +729,7 @@ RATIONALE: >>>
 The iCharger X12 confirms a stop only after about 0.2 s. DenLab would otherwise end a driver that works correctly.
 <<<
 COMMENT: >>>
-[Claude] Proposal by Claude, not yet confirmed.
+[Claude] Proposal by Claude, confirmed by the78mole on 30.12.2026.
 <<<
 COMMENT: >>>
 [DE] Geräte, die langsam ausschalten
@@ -738,7 +738,7 @@ Aussage: Der Treiber muss die längste Zeit angeben können, die sein Gerät bra
 
 Begründung: Der iCharger X12 bestätigt einen Stopp erst nach etwa 0,2 s. DenLab würde sonst einen Treiber beenden, der richtig arbeitet.
 
-Kommentar: [Claude] Vorschlag von Claude, noch nicht bestätigt.
+Kommentar: [Claude] Vorschlag von Claude, von the78mole am 30.12.2026 bestätigt.
 <<<
 RELATIONS:
 - TYPE: Parent
