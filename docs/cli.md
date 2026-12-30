@@ -120,6 +120,12 @@ makes one of a recording. A test opens as a test bench with a timeline:
 
   ![Capture of an oscilloscope in the editor](images/capture-in-test.png)
 
+- **Starts** in the details of a supply or generator says whether its signal starts
+  [together with another one](#triggers-between-instruments). If you move that one,
+  it moves too. Above the test bench, the editor says which trigger there is.
+
+  ![Start of a signal in the editor](images/trigger-in-test.png)
+
 - DenLab checks the test against the setup and its limits after every change and
   says why it cannot run. The drivers also check whether
   their instruments accept the values, without setting them and also if the
@@ -806,7 +812,8 @@ instruments does:
 - **Capture:** has neither `at` nor `trigger`. Its start is in the **middle** of the
   screen, so it also shows what was before. A signal that begins with the same
   trigger has 0 V until its start. Otherwise, no signal of the capture may change
-  while it lasts.
+  while it lasts, and the signal with the trigger must not change again before the
+  end of the capture.
 - The step must not wait for a value between the event and what it starts.
 - **Path:** the test names no trigger line. DenLab looks for one and says in the
   result and in the web UI which one it is and how large its time error is. So far,

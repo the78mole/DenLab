@@ -7,6 +7,7 @@ import {
   captures,
   change,
   describeCapture,
+  earliest,
   fileName,
   follows,
   newSignal,
@@ -331,11 +332,8 @@ test("a change on the timeline keeps the times of a synced signal", () => {
     { at: "0.5 s", voltage: "5 V" },
     { at: "1 s", output: false },
   ]);
-  // Before its start, there is nothing that could change.
-  expect(set(0.1)).toEqual([
-    { at: "0 s", output: true, voltage: "5 V" },
-    { at: "1 s", output: false },
-  ]);
+  // The delay of 100 ns is less than the timeline can show.
+  expect([earliest(SYNCED, "a"), earliest(SYNCED, "c")]).toEqual([0, 0.2005]);
 });
 
 test("a signal can start with another one, and at its own time again", () => {

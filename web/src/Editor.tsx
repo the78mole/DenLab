@@ -37,6 +37,7 @@ import {
   describeCapture,
   describeRange,
   describeWait,
+  earliest,
   eventAt,
   fileName,
   follows,
@@ -339,8 +340,17 @@ function Editor(props: {
       const change = own === undefined ? update : () => untimed(step, own, update);
       return withSignal(step, name, names, setup, change, type);
     });
-  const setAt = (name: string, settings: Omit<Event, "at">) =>
+  const setAt = (name: string, settings: Omit<Event, "at">) => {
+    const own = signalOf(step, name, names, setup)?.[0];
+    if (own !== undefined && time < earliest(step, own)) {
+      const start = seconds(earliest(step, own));
+      const other = step.signals[own]!.sync!.signal;
+      throw new Error(
+        `This signal starts at ${start} together with ${other}. Select that time or a later one.`,
+      );
+    }
     editSignal(name, (signal) => change(signal, time, settings));
+  };
 
   const used = (name: string) =>
     test.steps.some(
@@ -783,7 +793,12 @@ function Timeline(props: {
   const kept =
     chosen !== null && !events.some(({ name }) => name === chosen)
       ? // A waveform has no ramps.
-        signals.find(({ name, signal }) => name === chosen && signal.type === "dc_supply")
+        signals.find(({ name, signal }) => 
+            name === chosen &&
+            signal.type === "dc_supply" &&
+            // Nothing can change before the start of a synced one.
+            !(signal.sync && time < number(signal.events[0]?.at ?? "0 s")),
+        )
       : undefined;
   const place = (at: number) => ({ left: `${(at / duration) * 100}%` });
 

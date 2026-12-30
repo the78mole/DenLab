@@ -545,7 +545,7 @@ test("real instruments need a consent for every run", async () => {
 });
 
 /** @relation(SYN-007, SYN-011, scope=function) */
-test("a signal starts with another one and moves with it", async () => {
+test("a signal can be made to start with another one", async () => {
   synced = [
     {
       step: 1,
@@ -573,6 +573,9 @@ test("a signal starts with another one and moves with it", async () => {
   await enter("Delay", "2 s");
   await enter("Largest time error, empty if any is good", "1 us");
   expect(screen.getByRole("button", { name: "Go to 2 s" })).toBeTruthy();
+  // The time is still 0 s, which is before the start.
+  await act(async () => fireEvent.click(second.getByRole("button", { name: "On" })));
+  expect(second.getByText(/starts at 2 s together with vin. Select that time/)).toBeTruthy();
   const { coil } = (await saved()).steps[0]!.signals;
   expect(coil!.sync).toEqual({ signal: "vin", delay: "2 s", max_time_error: "1 us" });
   expect(coil!.events).toEqual([{ at: "0 s", voltage: "5 V" }]);

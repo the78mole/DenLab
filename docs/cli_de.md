@@ -126,6 +126,13 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 
   ![Aufnahme eines Oszilloskops im Editor](images/capture-in-test.png)
 
+- **Starts** in den Details eines Netzteils oder Generators legt fest, ob sein Signal
+  [zusammen mit einem anderen](#trigger-zwischen-geräten) startet. Verschiebst Du
+  das andere, verschiebt es sich mit. Über dem Prüfplatz sagt der Editor,
+  welchen Trigger es gibt.
+
+  ![Start eines Signals im Editor](images/trigger-in-test.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
   ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
@@ -834,7 +841,8 @@ den Geräten:
 - **Aufnahme:** hat weder `at` noch `trigger`. Ihr Start liegt in der **Mitte** des
   Bildschirms, sie zeigt also auch, was davor war. Ein Signal, das mit demselben
   Trigger beginnt, hat bis zu seinem Start 0 V. Sonst darf sich kein Signal der
-  Aufnahme ändern, solange sie dauert.
+  Aufnahme ändern, solange sie dauert, und jenes nicht zwischen seinem Start und dem
+  Ende der Aufnahme.
 - Der Schritt darf zwischen dem Ereignis und dem, was es startet, nicht auf einen
   Messwert warten.
 - **Weg:** Der Test nennt keine Trigger-Leitung. DenLab sucht eine und sagt im

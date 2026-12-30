@@ -358,10 +358,7 @@ export function timed(step: Step): Step {
   };
 }
 
-/**
- * The signal `name` after a change that was made with the times of the timeline.
- * What comes before the start of a signal with `sync` changes its start.
- */
+/** The signal `name` after a change that was made with the times of the timeline. */
 export function untimed(step: Step, name: string, update: (signal: Signal) => Signal) {
   const old = step.signals[name]!;
   if (!old.sync) return update(old);
@@ -373,16 +370,13 @@ export function untimed(step: Step, name: string, update: (signal: Signal) => Si
     const at = Math.max(0, number(event.at) - zero);
     return { ...event, at: old.events[same]?.at ?? withUnit(at, "s") };
   };
-  const { events, ...signal } = update({ ...old, events: shown });
-  const merged = events.map(own).reduce<Event[]>((all, event) => {
-    const last = all.at(-1);
-    // The earlier one is new, because all others come after the start.
-    return last?.at === event.at
-      ? [...all.slice(0, -1), { ...event, ...last }]
-      : [...all, event];
-  }, []);
-  return { ...signal, events: merged };
+  const signal = update({ ...old, events: shown });
+  return { ...signal, events: signal.events.map(own) };
 }
+
+/** Time in the step before which a signal cannot change, as the timeline shows it. */
+export const earliest = (step: Step, name: string) =>
+  number(withUnit(zeroOf(step, name), "s"));
 
 /**
  * The step in which a signal starts with another one, or at its own time again.

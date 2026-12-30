@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::player::{Check, Progress, TestRun, VariantResult, Verdict};
+use crate::sync::Synced;
 use crate::units::Second;
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -90,10 +91,15 @@ fn junit(run: &TestRun) -> String {
         "" => String::new(),
         started => format!(" timestamp=\"{}\"", escaped(started)),
     };
+    let triggers = run.synced.iter().map(|synced| {
+        let text = escaped(&trigger(synced));
+        format!("      <property name=\"trigger\" value=\"{text}\"/>\n")
+    });
+    let triggers = String::from_iter(triggers);
     let mut xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"DenLab\" {counts}>\n  \
          <testsuite name=\"{name}\"{timestamp} {counts}>\n    \
-         <properties>\n      <property name=\"denlab\" value=\"{}\"/>\n    </properties>\n    \
+         <properties>\n      <property name=\"denlab\" value=\"{}\"/>\n{triggers}    </properties>\n    \
          <testcase classname=\"{name}\" name=\"The test runs to its end\"",
         crate::VERSION,
     );
@@ -170,6 +176,14 @@ fn step(number: usize, name: &str) -> String {
     format!("{number} {name}")
 }
 
+/// What starts together with a signal, and the path of the trigger.
+///
+/// @relation(SYN-007, scope=function)
+fn trigger(synced: &Synced) -> String {
+    let step = step(synced.step, &synced.step_name);
+    format!("Step {step}, {synced}: {}", synced.path())
+}
+
 /// All wait points and checks with one of the other models, in one line.
 fn measured(variant: &VariantResult) -> String {
     let waits = variant.waits.iter().map(|wait| {
@@ -239,8 +253,7 @@ fn html(run: &TestRun) -> String {
     if !run.synced.is_empty() {
         html.push_str("<h2>Triggers</h2>\n<ul>\n");
         for synced in &run.synced {
-            let step = step(synced.step, &synced.step_name);
-            let text = format!("Step {step}, {synced}: {}", synced.path());
+            let text = trigger(synced);
             let _ = writeln!(html, "<li>{}</li>", escaped(&text));
         }
         html.push_str("</ul>\n");
@@ -339,7 +352,8 @@ fn class(verdict: Verdict) -> &'static str {
 mod tests {
     use super::*;
     use crate::player::{Mode, Quantity, WaitResult};
-    use crate::sync::{Path, Started, Synced};
+    use crate::sync::Synced;
+    use crate::sync::{Path, Started};
     use crate::test_file::Must;
 
     fn run(verdict: Verdict) -> TestRun {
@@ -413,6 +427,9 @@ mod tests {
         ] {
             let part = format!("{what} {part}");
             assert!(html.contains(&part), "{part} is missing in {html}");
+            let xml = Format::Junit.report(&run);
+            let property = format!("<property name=\"trigger\" value=\"{part}\"/>");
+            assert!(xml.contains(&property), "{property} is missing in {xml}");
         }
     }
 

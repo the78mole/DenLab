@@ -913,10 +913,11 @@ impl Service {
         for instrument in setup.instruments.keys() {
             problem = problem.or_else(|| self.too_much_together(test, instrument));
         }
+        let synced = self.synced(test).unwrap_or_default();
         TestCheck {
-            problem,
+            problem: problem.or_else(|| self.not_synced(&synced)),
             unchecked,
-            synced: self.synced(test).unwrap_or_default(),
+            synced,
         }
     }
 
@@ -948,17 +949,9 @@ impl Service {
                 )));
             }
         }
-        // Without a trigger, nobody would know how large the time error is.
-        // @relation(SYN-007, scope=line)
-        for synced in self.synced(&test).map_err(rejected)? {
-            let real = [&synced.from, &synced.to].into_iter();
-            if let Some(name) = real.into_iter().find(|name| !self.simulated(name)) {
-                return Err(rejected(format!(
-                    "step \"{}\": {synced}: DenLab cannot use triggers of real instruments yet, \
-                     and {name} is one",
-                    synced.step_name
-                )));
-            }
+        let synced = self.synced(&test).map_err(rejected)?;
+        if let Some(problem) = self.not_synced(&synced) {
+            return Err(rejected(problem));
         }
         let (run, abort) = {
             let mut current = self.player.0.lock().unwrap();

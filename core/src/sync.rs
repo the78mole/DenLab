@@ -151,6 +151,22 @@ impl Service {
         }
         Ok(all)
     }
+
+    /// Says which trigger DenLab cannot use yet. Without it, nobody would know how
+    /// large the time error is.
+    ///
+    /// @relation(SYN-007, scope=function)
+    pub(crate) fn not_synced(&self, all: &[Synced]) -> Option<String> {
+        all.iter().find_map(|synced| {
+            let mut names = [&synced.from, &synced.to].into_iter();
+            let name = names.find(|name| !self.simulated(name))?;
+            Some(format!(
+                "step \"{}\": {synced}: DenLab cannot use triggers of real instruments yet, and \
+                 {name} is one",
+                synced.step_name
+            ))
+        })
+    }
 }
 
 #[cfg(test)]

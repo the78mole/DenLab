@@ -4004,6 +4004,12 @@ fn simulation_runs_without_a_trigger_path_and_says_so() {
         instruments yet, and supply is one";
     assert!(error.contains(expected), "{error}");
     assert!(!lab.instrument("supply").output_on);
+    // The editor says it before the start.
+    let test: Value = serde_yaml_ng::from_str(text).unwrap();
+    let answer = lab.send("POST", "/api/v1/test/check", &test);
+    let checked: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let problem = checked["problem"].as_str().unwrap();
+    assert!(problem.contains(expected), "{problem}");
 }
 
 /// The oscilloscope still waits for its trigger then.

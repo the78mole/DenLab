@@ -881,15 +881,19 @@ impl Step {
                 if capture.sync.is_none() {
                     continue;
                 }
-                let own_start = self.start_in(capture, source).and(signal.start());
-                let (start, end) = (capture.start(), capture.end());
+                let end = capture.end();
+                // With the same trigger, the capture shows the signal as it is now
+                // from its start on. The other ones seem to have been there all the
+                // time, also if the screen begins before the step.
+                let start = self.start_in(capture, source).and(signal.start());
+                let start = start.unwrap_or(capture.at() - capture.half());
                 let mut times = signal.events.iter().map(|event| event.at);
-                if let Some(at) =
-                    times.find(|at| Some(at.0) != own_start && start < at.0 && at.0 <= end)
-                {
+                let change = times.find(|at| start < at.0 && at.0 <= end);
+                if let Some(at) = change.or_else(|| signal.ramp_across(Second(end))) {
                     return error(format!(
-                        "the signal \"{source}\" changes at {at} during the capture. A simulation \
-                         can only show the start of signals with the same \"sync\""
+                        "the signal \"{source}\" has a change at {at}. A simulation can only show \
+                         a signal that starts by the same trigger and does not change until the end \
+                         of the capture, or one that does not change during it"
                     ));
                 }
             }
@@ -2016,18 +2020,41 @@ steps:
             (
                 "EVENTS",
                 "EVENTS, {at: 1.000003 s, offset: 1 V}",
-                "\"in\" changes at 1.000003 s during the capture",
+                "\"in\" has a change at 1.000003 s",
             ),
-            ("duration: 3 s", "duration: 1.4 s", "the step ends at 1.4 s"),
             (
-                "  model: {}",
-                "  wait_until: [{at: 1.000001 s, signal: in, voltage: {min: 1 V}, timeout: 1 s}]",
-                "measures nothing",
+                "duration: 3 s",
+                "duration: 1.4 s",
+                "capture \"a\": with the longest",
             ),
         ] {
             let error = synced(&[(from, to)]).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
+        // The other one could not be shown as it is before the step.
+        let not_connected = |at| {
+            synced(&[
+                ("signal: in, delay: 2 us", "signal: in"),
+                ("sync: {signal: in}, ", ""),
+                (
+                    "events: [EVENTS]",
+                    &format!("events: [{}]", EVENTS.replace("at: 0 s", at)),
+                ),
+                (
+                    "delay: 1 us}, time_per_div: 1 us",
+                    "delay: 1 us}, time_per_div: 1 ms",
+                ),
+            ])
+        };
+        not_connected("at: 1 s").unwrap();
+        let error = not_connected("at: 0 s").unwrap_err();
+        assert!(error.contains("\"in\" has a change at 0 s"), "{error}");
+        // On again, or with another frequency, its phase would be wrong.
+        let later = ("delay: 1 us}", "delay: 1 s}");
+        synced(&[later]).unwrap();
+        let change = ("EVENTS", "EVENTS, {at: 1.5 s, frequency: 2 kHz}");
+        let error = synced(&[later, change]).unwrap_err();
+        assert!(error.contains("\"in\" has a change at 1.5 s"), "{error}");
         // The start and what it starts must not be torn apart.
         let mut test = synced(&[]).unwrap().timed().unwrap();
         let wait = |at| Wait {
