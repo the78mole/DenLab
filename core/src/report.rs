@@ -129,7 +129,7 @@ fn junit(run: &TestRun) -> String {
             Verdict::Passed => String::new(),
             Verdict::Failed => format!(
                 "<failure message=\"measured {}, expected {}\"/>",
-                check.measured(),
+                escaped(&check.measured()),
                 check.expected()
             ),
             Verdict::NotEvaluated => format!("<skipped message=\"{}\"/>", check.mode),
@@ -138,7 +138,7 @@ fn junit(run: &TestRun) -> String {
             xml,
             "    <testcase classname=\"{name}.{}\" name=\"{}\">{result}<system-out>{}</system-out></testcase>",
             escaped(&step(check.step, &check.step_name)),
-            escaped(&format!("{} of {} {}", check.quantity, check.signal, time(check))),
+            escaped(&format!("{} of {} {}", check.quantity, check.place(), time(check))),
             escaped(&format!(
                 "Expected {}, measured {} in {} measurements with {} ({})",
                 check.expected(),
@@ -180,7 +180,7 @@ fn measured(variant: &VariantResult) -> String {
         format!(
             "{} of {} {}: expected {}, measured {}",
             check.quantity,
-            check.signal,
+            check.place(),
             time(check),
             check.expected(),
             check.measured()
@@ -190,6 +190,9 @@ fn measured(variant: &VariantResult) -> String {
 }
 
 fn time(check: &Check) -> String {
+    if check.capture.is_some() {
+        return format!("at {}", Second(check.from));
+    }
     format!("from {} to {}", Second(check.from), Second(check.to))
 }
 
@@ -277,11 +280,11 @@ fn checks(run: &TestRun, html: &mut String) {
             html,
             "<tr><td>{}<td>{}, {}<td>{}<td>{}<td>{}<td>{}<td>{} ({})<td class=\"{}\"><strong>{}</strong>",
             escaped(&step(check.step, &check.step_name)),
-            escaped(&check.signal),
+            escaped(&check.place()),
             check.quantity,
             time(check),
             check.expected(),
-            check.measured(),
+            escaped(&check.measured()),
             check.measurements,
             escaped(&check.instrument),
             check.mode,
@@ -356,6 +359,8 @@ mod tests {
                 lowest: Some(4.5),
                 highest: Some(5.0),
                 measurements: 5,
+                problem: None,
+                capture: None,
                 verdict,
             }],
             waits: vec![],

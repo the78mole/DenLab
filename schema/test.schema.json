@@ -28,18 +28,126 @@
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?A\\s*$"
     },
+    "Capture": {
+      "description": "One capture of an oscilloscope. While it waits for its trigger, the step goes\non.\n\n@relation(TST-041, scope=class)",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Time in the step. Events and a wait point at the same time come first.",
+          "$ref": "#/$defs/Second"
+        },
+        "channels": {
+          "description": "The places where is measured, by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Channel"
+          },
+          "minProperties": 1
+        },
+        "instrument": {
+          "description": "Name of the oscilloscope in the setup. Only needed if more than one is\nconnected.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "time_per_div": {
+          "description": "Time per division. The screen has 10 divisions.",
+          "$ref": "#/$defs/ShortTime"
+        },
+        "trigger": {
+          "description": "Without it, the capture starts at once.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Trigger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "time_per_div",
+        "channels"
+      ]
+    },
+    "Channel": {
+      "description": "Voltage between two terminals that an oscilloscope captures.",
+      "type": "object",
+      "properties": {
+        "expected": {
+          "description": "What the capture shows if the device under test is good.",
+          "$ref": "#/$defs/Features"
+        },
+        "hi": {
+          "description": "Terminal at a channel of the oscilloscope, such as \"dut.OUT\".",
+          "type": "string"
+        },
+        "lo": {
+          "description": "Terminal at its ground, such as \"dut.GND\".",
+          "type": "string"
+        },
+        "volt_per_div": {
+          "description": "Volts per division. The screen shows 0 V in its middle.",
+          "$ref": "#/$defs/Volt"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hi",
+        "lo",
+        "volt_per_div"
+      ]
+    },
     "Event": {
       "description": "New settings at a time. Settings that are not stated stay as they are.",
       "type": "object",
       "properties": {
+        "amplitude": {
+          "description": "Peak value of a `waveform`, which is half of the peak-to-peak value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Volt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "at": {
           "description": "Time since the beginning of the step.",
           "$ref": "#/$defs/Second"
         },
         "current_limit": {
+          "description": "Of a `dc_supply`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Ampere"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frequency": {
+          "description": "Of a `waveform`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hertz"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offset": {
+          "description": "Direct voltage of a `waveform`. 0 V if it is never stated.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignedVolt"
             },
             {
               "type": "null"
@@ -53,11 +161,23 @@
             "null"
           ]
         },
+        "shape": {
+          "description": "Of a `waveform`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "transition": {
           "description": "How voltage and current limit get from their last event to this one.",
           "$ref": "#/$defs/Transition"
         },
         "voltage": {
+          "description": "Of a `dc_supply`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Volt"
@@ -115,47 +235,117 @@
         "to"
       ]
     },
+    "Features": {
+      "description": "Limits for what a waveform shows.",
+      "type": "object",
+      "properties": {
+        "frequency": {
+          "description": "Needs at least one whole period in the capture.",
+          "$ref": "#/$defs/Range4"
+        },
+        "maximum": {
+          "$ref": "#/$defs/Range3"
+        },
+        "mean": {
+          "description": "Mean value over whole periods.",
+          "$ref": "#/$defs/Range3"
+        },
+        "minimum": {
+          "$ref": "#/$defs/Range3"
+        },
+        "peak_to_peak": {
+          "description": "Difference between maximum and minimum.",
+          "$ref": "#/$defs/Range"
+        },
+        "rms": {
+          "description": "Effective value over whole periods, with the direct voltage.",
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Hertz": {
+      "description": "Value with the unit Hz, such as \"1 kHz\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumkM]?Hz\\s*$"
+    },
     "Kind": {
       "oneOf": [
         {
           "description": "DC voltage with a current limit, from a power supply.",
           "type": "string",
           "const": "dc_supply"
+        },
+        {
+          "description": "Periodic voltage from a function generator.",
+          "type": "string",
+          "const": "waveform"
         }
       ]
     },
     "Model": {
       "description": "Part of the device under test in a simulation, between two terminals. The\nnames come from STD (IEEE 1641).\n\n@relation(TST-011, TST-012, scope=class)",
-      "type": "object",
-      "properties": {
-        "hi": {
-          "description": "The same terminals as those of a signal.",
-          "type": "string"
-        },
-        "lo": {
-          "type": "string"
-        },
-        "resistance": {
-          "$ref": "#/$defs/Ohm"
-        },
-        "type": {
-          "$ref": "#/$defs/ModelKind"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "hi",
-        "lo",
-        "resistance"
-      ]
-    },
-    "ModelKind": {
       "oneOf": [
         {
           "description": "A resistor.",
-          "type": "string",
-          "const": "load"
+          "type": "object",
+          "properties": {
+            "hi": {
+              "description": "The same terminals as those of a signal.",
+              "type": "string"
+            },
+            "lo": {
+              "type": "string"
+            },
+            "resistance": {
+              "$ref": "#/$defs/Ohm"
+            },
+            "type": {
+              "type": "string",
+              "const": "load"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "hi",
+            "lo",
+            "resistance"
+          ]
+        },
+        {
+          "description": "Its output has the voltage of a signal, multiplied. In STD, that is an\nattenuator.",
+          "type": "object",
+          "properties": {
+            "gain": {
+              "description": "Below 1, it attenuates. A negative one inverts, 0 is a dead output.",
+              "type": "number",
+              "format": "double"
+            },
+            "hi": {
+              "description": "Terminals of its output.",
+              "type": "string"
+            },
+            "lo": {
+              "type": "string"
+            },
+            "signal": {
+              "description": "Name of the signal of this step at its input.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "amplifier"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "signal",
+            "hi",
+            "lo",
+            "gain"
+          ]
         }
       ]
     },
@@ -206,10 +396,60 @@
       "additionalProperties": false,
       "minProperties": 1
     },
+    "Range3": {
+      "description": "Lowest and highest value that is good. At least one of them.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "$ref": "#/$defs/SignedVolt"
+        },
+        "min": {
+          "$ref": "#/$defs/SignedVolt"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "Range4": {
+      "description": "Lowest and highest value that is good. At least one of them.",
+      "type": "object",
+      "properties": {
+        "max": {
+          "$ref": "#/$defs/Hertz"
+        },
+        "min": {
+          "$ref": "#/$defs/Hertz"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
     "Second": {
       "description": "Value with the unit s, such as \"10 s\"",
       "type": "string",
       "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?s\\s*$"
+    },
+    "Shape": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "sine",
+            "square",
+            "triangle"
+          ]
+        },
+        {
+          "description": "Rises during the whole period.",
+          "type": "string",
+          "const": "ramp"
+        }
+      ]
+    },
+    "ShortTime": {
+      "description": "Value with the unit s, such as \"200 us\"",
+      "type": "string",
+      "pattern": "^\\s*\\+?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[nµμumk]?s\\s*$"
     },
     "Signal": {
       "description": "A signal between two terminals. The names `hi` and `lo` come from STD\n(IEEE 1641).",
@@ -250,10 +490,29 @@
         "events"
       ]
     },
+    "SignedVolt": {
+      "description": "Value with the unit V, such as \"-500 mV\"",
+      "type": "string",
+      "pattern": "^\\s*[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*[µμumk]?V\\s*$"
+    },
+    "Slope": {
+      "type": "string",
+      "enum": [
+        "rising",
+        "falling"
+      ]
+    },
     "Step": {
       "description": "Part of a test with a time of its own. Its signals begin and end with it.",
       "type": "object",
       "properties": {
+        "captures": {
+          "description": "What an oscilloscope captures during the step, by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Capture"
+          }
+        },
         "duration": {
           "description": "At its end, the outputs of all signals are switched off.",
           "$ref": "#/$defs/Second"
@@ -318,6 +577,34 @@
           "type": "string",
           "const": "linear"
         }
+      ]
+    },
+    "Trigger": {
+      "description": "When a capture starts.",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "description": "Name of a channel of this capture.",
+          "type": "string"
+        },
+        "edge": {
+          "$ref": "#/$defs/Slope",
+          "default": "rising"
+        },
+        "level": {
+          "description": "Voltage that the signal has to cross.",
+          "$ref": "#/$defs/SignedVolt"
+        },
+        "timeout": {
+          "description": "Longest waiting time. After that, there is no capture. It is 2 s if it is\nnot stated.",
+          "$ref": "#/$defs/Second",
+          "default": "2 s"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "level"
       ]
     },
     "Variant": {

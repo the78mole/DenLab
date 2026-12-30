@@ -679,6 +679,36 @@ RELATIONS:
   VALUE: UR-012
 
 [REQUIREMENT]
+MID: 335e320ad069403e8fd573a3eecfaf9e
+UID: TST-041
+STATUS: Proposed
+STAGE: Later
+TITLE: Captures of an oscilloscope in a test
+STATEMENT: >>>
+The user must be able to state in a test step that an oscilloscope captures the voltages at terminals of the device under test at a time of the step, with the settings according to [LINK: INS-025]. The step must go on while the oscilloscope waits for its trigger. For every captured voltage, the user must be able to state limits for the minimum, the maximum, the peak-to-peak value, the mean value, the RMS value and the frequency. If a value could not be determined, because there was no trigger, the signal was outside of the screen, the oscilloscope was busy or the capture was not finished before the end of the step, it must not pass, and this must not count as the expected failure of a model according to [LINK: TST-013]. A frequency for which the captured signal has no whole period is a wrong value. The result must contain the reason. In a simulation, the oscilloscope must see the signals of the test and what the model makes of them.
+<<<
+RATIONALE: >>>
+An alternating signal cannot be judged by single measurements of a power supply. A capture that did not work says nothing about the device under test.
+<<<
+COMMENT: >>>
+[Claude] Proposal by Claude of 30.12.2026, not agreed yet.
+<<<
+COMMENT: >>>
+[DE] Aufnahmen eines Oszilloskops in einem Test
+
+Aussage: Der Nutzer muss in einem Testschritt angeben können, dass ein Oszilloskop zu einem Zeitpunkt des Schritts die Spannungen an Anschlüssen des Prüflings (DUT) aufnimmt, mit den Einstellungen nach [LINK: INS-025]. Der Schritt muss weiterlaufen, während das Oszilloskop auf seinen Trigger wartet. Der Nutzer muss für jede aufgenommene Spannung Grenzen für Minimum, Maximum, Spitze-Spitze-Wert, Mittelwert, Effektivwert und Frequenz angeben können. Ließ sich ein Wert nicht bestimmen, weil es keinen Trigger gab, das Signal außerhalb des Bildschirms lag, das Oszilloskop beschäftigt war oder die Aufnahme vor dem Ende des Schritts nicht fertig war, darf er nicht bestehen, und das darf nicht als das erwartete Fehlschlagen eines Modells nach [LINK: TST-013] zählen. Eine Frequenz, für die das aufgenommene Signal keine ganze Periode hat, ist ein falscher Wert. Das Ergebnis muss den Grund enthalten. In einer Simulation muss das Oszilloskop die Signale des Tests sehen und das, was das Modell daraus macht.
+
+Begründung: Ein Wechselsignal lässt sich nicht mit einzelnen Messungen eines Netzteils beurteilen. Eine Aufnahme, die nicht geklappt hat, sagt nichts über den Prüfling.
+
+Kommentar: [Claude] Vorschlag von Claude vom 30.12.2026, noch nicht abgestimmt.
+<<<
+RELATIONS:
+- TYPE: Parent
+  VALUE: UR-003
+- TYPE: Parent
+  VALUE: UR-009
+
+[REQUIREMENT]
 MID: 1a019fb8b6a940058e6d752d11664e32
 UID: TST-033
 STATUS: Implemented

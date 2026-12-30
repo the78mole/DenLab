@@ -117,10 +117,6 @@ export interface Instrument {
 export const isUnit = (instrument: Instrument) =>
   instrument.class === "SourceMeasureUnit";
 
-/** @relation(INS-022, scope=function) */
-export const isSupply = (instrument: Instrument) =>
-  instrument.class === "PowerSupply" || isUnit(instrument);
-
 /** Whether it has an output. An oscilloscope only measures. */
 export const hasOutput = (instrument: Instrument) =>
   instrument.class !== "Oscilloscope";

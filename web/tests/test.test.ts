@@ -2,8 +2,11 @@ import { expect, test } from "vitest";
 
 import type { Setup } from "../src/service";
 import {
+  asWaveform,
   canRamp,
+  captures,
   change,
+  describeCapture,
   fileName,
   newSignal,
   newStep,
@@ -19,8 +22,10 @@ import {
   withNewVariant,
   withSignal,
   withTransition,
+  withoutCapture,
   withoutEvent,
   withoutStep,
+  type Capture,
   type Signal,
 } from "../src/test";
 
@@ -57,6 +62,7 @@ test("the settings at a time are those that the service sets", () => {
   expect(settingsAt(two, 15).rampUntil).toBe(22);
   expect(settingsAt(undefined, 1)).toEqual({
     volt: null,
+    waveform: null,
     ampere: null,
     on: false,
     rampUntil: null,
@@ -191,4 +197,84 @@ test("an output of an instrument provides a signal", () => {
     const step = { ...newStep(), signals: { a: signal } };
     expect(signalOf(step, name, names, setup)?.[0]).toBe("a");
   }
+});
+
+const CAPTURE: Capture = {
+  at: "1 s",
+  time_per_div: "200 us",
+  trigger: { channel: "in", level: "-0.5 V", edge: "falling", timeout: "1 s" },
+  channels: {
+    in: { hi: "dut.IN", lo: "dut.GND", volt_per_div: "1 V" },
+    out: { hi: "dut.OUT", lo: "dut.GND", volt_per_div: "2 V" },
+  },
+};
+const AMPLIFIER: Setup = {
+  station: { name: "" },
+  adapter: { name: "" },
+  dut: { name: "" },
+  connections: {
+    in: ["gen.OUT", "scope.CH2", "other.CH1", "dut.IN"],
+    out: ["scope.CH4", "dut.OUT"],
+    ground: ["gen.GND", "scope.GND", "other.GND", "dut.GND"],
+  },
+};
+
+/** @relation(TST-030, TST-031, INS-031, scope=function) */
+test("a function generator gets a waveform", () => {
+  const names = ["gen", "scope", "other"];
+  const wanted = { shape: "sine", hertz: 1500, peak_volt: 2, offset_volt: 0, periods: null } as const;
+  const first = asWaveform(wanted, null);
+  expect(first).toEqual({ shape: "sine", frequency: "1500 Hz", amplitude: "2 V" });
+  const step = withSignal(newStep(), "gen", names, AMPLIFIER, (s) => change(s, 0, first), "waveform");
+  const [, signal] = signalOf(step, "gen", names, AMPLIFIER)!;
+  expect(signal).toMatchObject({ type: "waveform", hi: "dut.IN", lo: "dut.GND" });
+  // The service writes a high frequency with a prefix.
+  const written = change(signal, 1, { frequency: "2.5 kHz", offset: "-1 V" });
+  expect(settingsAt(written, 0.5).waveform).toMatchObject({ hertz: 1500, offset_volt: 0 });
+  const { waveform } = settingsAt(written, 1);
+  expect(waveform).toMatchObject({ shape: "sine", hertz: 2500, peak_volt: 2, offset_volt: -1 });
+  // Only what changes becomes a part of the event.
+  expect(asWaveform({ ...wanted, hertz: 2500 }, waveform)).toEqual({ offset: "0 V" });
+  expect(settingsAt(newSignal("gen", names, AMPLIFIER, "waveform"), 0).waveform).toBeNull();
+});
+
+/** @relation(TST-041, scope=function) */
+test("a capture belongs to the oscilloscope at all its channels", () => {
+  const names = ["gen", "scope", "other"];
+  const made = (capture: Capture) =>
+    ["scope", "other"].filter((name) => captures(name, capture, names, AMPLIFIER));
+  expect(made(CAPTURE)).toEqual(["scope"]);
+  const { out: _, ...one } = CAPTURE.channels;
+  expect(made({ ...CAPTURE, channels: one })).toEqual(["scope", "other"]);
+  expect(made({ ...CAPTURE, channels: one, instrument: "other" })).toEqual(["other"]);
+  expect(describeCapture(CAPTURE)).toBe(
+    "in, out, 200 us per division, starts when in crosses -0.5 V falling",
+  );
+  const step = { ...newStep(), captures: { a: CAPTURE, b: CAPTURE } };
+  expect(Object.keys(withoutCapture(step, "a").captures!)).toEqual(["b"]);
+  expect(withoutCapture(withoutCapture(step, "a"), "b")).toEqual({ ...newStep(), name: step.name });
+});
+
+/** @relation(TST-011, scope=function) */
+test("the load at a signal is not mistaken for an amplifier", () => {
+  const amplifier = { type: "amplifier", signal: "in", hi: "dut.OUT", lo: "dut.GND", gain: 2 } as const;
+  const models = withLoad({ load: amplifier }, RAMP, "5 Ohm");
+  expect(models["load"]).toBe(amplifier);
+  expect(loadOf(models, RAMP)).toBe("5 Ohm");
+  expect(withLoad(models, RAMP, null)).toEqual({ load: amplifier });
+});
+
+/** @relation(TST-011, TST-013, TST-041, scope=function) */
+test("an amplifier is gone with the signal at its input", () => {
+  const add = (signal: Signal) => change(signal, 0, { output: false });
+  const none = (signal: Signal) => ({ ...signal, events: [] });
+  const amplifier = (signal: string) =>
+    ({ type: "amplifier", signal, hi: "dut.OUT", lo: "dut.GND", gain: 2 }) as const;
+  let step = withSignal(newStep(), "main", NAMES, SETUP, add);
+  // Also if another signal is at the same terminals.
+  step = withSignal(step, "spare", NAMES, SETUP, add);
+  step.model = { a: amplifier("main"), b: amplifier("spare") };
+  step = withSignal(withNewVariant(step), "main", NAMES, SETUP, none);
+  expect(step.model).toEqual({ b: amplifier("spare") });
+  expect(step.variants!["fault"]!.model).toEqual({ b: amplifier("spare") });
 });

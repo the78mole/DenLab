@@ -3,6 +3,7 @@
 //!
 //! @relation(INS-029, INS-031, scope=file)
 
+use std::f64::consts::TAU;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,9 @@ use crate::units::{Hertz, Ohm, Volt};
 /// Highest number of samples that the service passes on.
 pub const MAX_SAMPLES: usize = 100_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Serialize, Deserialize, clap::ValueEnum, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Shape {
     Sine,
@@ -25,9 +28,11 @@ pub enum Shape {
     Ramp,
     /// An own waveform.
     #[value(skip)]
+    #[schemars(skip)]
     Samples,
     /// One that DenLab does not know, selected on the instrument.
     #[value(skip)]
+    #[schemars(skip)]
     Other,
 }
 
@@ -193,6 +198,55 @@ impl Signal {
             offset_volt: self.offset_volt * factor,
             ..self
         }
+    }
+
+    /// A voltage that does not change.
+    pub fn constant(volt: f64) -> Self {
+        Self {
+            shape: Shape::Sine,
+            hertz: 1.0,
+            peak_volt: 0.0,
+            offset_volt: volt,
+            periods: None,
+            sample_count: 0,
+        }
+    }
+
+    /// The instantaneous value of a continuous signal, with a shape that needs
+    /// no samples.
+    pub fn volt(&self, second: f64) -> f64 {
+        // An edge must not depend on how a time was rounded.
+        let phase = (second * self.hertz + 1e-9).rem_euclid(1.0);
+        let value = match self.shape {
+            Shape::Square if phase < 0.5 => 1.0,
+            Shape::Square => -1.0,
+            Shape::Triangle if phase < 0.25 => 4.0 * phase,
+            Shape::Triangle if phase < 0.75 => 2.0 - 4.0 * phase,
+            Shape::Triangle => 4.0 * phase - 4.0,
+            Shape::Ramp => 2.0 * phase - 1.0,
+            Shape::Sine | Shape::Samples | Shape::Other => (TAU * phase).sin(),
+        };
+        self.offset_volt + self.peak_volt * value
+    }
+
+    /// The first time from 0 s on at which the signal crosses a level, if it does.
+    pub fn crossing(&self, volt: f64, falling: bool) -> Option<f64> {
+        let level = (volt - self.offset_volt) / self.peak_volt;
+        // An inverted signal rises where its shape falls.
+        let falling = falling != (self.peak_volt < 0.0);
+        // Not a number without an amplitude.
+        if !(level > -1.0 && level <= 1.0) {
+            return None;
+        }
+        let rising = match self.shape {
+            Shape::Square => 0.0,
+            Shape::Triangle => level / 4.0,
+            Shape::Ramp if falling => 0.5,
+            Shape::Ramp => (level + 1.0) / 2.0,
+            Shape::Sine | Shape::Samples | Shape::Other => level.asin() / TAU,
+        };
+        let phase = if falling { 0.5 - rising } else { rising };
+        Some(phase.rem_euclid(1.0) / self.hertz)
     }
 
     /// The instantaneous value that is furthest from 0 V. For an own waveform,
@@ -470,6 +524,35 @@ mod tests {
         ] {
             assert_eq!(unknown.check(&limits(60.0)), Err(UNKNOWN.into()));
         }
+    }
+
+    #[test]
+    fn signal_crosses_a_level_with_the_right_edge() {
+        let shapes = [Shape::Sine, Shape::Square, Shape::Triangle, Shape::Ramp];
+        let cases = shapes.into_iter().flat_map(|s| [(s, 5.0), (s, -5.0)]);
+        let cases = cases.flat_map(|(s, peak)| [(s, peak, false), (s, peak, true)]);
+        for (shape, peak_volt, falling) in cases {
+            let signal = Signal {
+                shape,
+                peak_volt,
+                ..generate().signal()
+            };
+            // Between 5 V and 15 V.
+            for level in [5.5, 10.0, 14.5] {
+                let at = signal.crossing(level, falling).unwrap();
+                let (before, after) = (signal.volt(at - 1e-8), signal.volt(at + 1e-8));
+                let (low, high) = if falling {
+                    (after, before)
+                } else {
+                    (before, after)
+                };
+                assert!(low < level && level < high, "{shape}: {low} {level} {high}");
+            }
+            assert_eq!(signal.crossing(4.9, falling), None);
+            assert_eq!(signal.crossing(15.1, falling), None);
+        }
+        assert_eq!(Signal::constant(1.0).crossing(1.0, false), None);
+        assert_eq!(Signal::constant(1.0).volt(0.3), 1.0);
     }
 
     #[test]

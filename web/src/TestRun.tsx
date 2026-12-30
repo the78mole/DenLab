@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 
 import { brief } from "./quantity";
 import {
+  measured,
   outcome,
+  QUANTITIES,
   range,
   variantResult,
   VERDICTS,
@@ -124,17 +126,16 @@ export function TestStatus({ run }: { run: TestRun }) {
                 <tr key={i} data-verdict={check.verdict}>
                   <td>{check.step}</td>
                   <td>
-                    {check.signal}, {check.quantity}
+                    {check.signal}
+                    {check.capture && ` in the capture ${check.capture}`},{" "}
+                    {QUANTITIES[check.quantity]}
                   </td>
                   <td>
-                    {brief(check.from)} s to {brief(check.to)} s
+                    {brief(check.from)} s
+                    {!check.capture && ` to ${brief(check.to)} s`}
                   </td>
                   <td>{range(check, check.min, check.max)}</td>
-                  <td>
-                    {check.lowest === null
-                      ? "nothing"
-                      : range(check, check.lowest, check.highest)}
-                  </td>
+                  <td>{measured(check)}</td>
                   <td>
                     <strong>{VERDICTS[check.verdict]}</strong>
                   </td>
@@ -152,7 +153,7 @@ export function TestStatus({ run }: { run: TestRun }) {
               Step {step} with the model {name}:{" "}
               <strong>{VERDICTS[verdict]}</strong>
               {verdict !== "not_evaluated" && `, ${
-                checks.some(({ highest }) => highest === null)
+                checks.some(({ measurements }) => measurements === 0)
                   ? "a measurement is missing"
                   : variantResult(must, verdict)
               }`}

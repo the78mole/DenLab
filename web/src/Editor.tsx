@@ -1,15 +1,25 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 import { Bench } from "./Bench";
-import { brief, parse, type Unit } from "./quantity";
+import { brief, frequency, parse, type Unit } from "./quantity";
 import {
   get,
   post,
   put,
   useAnswer,
+  type Generate,
   type Instrument,
   type Setup,
 } from "./service";
+import {
+  GenerateContext,
+  SHAPES,
+  SignalDraftsContext,
+  useGenerator,
+  type SignalDrafts,
+} from "./signal";
+import { OffsetField, ShapeField, SignalFields } from "./SignalPanel";
+import { QUANTITIES } from "./run";
 import {
   CommandContext,
   DraftsContext,
@@ -18,8 +28,14 @@ import {
 } from "./supply";
 import {
   asSettings,
+  asWaveform,
   canRamp,
+  captures,
+  captureTimes,
   change,
+  amplifiers,
+  describeCapture,
+  describeRange,
   describeWait,
   eventAt,
   fileName,
@@ -42,10 +58,14 @@ import {
   withUnit,
   withVariant,
   withWait,
+  withoutCapture,
   withoutEvent,
+  withoutModel,
   withoutStep,
+  type Capture,
   type Event,
   type Expected,
+  type Models,
   type Signal,
   type Variant,
   type Step,
@@ -264,6 +284,16 @@ function Files({ editor }: { editor: EditorState }) {
   );
 }
 
+/** What a generator has in the editor before the test states a signal. */
+const NO_SIGNAL = {
+  shape: "sine",
+  hertz: 1000,
+  peak_volt: 0,
+  offset_volt: 0,
+  periods: null,
+  sample_count: 0,
+} as const;
+
 const seconds = (time: number) => `${brief(time)} s`;
 
 /**
@@ -286,6 +316,7 @@ function Editor(props: {
   const step = test.steps[open.step]!;
   const names = props.instruments.map(({ name }) => name);
   const drafts = useState<Drafts>({});
+  const signalDrafts = useState<SignalDrafts>({});
   const [chosen, setChosen] = useState<string | null>(null);
   const signal = (name: string) => signalOf(step, name, names, setup)?.[1];
 
@@ -295,12 +326,30 @@ function Editor(props: {
       steps: test.steps.map((old, i) => (i === open.step ? update(old) : old)),
     }));
   const editSignal = (name: string, update: (signal: Signal) => Signal) =>
-    editStep((step) => withSignal(step, name, names, setup, update));
+    editStep((step) => {
+      const instrument = props.instruments.find((instrument) => instrument.name === name);
+      const type = instrument?.class === "FunctionGenerator" ? "waveform" : "dc_supply";
+      return withSignal(step, name, names, setup, update, type);
+    });
   const setAt = (name: string, settings: Omit<Event, "at">) =>
     editSignal(name, (signal) => change(signal, time, settings));
 
   const used = (name: string) =>
-    test.steps.some((step) => signalOf(step, name, names, setup));
+    test.steps.some(
+      (step) =>
+        signalOf(step, name, names, setup) ||
+        Object.values(step.captures ?? {}).some((capture) =>
+          captures(name, capture, names, setup),
+        ),
+    );
+
+  /** The same for the signal of a function generator. */
+  async function generate(name: string, wanted: Generate) {
+    const { waveform } = settingsAt(signal(name), time);
+    const settings = asWaveform(wanted, waveform);
+    if (Object.keys(settings).length > 0) setAt(name, settings);
+    return { state: null };
+  }
 
   /** Takes the place of the service for the instruments on the bench. */
   async function command(
@@ -317,7 +366,7 @@ function Editor(props: {
   }
 
   const instruments = props.instruments.map((instrument): Instrument => {
-    const { volt, ampere, on, rampUntil } = settingsAt(
+    const { volt, ampere, on, rampUntil, waveform } = settingsAt(
       signal(instrument.name),
       time,
     );
@@ -339,7 +388,8 @@ function Editor(props: {
         regulation: rampUntil === null ? null : `Ramp until ${seconds(rampUntil)}`,
         tripped: null,
         controls_locked: false,
-        signal: null,
+        signal:
+          instrument.class === "FunctionGenerator" ? (waveform ?? NO_SIGNAL) : null,
       },
     };
   });
@@ -347,48 +397,65 @@ function Editor(props: {
   return (
     <DraftsContext value={drafts}>
       <CommandContext value={command}>
-        <Bar
-          editor={editor}
-          open={open}
-          step={step}
-          editStep={editStep}
-          running={props.running}
-          started={props.started}
-          real={props.instruments
-            .filter(({ name, simulated }) => !simulated && used(name))
-            .map(({ name }) => name)}
-        />
-        <Bench
-          planned
-          instruments={instruments}
-          setup={setup}
-          choose={setChosen}
-          details={({ name, limits }) => (
-            <Events
-              name={name}
-              limits={limits}
+        <SignalDraftsContext value={signalDrafts}>
+          <GenerateContext value={generate}>
+            <Bar
+              editor={editor}
+              open={open}
               step={step}
-              signal={signalOf(step, name, names, setup)}
+              editStep={editStep}
+              running={props.running}
+              started={props.started}
+              real={props.instruments
+                .filter(({ name, simulated }) => !simulated && used(name))
+                .map(({ name }) => name)}
+            />
+            <Bench
+              planned
+              instruments={instruments}
+              setup={setup}
+              choose={setChosen}
+              details={(instrument) => {
+                const { name, limits } = instrument;
+                return instrument.class === "Oscilloscope" ? (
+                  <Captures
+                    name={name}
+                    captures={captureTimes(step).filter(([, capture]) =>
+                      captures(name, capture, names, setup),
+                    )}
+                    select={(time) => editor.update({ time })}
+                    editStep={editStep}
+                  />
+                ) : (
+                  <Events
+                    instrument={instrument}
+                    name={name}
+                    limits={limits}
+                    step={step}
+                    signal={signalOf(step, name, names, setup)}
+                    time={time}
+                    select={(time) => editor.update({ time })}
+                    edit={(update) => editSignal(name, update)}
+                    editStep={editStep}
+                  />
+                );
+              }}
+            />
+            <Timeline
               time={time}
+              duration={number(step.duration)}
+              signals={names.flatMap((name) => {
+                const found = signal(name);
+                return found ? [{ name, signal: found }] : [];
+              })}
+              step={step}
+              chosen={chosen}
               select={(time) => editor.update({ time })}
-              edit={(update) => editSignal(name, update)}
+              edit={editSignal}
               editStep={editStep}
             />
-          )}
-        />
-        <Timeline
-          time={time}
-          duration={number(step.duration)}
-          signals={names.flatMap((name) => {
-            const found = signal(name);
-            return found ? [{ name, signal: found }] : [];
-          })}
-          step={step}
-          chosen={chosen}
-          select={(time) => editor.update({ time })}
-          edit={editSignal}
-          editStep={editStep}
-        />
+          </GenerateContext>
+        </SignalDraftsContext>
       </CommandContext>
     </DraftsContext>
   );
@@ -682,7 +749,9 @@ function Timeline(props: {
   const { time, duration, signals, step, chosen, select, edit } = props;
   const marks = useMemo(() => marksOf(signals, chosen), [signals, chosen]);
   const waits = (step.wait_until ?? []).map(({ at }) => number(at));
-  const times = [...marks.map(([at]) => at), ...waits];
+  const taken = captureTimes(step);
+  const captured = taken.map(([, { at }]) => number(at));
+  const times = [...marks.map(([at]) => at), ...waits, ...captured];
   const before = Math.max(...times.filter((at) => at < time));
   const after = Math.min(...times.filter((at) => at > time));
   const wait = waitAt(step, time);
@@ -692,7 +761,8 @@ function Timeline(props: {
   });
   const kept =
     chosen !== null && !events.some(({ name }) => name === chosen)
-      ? signals.find(({ name }) => name === chosen)
+      ? // A waveform has no ramps.
+        signals.find(({ name, signal }) => name === chosen && signal.type === "dc_supply")
       : undefined;
   const place = (at: number) => ({ left: `${(at / duration) * 100}%` });
 
@@ -752,7 +822,15 @@ function Timeline(props: {
               </button>
             </li>
           )}
-          {events.length === 0 && !wait && (
+          {taken.map(
+            ([name, capture]) =>
+              number(capture.at) === time && (
+                <li key={`capture ${name}`}>
+                  <strong>Capture {name}</strong> {describeCapture(capture)}
+                </li>
+              ),
+          )}
+          {events.length === 0 && !wait && !captured.includes(time) && (
             <li>No event at this time. A change on an instrument adds one.</li>
           )}
         </ul>
@@ -782,6 +860,18 @@ function Timeline(props: {
               className="wait"
               aria-label={`Go to the wait point at ${seconds(at)}`}
               title={`${seconds(at)}: wait point`}
+              style={place(at)}
+              onClick={() => select(at)}
+            />
+          ))}
+          {captured.map((at, i) => (
+            <button
+              key={`capture ${i}`}
+              type="button"
+              tabIndex={-1}
+              className="capture"
+              aria-label={`Go to the capture at ${seconds(at)}`}
+              title={`${seconds(at)}: capture`}
               style={place(at)}
               onClick={() => select(at)}
             />
@@ -822,8 +912,12 @@ function Timeline(props: {
   );
 }
 
-const describe = ({ voltage, current_limit, output, transition }: Event) =>
+const describe = ({ voltage, current_limit, output, transition, ...waveform }: Event) =>
   [
+    waveform.shape && SHAPES[waveform.shape].toLowerCase(),
+    waveform.frequency && frequency(parse(waveform.frequency, "Hz") ?? 0),
+    waveform.amplitude && `amplitude ${waveform.amplitude}`,
+    waveform.offset && `offset ${waveform.offset}`,
     voltage,
     current_limit && `up to ${current_limit}`,
     // One event has one transition. A step of only one of them needs another time.
@@ -848,20 +942,22 @@ function EventActions(props: {
   const of = `of ${name} at ${event.at}`;
   return (
     <>
-      <select
-        aria-label={`Transition ${of}`}
-        value={linear ? "linear" : "step"}
-        // An event that is wrong can always be made right.
-        disabled={!linear && !canRamp(signal, event)}
-        onChange={({ target }) =>
-          edit((signal) =>
-            withTransition(signal, event.at, target.value === "linear"),
-          )
-        }
-      >
-        <option value="step">Step</option>
-        <option value="linear">Linear ramp</option>
-      </select>
+      {signal.type === "dc_supply" && (
+        <select
+          aria-label={`Transition ${of}`}
+          value={linear ? "linear" : "step"}
+          // An event that is wrong can always be made right.
+          disabled={!linear && !canRamp(signal, event)}
+          onChange={({ target }) =>
+            edit((signal) =>
+              withTransition(signal, event.at, target.value === "linear"),
+            )
+          }
+        >
+          <option value="step">Step</option>
+          <option value="linear">Linear ramp</option>
+        </select>
+      )}
       <button
         type="button"
         aria-label={`Delete event ${of}`}
@@ -873,8 +969,93 @@ function EventActions(props: {
   );
 }
 
+/**
+ * The captures of an oscilloscope in this step.
+ *
+ * @relation(TST-041, scope=function)
+ */
+function Captures(props: {
+  name: string;
+  captures: [string, Capture][];
+  select: (time: number) => void;
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { captures, select, editStep } = props;
+  return (
+    <>
+      <h2>{props.name}</h2>
+      {captures.length === 0 && <p className="note">No captures in this step.</p>}
+      {captures.map(([name, capture]) => (
+        <section key={name} aria-label={`Capture ${name}`}>
+          <h3>Capture {name}</h3>
+          <p>
+            <button
+              type="button"
+              className="link"
+              onClick={() => select(number(capture.at))}
+            >
+              {capture.at}
+            </button>
+            : {describeCapture(capture)}
+          </p>
+          <ul className="channels">
+            {Object.entries(capture.channels).map(([channel, { hi, lo, ...own }]) => (
+              <li key={channel}>
+                <strong>{channel}</strong> from {hi} to {lo}, {own.volt_per_div} per
+                division
+                <ul>
+                  {Object.entries(own.expected ?? {}).map(([quantity, range]) => (
+                    <li key={quantity}>
+                      {QUANTITIES[quantity as keyof typeof QUANTITIES]}:{" "}
+                      {describeRange(range)}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            onClick={() => editStep((step) => withoutCapture(step, name))}
+          >
+            Delete capture {name}
+          </button>
+        </section>
+      ))}
+      <p className="note">
+        Captures are added and changed in the test file, under <code>captures</code>.
+        This editor keeps them.
+      </p>
+    </>
+  );
+}
+
+/** Shape, frequency, amplitude and offset at the selected time. */
+function WaveformSettings({ instrument, time }: { instrument: Instrument; time: number }) {
+  const generator = useGenerator(instrument);
+  return (
+    <form className="waveform" aria-label="Signal" onSubmit={generator.set}>
+      <h3>Signal at {seconds(time)}</h3>
+      <ShapeField
+        generator={generator}
+        // A test cannot have an own waveform yet.
+        shapes={generator.shapes.filter((shape) => shape !== "samples")}
+      />
+      <SignalFields generator={generator} hints />
+      <OffsetField generator={generator} />
+      <div>
+        <button disabled={!generator.canSet}>Set</button>
+        <button type="button" disabled={!generator.entered} onClick={generator.discard}>
+          Discard
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** Everything that the step says about one instrument. */
 function Events(props: {
+  instrument: Instrument;
   name: string;
   limits: Instrument["limits"];
   step: Step;
@@ -893,7 +1074,7 @@ function Events(props: {
           <tr>
             <th>Time</th>
             <th>Settings</th>
-            <th>Transition</th>
+            <th>{signal[1].type === "dc_supply" ? "Transition" : "Change"}</th>
           </tr>
         </thead>
         <tbody>
@@ -934,8 +1115,20 @@ function Events(props: {
       <p className="note">
         Limits: {limitsText(limits)}
       </p>
+      {props.instrument.class === "FunctionGenerator" && (
+        <WaveformSettings instrument={props.instrument} time={time} />
+      )}
       {list}
-      {signal && (
+      {signal?.[1].type === "waveform" && (
+        <>
+          <p className="note">
+            A function generator measures nothing. What is expected of its signal
+            belongs to a capture of an oscilloscope.
+          </p>
+          <Simulated step={step} signal={signal[1]} editStep={editStep} />
+        </>
+      )}
+      {signal?.[1].type === "dc_supply" && (
         <>
           <WaitPoints
             step={step}
@@ -1153,6 +1346,20 @@ function ExpectedValues(props: {
   );
 }
 
+/** What a model says about amplifiers, which only the test file can change. */
+function Amplifiers(props: { models: Models; commit: (models: Models) => void }) {
+  const { models, commit } = props;
+  return amplifiers(models).map(([name, { signal, hi, lo, gain }]) => (
+    <p key={name} className="amplifier">
+      <strong>{name}</strong>: amplifier from {hi} to {lo}, {gain} times the signal{" "}
+      {signal}{" "}
+      <button type="button" onClick={() => commit(withoutModel(models, name))}>
+        Delete amplifier {name}
+      </button>
+    </p>
+  ));
+}
+
 /**
  * The device under test at a signal in a simulation, also with faults.
  *
@@ -1165,6 +1372,7 @@ function Simulated(props: {
 }) {
   const { step, signal, editStep } = props;
   const variants = Object.entries(step.variants ?? {});
+  const amplifies = amplifiers(step.model ?? {}).length > 0;
   return (
     <>
       <h3>Device under test in a simulation</h3>
@@ -1172,6 +1380,8 @@ function Simulated(props: {
         <input
           type="checkbox"
           checked={step.model !== undefined}
+          // This editor could not add them again.
+          disabled={amplifies}
           onChange={({ target }) =>
             editStep(({ model: _, ...step }) =>
               target.checked ? { ...step, model: {} } : step,
@@ -1199,6 +1409,13 @@ function Simulated(props: {
           Without a model, a simulation measures but does not evaluate the
           expected values.
         </p>
+      )}
+      <Amplifiers
+        models={step.model ?? {}}
+        commit={(model) => editStep((step) => ({ ...step, model }))}
+      />
+      {amplifies && (
+        <p className="note">Amplifiers are added and changed in the test file.</p>
       )}
       {/* Also without a model, which is an error that must be visible. */}
       {(step.model || variants.length > 0) && (
@@ -1250,6 +1467,10 @@ function Simulated(props: {
                     }),
                   )
                 }
+              />
+              <Amplifiers
+                models={model}
+                commit={(model) => editStep((step) => withVariant(step, name, { model }))}
               />
               <button
                 type="button"

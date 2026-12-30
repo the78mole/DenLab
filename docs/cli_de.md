@@ -118,6 +118,13 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 
   ![Wartepunkt im Editor](images/wait-point.png)
 
+- Die Zeitleiste zeigt [Aufnahmen](#signalverläufe-und-aufnahmen) eines
+  Oszilloskops als grüne Punkte, und ein Doppelklick darauf zeigt, was sie
+  erwarten. Aufnahmen und Modelle eines Verstärkers lassen sich nur in der Datei
+  hinzufügen und ändern. Der Editor zeigt sie, behält sie bei und kann sie löschen.
+
+  ![Aufnahme eines Oszilloskops im Editor](images/capture-in-test.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
   ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
@@ -158,8 +165,9 @@ denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger 
 - Die Spannungen sind die am Eingang des Oszilloskops. Bei einem 10:1-Tastkopf
   müssen sie mit 10 multipliziert werden.
 
-Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich. Sie
-ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
+Eine Aufnahme ändert keinen Ausgang und ist auch während eines Tests möglich,
+außer der Test verwendet das Oszilloskop für eigene
+[Aufnahmen](#signalverläufe-und-aufnahmen). Sie ist noch nicht Teil einer [Aufzeichnung](#aufzeichnungen), und die Weboberfläche
 zeigt nur, ob das Oszilloskop verbunden ist.
 
 ## Funktionsgenerator
@@ -193,8 +201,9 @@ Das Bedienfeld in der Weboberfläche hat alle Einstellungen, auch die Datei mit
 einem eigenen Verlauf. Der Prüfplatz zeigt Frequenz und Amplitude. DenLab zeigt das
 Signal, das am Gerät eingestellt ist. Es misst das Signal nicht.
 
-Eine [Aufzeichnung](#aufzeichnungen) enthält das Signal. [Tests](#test-datei)
-können einen Funktionsgenerator noch nicht verwenden.
+Eine [Aufzeichnung](#aufzeichnungen) enthält das Signal, ein daraus gemachter Test
+aber nicht. [Tests](#signalverläufe-und-aufnahmen) können einen Funktionsgenerator
+verwenden.
 
 ## Aufzeichnungen
 
@@ -647,7 +656,8 @@ steps:
   Gerät. Nach einer Änderung brauchen die Werte Zeit, bis sie stabil sind. Misst eine
   Source-Measure-Unit einen negativen Wert, gilt `max` für seinen Betrag.
 - **Modell:** beschreibt, wie sich der Prüfling in einer Simulation verhält, bisher
-  als Widerstand (`load`). `model: {}` bedeutet, dass nichts angeschlossen ist.
+  als Widerstand (`load`) oder als [Verstärker](#signalverläufe-und-aufnahmen)
+  (`amplifier`). `model: {}` bedeutet, dass nichts angeschlossen ist.
   Ohne Modell ist eine Simulation ein Trockenlauf: DenLab misst, bewertet die
   Erwartungswerte aber nicht. Es leitet sie nie aus dem Modell ab.
 - **Varianten** (`variants`) sind weitere Modelle, etwa von einem defekten
@@ -701,6 +711,69 @@ erreicht ist, dann weiter. Das macht ein Wartepunkt:
   DenLab überspringt den Wartepunkt dann und sagt das.
 - DenLab wertet dafür die Messungen aus, etwa 5 je Sekunde. Für einen genauen
   gemeinsamen Beginn zweier Signale ist das nicht gedacht.
+
+### Signalverläufe und Aufnahmen
+
+Ein Signal vom Typ `waveform` kommt aus einem Funktionsgenerator, und ein
+Oszilloskop nimmt auf, was der Prüfling daraus macht:
+
+```yaml
+    signals:
+      eingang:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        events:
+          - {at: 200 ms, shape: sine, frequency: 1 kHz, amplitude: 500 mV, output: true}
+    captures:
+      gain:
+        at: 500 ms
+        time_per_div: 500 us
+        trigger: {channel: eingang, level: 0 V}
+        channels:
+          eingang: {hi: dut.IN, lo: dut.GND, volt_per_div: 500 mV}
+          ausgang:
+            hi: dut.OUT
+            lo: dut.GND
+            volt_per_div: 1 V
+            expected: {peak_to_peak: {min: 3.8 V, max: 4.2 V}, frequency: {min: 990 Hz, max: 1010 Hz}}
+    model:
+      eingang: {type: load, hi: dut.IN, lo: dut.GND, resistance: 50 Ohm}
+      ausgang: {type: amplifier, signal: eingang, hi: dut.OUT, lo: dut.GND, gain: 4}
+```
+
+- **Signalverlauf:** `shape` ist `sine`, `square`, `triangle` oder `ramp`, und
+  `amplitude` der **Spitzenwert**. `offset` ist ohne Angabe 0 V. Die Ereignisse
+  funktionieren wie bei einem Netzgerät, aber ohne Rampen. Ein Funktionsgenerator
+  misst nichts, sein Signal hat also keine Erwartungswerte und keine Wartepunkte.
+- **Aufnahme** (`captures`): beginnt zur Zeit `at`, nach den Ereignissen zu dieser
+  Zeit. DenLab findet das Oszilloskop und seine Eingänge über die `connections`.
+  Der Schritt läuft weiter, während das Oszilloskop auf seinen Trigger wartet,
+  höchstens `timeout` lang, ohne Angabe 2 s. `edge: falling` löst bei fallender
+  Flanke aus. Der Schritt muss für `timeout`, 10 Skalenteile und 0,5 s für die
+  Antwort lang genug sein und darf in dieser Zeit nicht auf einen Messwert warten.
+  Benutzt jemand anderes das Oszilloskop und kann die Aufnahme nicht innerhalb von
+  0,2 s beginnen, fehlen ihre Werte.
+- **Erwartungswerte** eines Kanals sind Bereiche für `minimum`, `maximum`,
+  `peak_to_peak` (Spitze-Spitze), `mean` (Mittelwert), `rms` (Effektivwert) und
+  `frequency`. Die Frequenz findet DenLab nur, wenn mindestens eine ganze Periode
+  auf dem Bildschirm ist. Sonst ist die Frequenz wie jeder andere falsche Wert
+  nicht bestanden, sie findet also auch einen toten Ausgang.
+- Gab es keinen Trigger oder lag das Signal außerhalb des Bildschirms, fehlen die
+  Werte, und der Schritt ist fehlgeschlagen. Bei einer der `variants` gilt der
+  Fehler damit **nicht** als gefunden, denn es wurde nichts gemessen.
+- **Modell:** Ein `amplifier` gibt die Spannung von `signal` mal `gain` aus. Ein
+  Wert unter 1 ist ein Abschwächer, ein negativer kehrt das Signal um, und 0 ist
+  ein toter Ausgang. Auch der Widerstand am Eingang zählt: Hat das Modell eine
+  andere Last, als der Aufbau nennt, ist das Signal kleiner oder größer.
+- In einer Simulation ist jedes Signal so, als läge es schon lange an. Die Aufnahme
+  zeigt nicht, wie ein Ausgang eingeschaltet wird.
+- Ohne Modell gibt es in einer Simulation nichts aufzunehmen. DenLab überspringt
+  die Aufnahme dann und sagt das.
+
+DenLab speichert die Kurven noch nicht. Mit echten Geräten sind Aufnahmen in einem
+Test noch nicht erprobt. [`examples/amplifier-test.yaml`](../examples/amplifier-test.yaml)
+ist der ganze Test, für den Aufbau `examples/generator.yaml`.
 
 ### Einen Test ausführen
 

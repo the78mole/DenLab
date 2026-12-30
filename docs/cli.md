@@ -112,6 +112,13 @@ makes one of a recording. A test opens as a test bench with a timeline:
 
   ![Wait point in the editor](images/wait-point.png)
 
+- The timeline shows [captures](#waveforms-and-captures) of an oscilloscope as
+  green dots, and a double click on it shows what they expect. They and models of
+  an amplifier can only be added and changed in the file. The editor shows and
+  keeps them, and can delete them.
+
+  ![Capture of an oscilloscope in the editor](images/capture-in-test.png)
+
 - DenLab checks the test against the setup and its limits after every change and
   says why it cannot run. The drivers also check whether
   their instruments accept the values, without setting them and also if the
@@ -149,8 +156,9 @@ denlab capture scope --channel 1 --channel "2=500 mV" --time "500 us" --trigger 
 - The voltages are those at the input of the oscilloscope. With a 10:1 probe,
   multiply them by 10.
 
-A capture changes no output and is also possible while a test is running. It is
-not part of a [recording](#recordings) yet, and the web UI only shows whether the
+A capture changes no output and is also possible while a test is running, unless
+the test uses the oscilloscope for its own [captures](#waveforms-and-captures).
+It is not part of a [recording](#recordings) yet, and the web UI only shows whether the
 oscilloscope is connected.
 
 ## Function generator
@@ -183,8 +191,8 @@ The panel in the web UI has all settings, also the file with an own waveform. Th
 test bench shows frequency and amplitude. DenLab shows the signal that is set on
 the instrument. It does not measure it.
 
-A [recording](#recordings) contains the signal. [Tests](#test-file) cannot use a
-function generator yet.
+A [recording](#recordings) contains the signal, but a test that DenLab makes of
+it does not. [Tests](#waveforms-and-captures) can use a function generator.
 
 ## Recordings
 
@@ -628,7 +636,7 @@ steps:
   instrument. Leave time for the values to settle after a change. If a source
   measure unit measures a negative value, `max` applies to its absolute value.
 - **Model:** says how the device under test behaves in a simulation, so far as a
-  resistor (`load`). `model: {}` means that nothing is connected. Without a model,
+  resistor (`load`) or as an [amplifier](#waveforms-and-captures). `model: {}` means that nothing is connected. Without a model,
   a simulation is a dry run: DenLab measures, but does not evaluate the expected
   values. It never derives them from the model.
 - **Variants** are other models, for example of a device under test with a fault.
@@ -679,6 +687,67 @@ reached, then go on. A wait point does that:
   wait point then and says so.
 - DenLab looks at the measurements for that, about 5 per second. It is not meant
   for an exact start of two signals.
+
+### Waveforms and captures
+
+A signal of the type `waveform` comes from a function generator, and an
+oscilloscope captures what the device under test makes of it:
+
+```yaml
+    signals:
+      input:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        events:
+          - {at: 200 ms, shape: sine, frequency: 1 kHz, amplitude: 500 mV, output: true}
+    captures:
+      gain:
+        at: 500 ms
+        time_per_div: 500 us
+        trigger: {channel: input, level: 0 V}
+        channels:
+          input: {hi: dut.IN, lo: dut.GND, volt_per_div: 500 mV}
+          output:
+            hi: dut.OUT
+            lo: dut.GND
+            volt_per_div: 1 V
+            expected: {peak_to_peak: {min: 3.8 V, max: 4.2 V}, frequency: {min: 990 Hz, max: 1010 Hz}}
+    model:
+      input: {type: load, hi: dut.IN, lo: dut.GND, resistance: 50 Ohm}
+      output: {type: amplifier, signal: input, hi: dut.OUT, lo: dut.GND, gain: 4}
+```
+
+- **Waveform:** `shape` is `sine`, `square`, `triangle` or `ramp`, and `amplitude`
+  the **peak value**. `offset` is 0 V if not stated. The events work as those of a
+  power supply, but without ramps. A function generator measures nothing, so its
+  signal has no expected values and no wait points.
+- **Capture:** begins `at` its time, after the events at that time. DenLab finds
+  the oscilloscope and its inputs through the `connections`. The step goes on
+  while the oscilloscope waits for its trigger, at most for `timeout`, 2 s if not
+  stated. `edge: falling` triggers on the falling edge. The step must be long
+  enough for `timeout`, 10 divisions and 0.5 s for the answer, and must not wait
+  for a value during that time. If somebody else is using the oscilloscope and the
+  capture cannot begin within 0.2 s, its values are missing.
+- **Expected values** of a channel are ranges for `minimum`, `maximum`,
+  `peak_to_peak`, `mean`, `rms` and `frequency`. DenLab only finds the frequency
+  if at least one whole period is on the screen. Otherwise, the frequency has
+  failed like any other wrong value, so it also finds a dead output.
+- If there was no trigger, or the signal was outside of the screen, the values are
+  missing and the step has failed. With one of the `variants`, that does **not**
+  count as a fault that was found, because nothing was measured.
+- **Model:** an `amplifier` outputs the voltage of `signal`, times `gain`. A gain
+  below 1 is an attenuator, a negative one inverts, and 0 is a dead output. The
+  resistor at the input matters as well: the signal is lower or higher if the
+  model has another load than the setup states.
+- In a simulation, every signal is as if it had been there for a long time. The
+  capture does not show how an output is switched on.
+- Without a model, there is nothing to capture in a simulation. DenLab skips the
+  capture then and says so.
+
+DenLab does not store the curves yet. With real instruments, captures in a test
+have not been tried yet. [`examples/amplifier-test.yaml`](../examples/amplifier-test.yaml)
+is the whole test, for the setup `examples/generator.yaml`.
 
 ### Running a test
 

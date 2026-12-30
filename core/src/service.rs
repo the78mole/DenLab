@@ -29,6 +29,7 @@ use crate::ratings::{above, same, InstrumentRatings, Ratings, WhenOff};
 use crate::recording::{Action, Clock, Recorder, Running, Values};
 use crate::setup::{self, BuiltIn, Class, Driver, Limits, SetupFile};
 use crate::signal::{self, Generate, Signal};
+use crate::test_file::Settings;
 use crate::units::{Ampere, Ohm, Volt, Watt};
 
 /// Time between two measurements, 10 per second (OPS-007).
@@ -52,6 +53,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Capturing and sending the samples, in addition to the wait for the trigger.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// How much later than wanted a capture of a test may begin.
+const CAPTURE_DELAY: Duration = Duration::from_millis(200);
 /// Time until a lost instrument is tried again.
 const RECONNECT: Duration = Duration::from_secs(2);
 const SWITCH_OFF_FUNCTION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1805,12 +1809,18 @@ impl Service {
     pub(crate) fn check_together(
         &self,
         instrument: &str,
-        on: &[(&str, Option<f64>, Option<f64>)],
+        on: &[(&str, Settings)],
     ) -> std::result::Result<(), String> {
         let instrument = &self.instruments[instrument];
-        let watts = on.iter().filter_map(|(name, volt, ampere)| {
+        let watts = on.iter().filter_map(|(name, settings)| {
             let own = instrument.outputs.iter().find(|own| own.name == *name)?;
             let view = own.view();
+            if let Some(signal) = &settings.signal {
+                let share = own.share(view.ratings.as_ref()).ok()?;
+                let signals = view.ratings.and_then(|ratings| ratings.signals)?;
+                let watt = signals.highest_power(&signal.scaled(1.0 / share))?;
+                return Some((name.to_string(), Some(watt)));
+            }
             // The test need not state what DenLab cannot set.
             let fixed = view.ratings.as_ref();
             let selected = view.state.and_then(|state| state.set_volt);
@@ -1818,7 +1828,8 @@ impl Service {
                 .filter(|r| r.fixed_volt)
                 .and_then(|r| selected.or(r.max_volt));
             let fixed_ampere = fixed.filter(|r| r.fixed_ampere).and_then(|r| r.max_ampere);
-            let (volt, ampere) = (volt.or(fixed_volt), ampere.or(fixed_ampere));
+            let volt = settings.volt.or(fixed_volt);
+            let ampere = settings.ampere.or(fixed_ampere);
             let watt = own.limits.highest_power(volt, ampere, fixed)?;
             Some((name.to_string(), Some(watt)))
         });
@@ -2846,21 +2857,62 @@ impl Service {
     ///
     /// @relation(INS-025, scope=function)
     pub async fn capture(&self, name: &str, settings: &Capture) -> Result<Waveforms> {
+        let target = self.oscilloscope(name)?;
+        self.capture_as(User::Client, target, settings, None).await
+    }
+
+    /// Like `capture`, for the test that uses the oscilloscope. With `inputs`, a
+    /// simulated one sees these signals from now on. What it would capture much
+    /// later is not what the test wants to see, so that is an error.
+    ///
+    /// @relation(TST-041, scope=function)
+    pub(crate) async fn capture_for_test(
+        &self,
+        name: &str,
+        settings: &Capture,
+        inputs: Option<Vec<(u32, Signal)>>,
+    ) -> Result<Waveforms> {
+        let target = self.oscilloscope(name)?;
+        self.capture_as(User::Test, target, settings, inputs).await
+    }
+
+    fn oscilloscope(&self, name: &str) -> Result<Target<'_>> {
         let mut targets = self.targets(name)?;
         targets.retain(|target| target.output.class == Class::Oscilloscope);
-        let Target { instrument, output } = match targets[..] {
-            [target] => target,
-            [] => return Err(rejected(format!("{name} is not an oscilloscope"))),
+        match targets[..] {
+            [target] => Ok(target),
+            [] => Err(rejected(format!("{name} is not an oscilloscope"))),
             _ => {
                 let names = targets.iter().map(|t| t.output.name.clone());
-                return Err(rejected(format!(
+                Err(rejected(format!(
                     "{name} has several oscilloscopes, name one of them: {}",
                     Vec::from_iter(names).join(", ")
-                )));
+                )))
             }
-        };
+        }
+    }
+
+    async fn capture_as(
+        &self,
+        user: User,
+        target: Target<'_>,
+        settings: &Capture,
+        inputs: Option<Vec<(u32, Signal)>>,
+    ) -> Result<Waveforms> {
+        let Target { instrument, output } = target;
         settings.check().map_err(rejected)?;
-        let _capture = instrument.capturing.lock().await;
+        let _capture = match user {
+            User::Client => instrument.capturing.lock().await,
+            User::Test => timeout(CAPTURE_DELAY, instrument.capturing.lock())
+                .await
+                .map_err(|_| {
+                    not_carried_out("the oscilloscope was busy when the capture should begin")
+                })?,
+        };
+        self.may_change(output, user)?;
+        if let Some(inputs) = inputs {
+            self.simulate_inputs(target, &inputs).await?;
+        }
         let token = self.ready(instrument).await?;
         let request = Request::Capture(pb::Capture {
             function: output.function.clone(),
@@ -3170,26 +3222,82 @@ impl Service {
     /// @relation(SAF-001, INS-016, INS-029, INS-031, scope=function)
     pub async fn generate(&self, name: &str, wanted: &Generate) -> Result<InstrumentView> {
         let target = self.target_of(name, Class::FunctionGenerator)?;
-        let work = self.set_signal(target, wanted);
+        let work = self.set_signal(target, User::Client, wanted);
         self.recorded(target.output, Action::Generate, wanted, work)
             .await
     }
 
-    async fn set_signal(&self, target: Target<'_>, wanted: &Generate) -> Result<InstrumentView> {
+    /// Like `generate`, for the test that uses the instrument.
+    pub(crate) async fn generate_for_test(
+        &self,
+        name: &str,
+        wanted: &Generate,
+    ) -> Result<InstrumentView> {
+        let target = self.target_of(name, Class::FunctionGenerator)?;
+        let work = self.set_signal(target, User::Test, wanted);
+        self.recorded(target.output, Action::Generate, wanted, work)
+            .await
+    }
+
+    /// Whether the instrument with this output can generate a signal, as far as
+    /// its ratings are known.
+    ///
+    /// @relation(INS-019, scope=function)
+    pub(crate) fn check_signal(
+        &self,
+        name: &str,
+        signal: &Signal,
+    ) -> std::result::Result<(), String> {
+        let output = self.used(name).output;
+        self.unloaded(output, signal).map(|_| ())
+    }
+
+    /// What the instrument has to generate for a signal with the load that the
+    /// setup states.
+    fn unloaded(&self, output: &Output, signal: &Signal) -> std::result::Result<Signal, String> {
+        let ratings = output.view().ratings;
+        let unloaded = signal.scaled(1.0 / output.share(ratings.as_ref())?);
+        if let Some(ratings) = ratings.and_then(|ratings| ratings.signals) {
+            ratings.check(&unloaded)?;
+        }
+        Ok(unloaded)
+    }
+
+    /// The signal that a function generator has with another load than the one
+    /// that the setup states. `None`: nothing is connected.
+    ///
+    /// @relation(INS-031, TST-011, scope=function)
+    pub(crate) fn with_load(
+        &self,
+        name: &str,
+        signal: &Signal,
+        load_ohm: Option<f64>,
+    ) -> std::result::Result<Signal, String> {
+        let output = self.used(name).output;
+        let ratings = output.view().ratings;
+        let share = output.share(ratings.as_ref())?;
+        let signals = ratings.and_then(|ratings| ratings.signals);
+        let signals = signals.unwrap_or_default();
+        // Without a known impedance, the load changes nothing.
+        let loaded = signals.share(load_ohm.map(Ohm)).unwrap_or(1.0);
+        Ok(signal.scaled(loaded / share))
+    }
+
+    async fn set_signal(
+        &self,
+        target: Target<'_>,
+        user: User,
+        wanted: &Generate,
+    ) -> Result<InstrumentView> {
         wanted.check().map_err(rejected)?;
         let Target { instrument, output } = target;
         let signal = wanted.signal();
         signal.check(&output.limits).map_err(rejected)?;
         let _command = instrument.commands.lock().await;
-        self.may_change(output, User::Client)?;
+        self.may_change(output, user)?;
         let token = self.ready(instrument).await?;
-        // Now that it is connected, these are the ratings of the instrument.
-        let ratings = output.view().ratings;
-        let share = output.share(ratings.as_ref()).map_err(rejected)?;
-        let unloaded = signal.scaled(1.0 / share);
-        if let Some(ratings) = ratings.and_then(|ratings| ratings.signals) {
-            ratings.check(&unloaded).map_err(rejected)?;
-        }
+        // Now that it is connected, the ratings are those of the instrument.
+        let unloaded = self.unloaded(output, &signal).map_err(rejected)?;
         let states = self.current(instrument, &token).await?;
         let state = states.iter().find(|state| state.output == output.output);
         let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
@@ -3294,9 +3402,10 @@ impl Service {
         self.used(name).output.measured.subscribe()
     }
 
-    /// An output that a test uses, so it is in the setup.
+    /// An output or an oscilloscope that a test uses, so it is in the setup.
     fn used(&self, name: &str) -> Target<'_> {
-        self.target(name).expect("the test was checked")
+        let target = self.target(name).or_else(|_| self.oscilloscope(name));
+        target.expect("the test was checked")
     }
 
     /// Time on the clock of the measurements.
@@ -3312,9 +3421,55 @@ impl Service {
         let _command = target.instrument.commands.lock().await;
         let token = self.ready(target.instrument).await?;
         let output = target.output.output.clone();
-        let simulate = Request::Simulate(pb::Simulate { load_ohm, output });
+        let simulate = Request::Simulate(pb::Simulate {
+            load_ohm,
+            output,
+            inputs: None,
+        });
         self.command_to(target, &token, simulate).await?;
         Ok(())
+    }
+
+    /// What the channels of a simulated oscilloscope see from now on. Without any,
+    /// it has its own signals again.
+    async fn simulate_inputs(&self, target: Target<'_>, inputs: &[(u32, Signal)]) -> Result<()> {
+        let input = |(channel, signal): &(u32, Signal)| pb::SimulatedInput {
+            channel: *channel,
+            signal: Some((*signal).into()),
+        };
+        let inputs = pb::SimulatedInputs {
+            channels: inputs.iter().map(input).collect(),
+        };
+        let _command = target.instrument.commands.lock().await;
+        let token = self.ready(target.instrument).await?;
+        let simulate = Request::Simulate(pb::Simulate {
+            inputs: Some(inputs),
+            ..Default::default()
+        });
+        self.command_to(target, &token, simulate).await?;
+        Ok(())
+    }
+
+    /// Gives a simulated oscilloscope its own signals again. If it still waits for
+    /// a trigger, for example after a test was stopped, that happens afterwards.
+    pub(crate) async fn simulate_own_inputs(self: &Arc<Self>, name: &str) -> Result<()> {
+        let (service, name) = (self.clone(), name.to_string());
+        let simulated = tokio::spawn(async move {
+            let target = service.oscilloscope(&name)?;
+            let _capture = target.instrument.capturing.lock().await;
+            service.simulate_inputs(target, &[]).await
+        });
+        match timeout(ANSWER_TIMEOUT, simulated).await {
+            Ok(simulated) => simulated.map_err(|e| not_carried_out(e.to_string()))?,
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// An error if an oscilloscope is not connected.
+    pub(crate) async fn is_ready(&self, name: &str) -> Result<()> {
+        self.ready(self.oscilloscope(name)?.instrument)
+            .await
+            .map(|_| ())
     }
 
     /// Switches off one output for a test, without aborting the test.

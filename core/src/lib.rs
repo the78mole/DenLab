@@ -21,6 +21,7 @@ pub mod service;
 pub mod session;
 pub mod setup;
 pub mod signal;
+mod test_capture;
 pub mod test_file;
 pub mod test_store;
 pub mod units;
