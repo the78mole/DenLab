@@ -111,9 +111,10 @@ impl Quantity {
 }
 
 /// Whether a measured value is within the limits. One that is not a number is
-/// not.
+/// not. A source measure unit can have a negative voltage or current, which must
+/// not pass as a low one. The limits themselves are never negative.
 fn within(value: f64, min: Option<f64>, max: Option<f64>) -> bool {
-    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value <= max)
+    min.is_none_or(|min| value >= min) && max.is_none_or(|max| value.abs() <= max)
 }
 
 /// A point at which a step has waited for a measured value. Values in volts and
@@ -1562,6 +1563,22 @@ mod tests {
         check.evaluated(values.iter().copied())
     }
 
+    /// @relation(INS-022, scope=function)
+    #[test]
+    fn a_negative_value_does_not_pass_as_a_low_one() {
+        for (value, verdict) in [(-0.01, Verdict::Passed), (-3.0, Verdict::Failed)] {
+            let at_most = Check {
+                min: None,
+                ..check(Mode::DryRun, &[])
+            };
+            let check = Check {
+                mode: Mode::Real,
+                ..at_most
+            };
+            assert_eq!(check.evaluated([value].into_iter()).verdict, verdict);
+        }
+    }
+
     /// @relation(INS-019, scope=function)
     #[test]
     fn output_with_a_fixed_value_rises_too() {
@@ -1728,6 +1745,11 @@ mod tests {
         assert_eq!(met(Some(0.4), &[4.0, 4.0, 3.9, 4.0, 4.0]), None);
         // Always at least two measurements.
         assert_eq!(met(Some(0.001), &[4.0, 4.0]), Some(1));
+        // A negative value is not a low one.
+        let mut low = wait(None);
+        (low.min, low.max) = (None, Some(1.0));
+        assert_eq!(low.is_met(&state(0, Some(-2.0)), &mut None), Ok(false));
+        assert_eq!(low.is_met(&state(0, Some(-0.5)), &mut None), Ok(true));
         // The set value of 5 V is not a measurement.
         for volt in [None, Some(f64::NAN)] {
             let error = wait(None).is_met(&state(0, volt), &mut None).unwrap_err();

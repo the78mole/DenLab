@@ -567,7 +567,7 @@ impl Signal {
         let connected: Vec<&str> = setup
             .outputs
             .iter()
-            .filter(|(_, output)| output.class == Class::PowerSupply)
+            .filter(|(_, output)| output.class.is_a(Class::PowerSupply))
             .map(|(name, _)| name.as_str())
             .filter(|name| joined(&self.hi, name, "+") && joined(&self.lo, name, "-"))
             .collect();
@@ -598,6 +598,10 @@ impl Signal {
             }
             if event.at > duration {
                 return Err(error(&format!("the step ends at {duration}")));
+            }
+            // Recordings of a source measure unit can contain one, but not a file.
+            if event.voltage.is_some_and(|volt| volt.0 < 0.0) {
+                return Err(error("a test cannot have negative voltages yet"));
             }
             let (new_voltage, new_current) =
                 (event.voltage.is_some(), event.current_limit.is_some());

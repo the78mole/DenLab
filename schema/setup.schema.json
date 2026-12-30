@@ -98,6 +98,11 @@
           ]
         },
         {
+          "description": "A power supply whose outputs can also have a negative voltage, absorb\npower or both. It can do everything that a `PowerSupply` can.",
+          "type": "string",
+          "const": "SourceMeasureUnit"
+        },
+        {
           "description": "It only measures. The user operates it with `denlab capture`.",
           "type": "string",
           "const": "Oscilloscope"
@@ -289,7 +294,16 @@
       "type": "object",
       "properties": {
         "current": {
+          "description": "For a source measure unit, it applies to both directions.",
           "$ref": "#/$defs/Ampere"
+        },
+        "current_in": {
+          "description": "Limit for the current that flows into `+` of a source measure unit, instead\nof `current`.",
+          "$ref": "#/$defs/Ampere"
+        },
+        "negative_voltage": {
+          "description": "Limit for negative voltages of a source measure unit, without the sign:\n5 V allows down to -5 V. If not stated, no negative voltage is allowed.",
+          "$ref": "#/$defs/Volt"
         },
         "power": {
           "$ref": "#/$defs/Watt"
@@ -347,6 +361,10 @@
         "ratings": {
           "description": "Ratings of the output. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
         }
       },
       "additionalProperties": false,
@@ -365,6 +383,10 @@
         "ratings": {
           "description": "Ratings of the output. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
         }
       },
       "additionalProperties": false
@@ -374,6 +396,9 @@
       "type": "object",
       "properties": {
         "current": {
+          "$ref": "#/$defs/Ampere"
+        },
+        "current_in": {
           "$ref": "#/$defs/Ampere"
         },
         "fixed_current": {
@@ -390,6 +415,10 @@
           "description": "Highest frequency of a function generator.",
           "$ref": "#/$defs/Hertz"
         },
+        "negative_voltage": {
+          "description": "Of a source measure unit: highest negative voltage without the sign, highest\ncurrent into `+` and highest power that it can absorb.",
+          "$ref": "#/$defs/Volt"
+        },
         "not_measured": {
           "description": "The instrument does not measure this output.",
           "type": "boolean",
@@ -405,6 +434,9 @@
           "$ref": "#/$defs/Ohm"
         },
         "power": {
+          "$ref": "#/$defs/Watt"
+        },
+        "power_in": {
           "$ref": "#/$defs/Watt"
         },
         "switched_with": {
@@ -474,6 +506,10 @@
         "ratings": {
           "description": "Ratings of the instrument. It accepts every value if not stated.",
           "$ref": "#/$defs/SimulatedRatings"
+        },
+        "source": {
+          "description": "Only for a source measure unit: voltage of a source behind the `load`, such\nas a battery with this internal resistance.",
+          "$ref": "#/$defs/Volt"
         },
         "total_power": {
           "description": "Highest power of all outputs together. Unknown if not stated.",

@@ -105,7 +105,7 @@ pub fn to_test(recording: File) -> Result<(Test, Vec<String>), String> {
         let Some(output) = setup.outputs.get(name) else {
             return Err(format!("the setup in the recording has no {name}"));
         };
-        if output.class != Class::PowerSupply {
+        if !output.class.is_a(Class::PowerSupply) {
             notes.push(format!(
                 "{name} is a {}. Tests cannot use it yet, so its signals are missing in the test",
                 output.class
@@ -325,6 +325,21 @@ connections:
         let path = folder.path().join("7.jsonl");
         std::fs::write(&path, text).unwrap();
         to_test(File::open(path).unwrap())
+    }
+
+    /// @relation(TST-005, INS-022, scope=function)
+    #[test]
+    fn negative_voltage_is_reported() {
+        let (_, notes) = converted(&[
+            measured(100, "main", false, 5.0, None),
+            done(1, 200, "main", "set", Some(-5.0)),
+            done(2, 300, "main", "on", None),
+        ])
+        .unwrap();
+        assert!(
+            notes.iter().any(|note| note.contains("negative voltages")),
+            "{notes:?}"
+        );
     }
 
     /// @relation(TST-005, scope=function)

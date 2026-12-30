@@ -39,7 +39,7 @@ import { show } from "./quantity";
 import { hasOutput, type Instrument, type Setup } from "./service";
 import { describe, describeBriefly, useGenerator } from "./signal";
 import { Curve, SignalFields } from "./SignalPanel";
-import { useSupply, type Output } from "./supply";
+import { direction, useSupply, type Output } from "./supply";
 
 type DeviceNode = Node<
   {
@@ -273,6 +273,7 @@ function Details(props: {
 
 const NODE_TYPE = {
   PowerSupply: "device",
+  SourceMeasureUnit: "device",
   FunctionGenerator: "generator",
   Oscilloscope: "scope",
 } as const;
@@ -471,6 +472,7 @@ function Device({ data }: NodeProps<DeviceNode>) {
   const { instrument } = data;
   const { state } = instrument;
   const supply = useSupply(instrument);
+  const normal = [state?.regulation, direction(instrument)?.toLowerCase()].filter(Boolean).join(", ");
   return (
     <OutputDevice data={data} output={supply} jacks={JACKS}>
       <div className="lcd">
@@ -480,7 +482,7 @@ function Device({ data }: NodeProps<DeviceNode>) {
         <p>
           <span data-testid="ampere">{show(state?.ampere, 3)}</span> A
         </p>
-        <Status instrument={instrument} normal={state?.regulation ?? ""} />
+        <Status instrument={instrument} normal={normal} />
       </div>
       <form className="nodrag" onSubmit={supply.set}>
         <Field

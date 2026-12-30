@@ -54,7 +54,7 @@ export interface Instrument {
   name: string;
   /** The instrument that it belongs to. */
   instrument: string;
-  class: "PowerSupply" | "Oscilloscope" | "FunctionGenerator";
+  class: "PowerSupply" | "SourceMeasureUnit" | "Oscilloscope" | "FunctionGenerator";
   /** Tests need a consent for all others. */
   simulated: boolean;
   connection: "connecting" | "connected" | "lost" | "rejected";
@@ -67,7 +67,11 @@ export interface Instrument {
   } | null;
   limits: {
     volt: number;
+    /** For negative voltages, without the sign. `null`: none is allowed. */
+    negative_volt: number | null;
     ampere: number | null;
+    /** For the current into `+`, only of a source measure unit. */
+    ampere_in: number | null;
     watt: number | null;
     /** Load of a function generator that its voltages apply to. */
     load_ohm: number | null;
@@ -78,6 +82,9 @@ export interface Instrument {
     max_volt: number | null;
     max_ampere: number | null;
     max_watt: number | null;
+    /** For the current into `+` and for absorbing. */
+    max_ampere_in: number | null;
+    max_watt_in: number | null;
     limits_power: boolean;
     /** The only possible voltages. Empty: every one between min and max. */
     volts: number[];
@@ -96,8 +103,13 @@ export interface Instrument {
   warnings: string[];
 }
 
+/** A power supply that can also have a negative voltage or absorb power. */
+export const isUnit = (instrument: Instrument) =>
+  instrument.class === "SourceMeasureUnit";
+
+/** @relation(INS-022, scope=function) */
 export const isSupply = (instrument: Instrument) =>
-  instrument.class === "PowerSupply";
+  instrument.class === "PowerSupply" || isUnit(instrument);
 
 /** Whether it has an output. An oscilloscope only measures. */
 export const hasOutput = (instrument: Instrument) =>

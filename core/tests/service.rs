@@ -2829,6 +2829,80 @@ fn functions_of_one_instrument_are_used_by_a_test() {
     lab.ok(&["stop"]);
 }
 
+const UNITS: &str = "instruments:
+  smu:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, negative_voltage: 5 V, current: 2 A, current_in: 1 A, power: 20 W}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, negative_voltage: 20 V}}
+  positive:
+    class: SourceMeasureUnit
+    driver: simulated
+  simple:
+    class: SourceMeasureUnit
+    driver: simulated
+    limits: {voltage: 15 V, power: 5 W}
+    simulation: {load: 1 Ohm, source: 12 V, ratings: {voltage: 20 V, without_thresholds: true}}
+";
+
+/// @relation(INS-020, INS-022, SAF-025, OPS-006, scope=function)
+#[test]
+fn source_measure_unit_is_operated_like_a_power_supply() {
+    let lab = Lab::new(UNITS);
+    // The battery has 12 V, so the output absorbs 11 V * 1 A.
+    lab.ok(&["set", "smu", "--voltage", "11 V", "--current", "1 A"]);
+    let state = lab.ok(&["on", "smu"])["state"].take();
+    assert_eq!(
+        (&state["volt"], &state["ampere"]),
+        (&json!(11.0), &json!(-1.0))
+    );
+    assert_eq!(state["watt"], -11.0);
+    let own = lab.instrument("smu");
+    assert_eq!(
+        (own.ovp_volt, own.ovp_negative_volt),
+        (Some(15.0), Some(5.0))
+    );
+    assert_eq!((own.ocp_ampere, own.ocp_in_ampere), (Some(2.0), Some(1.0)));
+    let status = lab.run(&["status", "smu"]).stdout;
+    let status = String::from_utf8(status).unwrap();
+    assert!(status.contains("the output absorbs power"), "{status}");
+    assert!(
+        status.contains("15 V, -5 V, 2 A, 1 A into +, 20 W"),
+        "{status}"
+    );
+    lab.ok(&["off", "smu"]);
+
+    lab.ok(&["set", "smu", "--voltage", "-5 V"]);
+    for (name, values, reason) in [
+        ("smu", ["--voltage", "-5.1 V"], "below the limit of -5 V"),
+        (
+            "smu",
+            ["--current", "1.5 A"],
+            "above the limit of 1 A into +",
+        ),
+        ("positive", ["--voltage", "-1 V"], "states no limit"),
+    ] {
+        let error = lab.fails(4, &["set", name, values[0], values[1]]);
+        assert!(error.contains(reason), "{error}");
+    }
+    // Without OPP, the source could bring the output up to the voltage limit.
+    lab.ok(&["set", "simple", "--voltage", "1 V", "--current", "300 mA"]);
+    // Also if the power that the set values allow becomes lower.
+    for set in [
+        &["set", "simple", "--current", "0.4 A"][..],
+        &["set", "simple", "--voltage", "0.5 V", "--current", "0.4 A"],
+    ] {
+        let error = lab.fails(4, set);
+        assert!(error.contains("can absorb 6 W with 0.4 A"), "{error}");
+    }
+    lab.ok(&["on", "simple"]);
+    lab.ok(&["off", "simple"]);
+    // Nothing negative may appear without a limit for it.
+    lab.ok(&["set", "positive", "--voltage", "1 V", "--current", "1 A"]);
+    lab.ok(&["on", "positive"]);
+    assert_eq!(lab.instrument("positive").ovp_negative_volt, Some(0.0));
+}
+
 const GENERATORS: &str = "instruments:
   gen:
     class: FunctionGenerator

@@ -8,16 +8,32 @@ import {
 } from "react";
 
 import { brief, parse } from "./quantity";
-import { command as toService, type Instrument } from "./service";
+import { command as toService, isUnit, type Instrument } from "./service";
 
-export const limitsText = ({ volt, ampere, watt }: Instrument["limits"]) =>
-  [
-    `${brief(volt)} V`,
+/** @relation(SAF-025, scope=function) */
+export const limitsText = (limits: Instrument["limits"]) => {
+  const { volt, negative_volt, ampere, ampere_in, watt } = limits;
+  return [
+    `${negative_volt ? `-${brief(negative_volt)} V to ` : ""}${brief(volt)} V`,
     ampere !== null && `${brief(ampere)} A`,
+    ampere_in !== null && ampere_in !== ampere && `${brief(ampere_in)} A into +`,
     watt !== null && `${brief(watt)} W`,
   ]
     .filter(Boolean)
     .join(", ");
+};
+
+/**
+ * Whether a source measure unit delivers or absorbs power. `null`: neither, or
+ * unknown.
+ *
+ * @relation(INS-022, scope=function)
+ */
+export const direction = (instrument: Instrument) => {
+  const watt = instrument.state?.watt;
+  if (!isUnit(instrument) || !watt) return null;
+  return watt > 0 ? "Delivers" : "Absorbs";
+};
 
 /** What the user has entered but not set yet. `null`: nothing. */
 interface Draft {
@@ -95,7 +111,10 @@ export function useSupply(instrument: Instrument) {
     });
   const entered = volt !== null || ampere !== null;
   const output = useOutput(instrument, entered);
-  const voltValue = volt === null ? undefined : parse(volt, "V");
+  // In the editor, the commands do not go to an instrument.
+  const live = command === toService;
+  // Tests cannot have negative voltages yet.
+  const voltValue = volt === null ? undefined : parse(volt, "V", live && isUnit(instrument));
   const ampereValue = ampere === null ? undefined : parse(ampere, "A");
   const valid = voltValue !== null && ampereValue !== null;
 
@@ -117,7 +136,6 @@ export function useSupply(instrument: Instrument) {
   }
 
   // In the editor, the value must be stated, although it cannot be another one.
-  const live = command === toService;
   const volts = ratings?.volts ?? [];
 
   return {

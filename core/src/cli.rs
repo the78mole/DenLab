@@ -104,9 +104,11 @@ enum Command {
     /// Set voltage, current or both
     Set {
         instrument: String,
-        /// Voltage with unit, such as "5 V"
-        #[arg(long, required_unless_present = "current")]
-        voltage: Option<Volt>,
+        /// Voltage with unit, such as "5 V". Only a source measure unit can have a
+        /// negative one.
+        #[arg(long, required_unless_present = "current", allow_hyphen_values = true,
+              value_parser = capture::parse_level)]
+        voltage: Option<f64>,
         /// Highest current with unit, such as "100 mA"
         #[arg(long)]
         current: Option<Ampere>,
@@ -379,7 +381,7 @@ fn run(cli: &Cli) -> Result<()> {
         } => {
             client.ensure(options)?;
             let values = SetValues {
-                volt: voltage.map(|v| v.0),
+                volt: *voltage,
                 ampere: current.map(|a| a.0),
             };
             show_instrument(
@@ -1150,6 +1152,14 @@ fn print_instrument(view: &InstrumentView) {
                 or_unknown("current", state.ampere.map(Ampere)),
                 or_unknown("power", state.watt.map(Watt))
             );
+            // @relation(INS-022, scope=line)
+            let watt = state
+                .watt
+                .filter(|_| view.class == Class::SourceMeasureUnit);
+            if let Some(watt) = watt.filter(|watt| *watt != 0.0) {
+                let direction = if watt < 0.0 { "absorbs" } else { "delivers" };
+                println!("  Direction: the output {direction} power");
+            }
         }
         if state.controls_locked {
             println!(
@@ -1169,8 +1179,17 @@ fn print_instrument(view: &InstrumentView) {
 fn print_limits(view: &InstrumentView) {
     let limits = &view.limits;
     print!("  Limits:   {}", Volt(limits.volt));
+    if let Some(volt) = limits.negative_volt.filter(|volt| *volt > 0.0) {
+        print!(", {}", Volt(-volt));
+    }
     if let Some(ampere) = limits.ampere {
         print!(", {}", Ampere(ampere));
+    }
+    if let Some(ampere) = limits
+        .ampere_in
+        .filter(|_| limits.ampere_in != limits.ampere)
+    {
+        print!(", {} into +", Ampere(ampere));
     }
     if let Some(watt) = limits.watt {
         print!(", {}", Watt(watt));
