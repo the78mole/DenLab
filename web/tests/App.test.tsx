@@ -253,9 +253,56 @@ test("a source measure unit has negative voltages and shows its direction", asyn
   // @relation(INS-023, SAF-027, scope=line)
   const held = { ampere: 1, highest_volt: 8, lowest_volt: -0 };
   send(unit({ output_on: true, set_volt: null, set_ampere: null, held, at_limit: true, regulation: "CV" }));
-  screen.getByText("Holds 1 A between 0 V and 8 V");
-  expect(field("Voltage in V").value).toBe("");
   expect(direction()).toContain("At limit");
+  // Its driver cannot set one.
+  screen.getByText("Holds 1 A between 0 V and 8 V");
+  expect(screen.queryByLabelText("Holds", { exact: false })).toBeNull();
+});
+
+/** @relation(INS-023, SAF-027, scope=function) */
+test("a source measure unit can hold a current", async () => {
+  render(<App />);
+  const ratings = { volts: [], switched_with: [], holds_current: true } as unknown as Instrument["ratings"];
+  const unit = (state: Partial<SupplyState> = {}) =>
+    supply(state, { class: "SourceMeasureUnit", ratings });
+  const holds = () => screen.getByLabelText<HTMLSelectElement>("Holds", { exact: false });
+  send(unit());
+  fireEvent.change(holds(), { target: { value: "current" } });
+  // It would come on with the old values.
+  expect(button("On").disabled).toBe(true);
+  enter("Current in A", "-500 mA");
+  expect(button("Set").disabled).toBe(true);
+  enter("Highest voltage in V", "8");
+  await click("Set");
+  const held = { ampere: -0.5, highest_volt: 8, lowest_volt: 0 };
+  expect(requests).toEqual([["POST /api/v1/instruments/supply/hold", { ampere: -0.5, highest_volt: 8 }]]);
+
+  // The service keeps what is not entered.
+  send(unit({ output_on: true, set_volt: null, set_ampere: null, held: { ...held, lowest_volt: -2 } }));
+  expect(holds().value).toBe("current");
+  expect(holds().disabled).toBe(true);
+  expect(field("Lowest voltage in V").value).toBe("-2");
+  enter("Current in A", "1");
+  await click("Set");
+  expect(requests[1]![1]).toEqual({ ampere: 1 });
+
+  // Another client changes to a set voltage, which gives the entry another meaning.
+  enter("Current in A", "2");
+  send(unit({ output_on: true }));
+  expect(holds().value).toBe("current");
+  expect(button("Set").disabled).toBe(true);
+  // Without the entry, the mode is that of the output.
+  fireEvent.keyDown(field("Current in A"), { key: "Escape" });
+  expect(holds().value).toBe("voltage");
+  expect(button("On").disabled).toBe(true);
+
+  send(unit({ set_volt: null, set_ampere: null, held }));
+  fireEvent.change(holds(), { target: { value: "voltage" } });
+  enter("Voltage in V", "-1");
+  expect(button("Set").disabled).toBe(true);
+  enter("Current in A", "1");
+  await click("Set");
+  expect(requests[2]).toEqual(["POST /api/v1/instruments/supply/set", { volt: -1, ampere: 1 }]);
 });
 
 test("a wrong entry is not sent", () => {

@@ -34,7 +34,7 @@ import {
   type Pad,
 } from "./layout";
 import { AnyPanel } from "./AnyPanel";
-import { CONNECTION, Field } from "./Panel";
+import { CONNECTION, SetFields } from "./Panel";
 import { show } from "./quantity";
 import { hasOutput, type Instrument, type Setup } from "./service";
 import { describe, describeBriefly, useGenerator } from "./signal";
@@ -486,26 +486,7 @@ function Device({ data }: NodeProps<DeviceNode>) {
         <Status instrument={instrument} normal={normal} />
       </div>
       <form className="nodrag" onSubmit={supply.set}>
-        <Field
-          label="Voltage"
-          unit="V"
-          entry={supply.volt}
-          current={state?.set_volt}
-          invalid={supply.voltInvalid}
-          fixed={supply.voltFixed}
-          hint={supply.voltHint}
-          onChange={supply.enterVolt}
-        />
-        <Field
-          label="Current"
-          unit="A"
-          entry={supply.ampere}
-          current={state?.set_ampere}
-          invalid={supply.ampereInvalid}
-          fixed={supply.ampereFixed}
-          hint={supply.ampereHint}
-          onChange={supply.enterAmpere}
-        />
+        <SetFields instrument={instrument} supply={supply} />
         <button disabled={supply.busy || !supply.entered || !state || !supply.valid}>
           Set
         </button>

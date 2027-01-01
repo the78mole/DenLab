@@ -1,7 +1,7 @@
 /** Where the parts of a setup are on the test bench and what joins them. */
 import type { Instrument, Setup } from "./service";
 
-export const DEVICE = { width: 400, height: 320, gap: 56 };
+export const DEVICE = { width: 400, height: 340, gap: 56 };
 export const DUT_WIDTH = 300;
 export const ADAPTER_WIDTH = 220;
 const GAP = 220;

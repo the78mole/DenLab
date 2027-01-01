@@ -778,7 +778,7 @@ impl InstrumentView {
                 false => held.highest_volt,
             };
             notes.push(format!(
-                "The output holds a current. Its voltage reaches {} if nothing is connected.",
+                "If nothing is connected, the voltage reaches {}.",
                 Volt(volt)
             ));
         }
@@ -3314,13 +3314,17 @@ impl Service {
         let state = states.iter().find(|state| state.output == output.output);
         let state = state.ok_or_else(|| not_carried_out("the instrument cannot be read"))?;
         let state = &state.state;
-        if state.output_on && state.held.is_none() {
-            return Err(rejected(CHANGE_WHILE_OFF));
-        }
+        let other_mode = state.output_on && state.held.is_none();
         let held = wanted
             .after(state.held.filter(|_| state.output_on))
-            .map_err(rejected)?;
+            .map_err(|error| match other_mode {
+                true => rejected(CHANGE_WHILE_OFF),
+                false => rejected(error),
+            })?;
         let work = async {
+            if other_mode {
+                return Err(rejected(CHANGE_WHILE_OFF));
+            }
             let new = State {
                 held: Some(held),
                 set_volt: None,
