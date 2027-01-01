@@ -126,6 +126,13 @@ einen aus einer Aufzeichnung. Ein Test öffnet sich als Prüfplatz mit Zeitleist
 
   ![Aufnahme eines Oszilloskops im Editor](images/capture-in-test.png)
 
+- **Starts** in den Details eines Netzteils oder Generators legt fest, ob sein Signal
+  [zusammen mit einem anderen](#trigger-zwischen-geräten) startet. Verschiebst Du
+  das andere, verschiebt es sich mit. Über dem Prüfplatz sagt der Editor,
+  welchen Trigger es gibt.
+
+  ![Start eines Signals im Editor](images/trigger-in-test.png)
+
 - DenLab prüft den Test nach jeder Änderung gegen das Setup und seine Grenzwerte
   und sagt, warum er nicht laufen kann. Die Treiber prüfen auch,
   ob ihre Geräte die Werte annehmen, ohne sie einzustellen und auch ohne
@@ -791,14 +798,63 @@ Oszilloskop nimmt auf, was der Prüfling daraus macht:
   Wert unter 1 ist ein Abschwächer, ein negativer kehrt das Signal um, und 0 ist
   ein toter Ausgang. Auch der Widerstand am Eingang zählt: Hat das Modell eine
   andere Last, als der Aufbau nennt, ist das Signal kleiner oder größer.
-- In einer Simulation ist jedes Signal so, als läge es schon lange an. Die Aufnahme
-  zeigt nicht, wie ein Ausgang eingeschaltet wird.
+- In einer Simulation ist jedes Signal so, als läge es schon lange an. Wie ein
+  Ausgang eingeschaltet wird, zeigt die Aufnahme nur mit einem
+  [Trigger](#trigger-zwischen-geräten).
 - Ohne Modell gibt es in einer Simulation nichts aufzunehmen. DenLab überspringt
   die Aufnahme dann und sagt das.
 
 DenLab speichert die Kurven noch nicht. Mit echten Geräten sind Aufnahmen in einem
 Test noch nicht erprobt. [`examples/amplifier-test.yaml`](../examples/amplifier-test.yaml)
 ist der ganze Test, für den Aufbau `examples/generator.yaml`.
+
+### Trigger zwischen Geräten
+
+Mit `sync` startet ein Signal oder eine Aufnahme zusammen mit einem anderen Signal,
+und zwar genau statt nur ungefähr gleichzeitig. Das leistet ein Trigger zwischen
+den Geräten:
+
+```yaml
+    signals:
+      freigabe:
+        # ... schaltet seinen Ausgang bei 200 ms ein
+      eingang:
+        type: waveform
+        hi: dut.IN
+        lo: dut.GND
+        sync: {signal: freigabe, delay: 500 us, max_time_error: 1 us}
+        events:
+          - {at: 0 s, shape: square, frequency: 100 Hz, amplitude: 1.5 V, offset: 1.5 V, output: true}
+    captures:
+      edge:
+        sync: {signal: freigabe}
+        time_per_div: 200 us
+        channels:
+          ausgang: {hi: dut.OUT, lo: dut.GND, volt_per_div: 2 V, expected: {maximum: {min: 4.9 V}}}
+```
+
+- **Das Ereignis** ist das erste Einschalten von `signal`. `delay` ist die Zeit von
+  dort bis zum Start, ohne Angabe 0 s.
+- **Signal:** Die Zeiten seiner Ereignisse zählen ab seinem Start, und das erste
+  Ereignis muss seinen Ausgang bei `0 s` einschalten. Verschiebst Du das andere
+  Signal, verschiebt es sich mit.
+- **Aufnahme:** hat weder `at` noch `trigger`. Ihr Start liegt in der **Mitte** des
+  Bildschirms, sie zeigt also auch, was davor war. Ein Signal, das mit demselben
+  Trigger beginnt, hat bis zu seinem Start 0 V. Sonst darf sich kein Signal der
+  Aufnahme ändern, solange sie dauert, und jenes nicht zwischen seinem Start und dem
+  Ende der Aufnahme.
+- Der Schritt darf zwischen dem Ereignis und dem, was es startet, nicht auf einen
+  Messwert warten.
+- **Weg:** Der Test nennt keine Trigger-Leitung. DenLab sucht eine und sagt im
+  Ergebnis und in der Weboberfläche, welche es ist und wie groß ihr Zeitfehler ist.
+  Bisher kennt es nur Trigger im Inneren eines Geräts mit mehreren Funktionen. Gibt
+  es keinen, oder ist sein Fehler unbekannt oder größer als `max_time_error`, sagt
+  DenLab das. Eine **Simulation** läuft trotzdem.
+
+Bisher geht das nur in einer Simulation. Mit echten Geräten startet DenLab einen
+solchen Test nicht. Trigger-Kabel, Software-Trigger, Pegel als Ereignis und `gate`
+fehlen noch. [`examples/trigger-test.yaml`](../examples/trigger-test.yaml) ist ein
+ganzer Test, für den Aufbau `examples/trigger.yaml`.
 
 ### Einen Test ausführen
 
@@ -880,7 +936,7 @@ in Volt, Ampere und Watt.
 | `POST /api/v1/test/start` | Inhalt einer Test-Datei als JSON, `?real=true` erlaubt echte Geräte. Antwortet, wenn der Test gestartet ist |
 | `POST /api/v1/test/stop` | wie der Befehl, mit `?id=…` nur dieser Test |
 | `GET /api/v1/test/{id}/html`, `…/junit` | Bericht des letzten Tests, `id` wie in seinem Ergebnis |
-| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
+| `POST /api/v1/test/check` | Inhalt einer Test-Datei als JSON, nennt in `problem`, warum er nicht laufen kann, und in `unchecked` die Geräte, deren Treiber die Werte nicht geprüft haben, und in `synced` die Wege der Trigger; die Treiber werden nur gefragt, wenn sonst nichts falsch ist |
 | `GET /api/v1/tests` | Namen der Tests im Ordner `tests` neben der Setup-Datei |
 | `GET /api/v1/tests/NAME`, `PUT` | liest oder schreibt einen Test: `{"version": …, "test": …}`. Die Version aus der letzten Antwort, `null` für eine neue Datei |
 | `POST /api/v1/all-off`, `POST /api/v1/stop` | wie die Befehle |

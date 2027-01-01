@@ -22,6 +22,7 @@ pub mod service;
 pub mod session;
 pub mod setup;
 pub mod signal;
+pub mod sync;
 mod test_capture;
 pub mod test_file;
 pub mod test_store;

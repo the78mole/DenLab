@@ -179,6 +179,30 @@ pub struct Wait {
     pub timeout: Second,
 }
 
+/// Starts something together with a signal of the same step, by a trigger between
+/// the instruments. DenLab chooses the path of the trigger.
+///
+/// @relation(SYN-006, scope=class)
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sync {
+    /// Name of the signal. The event is the first time that its output is
+    /// switched on.
+    pub signal: String,
+    /// Time from the event to the start.
+    #[serde(default, skip_serializing_if = "ShortTime::is_zero")]
+    pub delay: ShortTime,
+    /// Largest error of this time. A path with a larger or an unknown error is
+    /// then not used.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "ShortTime")]
+    pub max_time_error: Option<ShortTime>,
+}
+
 /// One capture of an oscilloscope. While it waits for its trigger, the step goes
 /// on.
 ///
@@ -187,7 +211,23 @@ pub struct Wait {
 #[serde(deny_unknown_fields)]
 pub struct Capture {
     /// Time in the step. Events and a wait point at the same time come first.
-    pub at: Second,
+    /// Either this or "sync" must be stated.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Second")]
+    pub at: Option<Second>,
+    /// The start of a signal triggers the capture. It is in the middle of the
+    /// screen, a delay moves it to the left.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Sync")]
+    pub sync: Option<Sync>,
     /// Time per division. The screen has 10 divisions.
     pub time_per_div: ShortTime,
     /// The places where is measured, by name.
@@ -386,6 +426,15 @@ pub struct Signal {
     /// "supply.ch1". Only needed if more than one can provide the signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instrument: Option<String>,
+    /// Starts this signal together with another one. The times of its events then
+    /// count from this start, and the first event switches its output on at 0 s.
+    #[serde(
+        default,
+        deserialize_with = "stated",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Sync")]
+    pub sync: Option<Sync>,
     /// What changes, in the order of time.
     #[schemars(length(min = 1))]
     pub events: Vec<Event>,
@@ -523,11 +572,25 @@ impl Test {
         if self.steps.is_empty() {
             return Err("the test has no step".into());
         }
-        for step in &self.steps {
+        for step in &self.timed()?.steps {
             step.check(setup)
                 .map_err(|e| format!("step \"{}\": {e}", step.name))?;
         }
         Ok(())
+    }
+
+    /// The same test with the times in the step for everything that starts
+    /// together with a signal. All other functions that need times expect this.
+    ///
+    /// @relation(SYN-006, SYN-011, scope=function)
+    pub fn timed(&self) -> Result<Self, String> {
+        let mut test = self.clone();
+        for step in &mut test.steps {
+            *step = step
+                .timed()
+                .map_err(|e| format!("step \"{}\": {e}", step.name))?;
+        }
+        Ok(test)
     }
 
     /// The signals of every function generator, with the place in the test.
@@ -632,6 +695,105 @@ impl Test {
 }
 
 impl Step {
+    fn timed(&self) -> Result<Self, String> {
+        let mut step = self.clone();
+        for (name, signal) in &mut step.signals {
+            if signal.sync.is_none() {
+                continue;
+            }
+            let error = |e| format!("signal \"{name}\": {e}");
+            let start = self.start(name, 0).map_err(error)?;
+            for event in &mut signal.events {
+                event.at.0 = time(start + event.at.0);
+            }
+        }
+        for (name, capture) in &mut step.captures {
+            let error = |e| format!("capture \"{name}\": {e}");
+            let Some(sync) = &capture.sync else {
+                capture.at.ok_or_else(|| error(NO_TIME.into()))?;
+                continue;
+            };
+            if capture.at.is_some() || capture.trigger.is_some() {
+                let reason = "with \"sync\", it has neither \"at\" nor \"trigger\"";
+                return Err(error(reason.into()));
+            }
+            let start = self.start(&sync.signal, 0).map_err(error)?;
+            capture.at = Some(Second(time(start + sync.delay.0)));
+        }
+        Ok(step)
+    }
+
+    /// Time in the step at which a signal starts, before `timed`. `followed`
+    /// signals wait for it.
+    fn start(&self, name: &str, followed: usize) -> Result<f64, String> {
+        let signal = self.signals.get(name);
+        let signal = signal.ok_or_else(|| format!("the step has no signal \"{name}\""))?;
+        let Some(sync) = &signal.sync else {
+            let start = signal.start();
+            return start.ok_or_else(|| format!("the signal \"{name}\" is never switched on"));
+        };
+        if followed == self.signals.len() {
+            return Err(format!("the signal \"{name}\" waits for itself"));
+        }
+        if !matches!(
+            signal.events.first(),
+            Some(Event {
+                at: Second(0.0),
+                output: Some(true),
+                ..
+            })
+        ) {
+            return Err(format!(
+                "the first event of the signal \"{name}\" must switch its output on at 0 s, \
+                 because the times count from its start"
+            ));
+        }
+        Ok(time(self.start(&sync.signal, followed + 1)? + sync.delay.0))
+    }
+
+    /// The signal with which the start of this one is connected in the end.
+    fn root<'a>(&'a self, mut name: &'a str) -> &'a str {
+        while let Some(sync) = self.signals.get(name).and_then(|s| s.sync.as_ref()) {
+            name = &sync.signal;
+        }
+        name
+    }
+
+    /// How much later than the middle of the screen a signal starts, if a trigger
+    /// connects its start with the capture. After `timed`.
+    ///
+    /// @relation(SYN-010, scope=function)
+    pub fn start_in(&self, capture: &Capture, signal: &str) -> Option<f64> {
+        let sync = capture.sync.as_ref()?;
+        let is_connected = self.root(&sync.signal) == self.root(signal);
+        let start = is_connected.then(|| self.signals.get(signal)?.start())??;
+        Some(start - capture.at?.0)
+    }
+
+    /// While the step waits, the time between an event and what it starts would
+    /// not stand still.
+    fn check_syncs(&self) -> Result<(), String> {
+        let signals = self.signals.iter().filter_map(|(name, signal)| {
+            let sync = signal.sync.as_ref()?;
+            Some((format!("signal \"{name}\""), sync, signal.start()?))
+        });
+        let captures = self.captures.iter().filter_map(|(name, capture)| {
+            let sync = capture.sync.as_ref()?;
+            Some((format!("capture \"{name}\""), sync, capture.end()))
+        });
+        for (place, sync, end) in signals.chain(captures) {
+            let start = self.signals[&sync.signal].start().unwrap_or_default();
+            let mut waits = self.wait_until.iter().map(|wait| wait.at);
+            if let Some(wait) = waits.find(|wait| start <= wait.0 && wait.0 < end) {
+                return Err(format!(
+                    "{place}: the step waits at {wait}, after the start of \"{}\"",
+                    sync.signal
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check(&self, setup: &Setup) -> Result<(), String> {
         if self.duration.0 <= 0.0 {
             return Err("the duration must be more than 0 s".into());
@@ -668,6 +830,7 @@ impl Step {
                 .check(self)
                 .map_err(|e| format!("expected value for \"{}\": {e}", expected.signal))?;
         }
+        self.check_syncs()?;
         self.check_captures(setup)?;
         self.model.iter().try_for_each(|m| self.check_models(m))?;
         for (name, variant) in &self.variants {
@@ -711,10 +874,26 @@ impl Step {
         // Otherwise, nobody could say what the oscilloscope sees there.
         for (name, capture) in &self.captures {
             for (channel, Channel { hi, lo, .. }) in &capture.channels {
-                if self.source(models, hi, lo).is_none() {
-                    return Err(format!(
-                        "capture \"{name}\": channel \"{channel}\": the model does not say what is \
-                         at {hi} and {lo}"
+                let error = |e| Err(format!("capture \"{name}\": channel \"{channel}\": {e}"));
+                let Some((source, signal, _)) = self.source(models, hi, lo) else {
+                    return error(format!("the model does not say what is at {hi} and {lo}"));
+                };
+                if capture.sync.is_none() {
+                    continue;
+                }
+                let end = capture.end();
+                // With the same trigger, the capture shows the signal as it is now
+                // from its start on. The other ones seem to have been there all the
+                // time, also if the screen begins before the step.
+                let start = self.start_in(capture, source).and(signal.start());
+                let start = start.unwrap_or(capture.at() - capture.half());
+                let mut times = signal.events.iter().map(|event| event.at);
+                let change = times.find(|at| start < at.0 && at.0 <= end);
+                if let Some(at) = change.or_else(|| signal.ramp_across(Second(end))) {
+                    return error(format!(
+                        "the signal \"{source}\" has a change at {at}. A simulation can only show \
+                         a signal that starts by the same trigger and does not change until the end \
+                         of the capture, or one that does not change during it"
                     ));
                 }
             }
@@ -728,16 +907,23 @@ impl Step {
     }
 
     /// What determines the voltage between two terminals in a simulation: a
-    /// signal, and by how much it is multiplied.
+    /// signal with its name, and by how much it is multiplied.
     ///
     /// @relation(TST-011, scope=function)
-    pub fn source(&self, models: &Models, hi: &str, lo: &str) -> Option<(&Signal, f64)> {
-        if let Some(signal) = self.signal_at(hi, lo) {
-            return Some((signal, 1.0));
+    pub fn source<'a>(
+        &'a self,
+        models: &'a Models,
+        hi: &str,
+        lo: &str,
+    ) -> Option<(&'a str, &'a Signal, f64)> {
+        let mut signals = self.signals.iter();
+        if let Some((name, signal)) = signals.find(|(_, s)| s.hi == hi && s.lo == lo) {
+            return Some((name, signal, 1.0));
         }
         models.values().find_map(|model| match model {
             Model::Amplifier { signal, gain, .. } if model.terminals() == (hi, lo) => {
-                Some((self.signals.get(signal)?, *gain))
+                let (name, signal) = self.signals.get_key_value(signal)?;
+                Some((name.as_str(), signal, *gain))
             }
             _ => None,
         })
@@ -749,7 +935,7 @@ impl Step {
         for (name, capture) in &self.captures {
             let error = |e| format!("capture \"{name}\": {e}");
             let instrument = capture.check(self.duration, setup).map_err(error)?;
-            let (start, end) = (capture.at.0, capture.end());
+            let (start, end) = (capture.start(), capture.end());
             let mut others = periods.iter().filter(|other| other.0 == instrument);
             let overlaps = |other: &&(_, f64, f64, _)| {
                 start < other.2 + ANSWERING && other.1 < end + ANSWERING
@@ -773,6 +959,14 @@ impl Step {
         Ok(())
     }
 }
+
+/// A calculated time as if it were written: 100 ms and 200 ms are 300 ms, not
+/// 0.30000000000000004 s, which would be later. Rounded to 1 ps.
+fn time(second: f64) -> f64 {
+    (second * 1e12).round() / 1e12
+}
+
+const NO_TIME: &str = "either \"at\" or \"sync\" must be stated";
 
 /// Time that an oscilloscope has to begin a capture and to answer, in seconds.
 const ANSWERING: f64 = 0.5;
@@ -799,7 +993,7 @@ impl Capture {
         if self.channels.values().all(|c| c.expected.is_empty()) {
             return Err("nothing is expected of it".into());
         }
-        let end = self.end() + ANSWERING;
+        let end = time(self.end() + ANSWERING);
         if end > duration.0 {
             return Err(format!(
                 "with the longest waiting time for the trigger and {} for the answer, it lasts \
@@ -811,10 +1005,39 @@ impl Capture {
         Ok(instrument)
     }
 
+    fn at(&self) -> f64 {
+        self.at.unwrap_or_default().0
+    }
+
+    /// What the screen shows to the left and to the right of a trigger.
+    fn half(&self) -> f64 {
+        capture::DIVISIONS / 2.0 * self.time_per_div.0
+    }
+
+    /// Time in the step at which it begins. After `timed`, as all of them.
+    pub fn start(&self) -> f64 {
+        match self.sync {
+            Some(_) => (self.at() - self.half()).max(0.0),
+            None => self.at(),
+        }
+    }
+
     /// Time in the step at which it is over at the latest.
     pub fn end(&self) -> f64 {
+        if self.sync.is_some() {
+            return time(self.at() + self.half());
+        }
         let timeout = self.trigger.as_ref().map_or(0.0, |t| t.timeout.0);
-        self.at.0 + timeout + capture::DIVISIONS * self.time_per_div.0
+        time(self.at() + timeout + 2.0 * self.half())
+    }
+
+    /// Time in the step at which DenLab starts it in a simulation. Then, all
+    /// signals that it shows have started.
+    pub fn due(&self) -> f64 {
+        match self.sync {
+            Some(_) => self.end(),
+            None => self.at(),
+        }
     }
 
     /// The oscilloscope that is connected to all channels, and the numbers that
@@ -1067,6 +1290,13 @@ impl Signal {
             return Err("there is no event".into());
         }
         self.check_limits(limits)
+    }
+
+    /// Time at which its output is switched on for the first time.
+    pub fn start(&self) -> Option<f64> {
+        let mut events = self.events.iter();
+        let start = events.find(|event| event.output == Some(true))?;
+        Some(start.at.0)
     }
 
     /// An error if the instrument for this signal does not measure it.
@@ -1702,10 +1932,175 @@ steps:
         assert_eq!((trigger.channel, trigger.volt), (2, -1.0));
         assert_eq!((trigger.falling, trigger.timeout_second), (false, 2.0));
         let models = step.model.as_ref().unwrap();
-        let gain = |hi| step.source(models, hi, "dut.GND").map(|(_, gain)| gain);
+        let gain = |hi| step.source(models, hi, "dut.GND").map(|(.., gain)| gain);
         assert_eq!([gain("dut.IN"), gain("dut.OUT")], [Some(1.0), Some(-2.0)]);
         // The web UI writes what it has read, also a very short time.
         assert_eq!(Test::parse(&test.yaml(&[])).unwrap(), test);
+    }
+
+    const SYNCED: &str = "name: T
+steps:
+- name: One
+  duration: 3 s
+  signals:
+    out: {type: waveform, hi: dut.OUT, lo: dut.GND, sync: {signal: in, delay: 2 us}, events: [LATER]}
+    in: {type: waveform, hi: dut.IN, lo: dut.GND, events: [EVENTS]}
+  captures:
+    a: {instrument: scope, sync: {signal: out, delay: 1 us}, time_per_div: 1 us, channels: {x: CHANNEL}}
+  model: {}
+";
+
+    fn synced(changes: &[(&str, &str)]) -> Result<Test, String> {
+        let mut text = SYNCED.to_string();
+        for (from, to) in changes {
+            assert!(text.contains(from), "{from}");
+            text = text.replacen(from, to, 1);
+        }
+        let events = EVENTS.replace("at: 0 s", "at: 1 s");
+        let text = text.replace("EVENTS", &events).replace("LATER", EVENTS);
+        let test = Test::parse(&text.replace("CHANNEL", CHANNEL))?;
+        let setup = AMPLIFIER.replace(
+            "  scope:",
+            "  gen2: {class: FunctionGenerator, driver: simulated}\n  scope:",
+        );
+        let setup = setup
+            .replace("out: [", "out: [gen2.OUT, ")
+            .replace("ground: [", "ground: [gen2.GND, ");
+        test.check(&Setup::parse(&setup).unwrap())?;
+        Ok(test)
+    }
+
+    /// @relation(SYN-006, SYN-010, SYN-011, scope=function)
+    #[test]
+    fn synced_times_count_from_the_start_of_the_other_signal() {
+        let test = synced(&[("LATER", "LATER, {at: 500 ms, output: false}")]).unwrap();
+        assert_eq!(Test::parse(&test.yaml(&[])).unwrap(), test);
+        let timed = test.timed().unwrap();
+        let step = &timed.steps[0];
+        let near = |value: f64, wanted: f64| assert!((value - wanted).abs() < 1e-12, "{value}");
+        let events = &step.signals["out"].events;
+        near(events[0].at.0, 1.000_002);
+        near(events[1].at.0, 1.500_002);
+        let capture = &step.captures["a"];
+        near(capture.start(), 0.999_998);
+        near(capture.end(), 1.000_008);
+        assert_eq!(capture.due(), capture.end());
+        near(step.start_in(capture, "in").unwrap(), -3e-6);
+        near(step.start_in(capture, "out").unwrap(), -1e-6);
+        // It moves with the other one.
+        let test = synced(&[("signal: in, delay: 2 us", "signal: in, delay: 1 s")]).unwrap();
+        near(
+            test.timed().unwrap().steps[0].signals["out"].events[0].at.0,
+            2.0,
+        );
+        // Without a trigger between them, nobody knows the time.
+        let test = synced(&[("sync: {signal: in, delay: 2 us}, ", "")]).unwrap();
+        let step = &test.timed().unwrap().steps[0];
+        assert_eq!(step.start_in(&step.captures["a"], "in"), None);
+    }
+
+    /// @relation(SYN-006, SYN-011, scope=function)
+    #[test]
+    fn synced_times_are_those_that_one_would_write() {
+        let mut test = synced(&[
+            ("signal: in, delay: 2 us", "signal: in, delay: 200 ms"),
+            ("LATER", "LATER, {at: 400 ms, output: false}"),
+        ])
+        .unwrap();
+        let signals = &mut test.steps[0].signals;
+        signals.get_mut("in").unwrap().events[0].at = Second(0.1);
+        // As binary numbers, 0.1 + 0.2 is more than 0.3.
+        let mut step = test.timed().unwrap().steps.remove(0);
+        let events = &step.signals["out"].events;
+        assert_eq!([events[0].at.0, events[1].at.0], [0.3, 0.7]);
+        step.captures.clear();
+        step.wait_until = vec![Wait {
+            at: Second(0.3),
+            signal: "out".into(),
+            voltage: None,
+            current: None,
+            hold: None,
+            timeout: Second(1.0),
+        }];
+        step.check_syncs().unwrap();
+    }
+
+    /// @relation(SYN-006, SYN-007, scope=function)
+    #[test]
+    fn wrong_sync_is_an_error() {
+        for (from, to, expected) in [
+            ("signal: in,", "signal: x,", "no signal \"x\""),
+            ("signal: in,", "signal: out,", "\"out\" waits for itself"),
+            ("signal: in,", "delay: 1 us, signal: in,", "duplicate"),
+            ("delay: 2 us", "max_time_error: null", "unit value"),
+            (
+                "delay: 1 us}",
+                "delay: 1 us}, at: 1 s",
+                "neither \"at\" nor",
+            ),
+            (
+                "sync: {signal: out, delay: 1 us}, ",
+                "",
+                "either \"at\" or \"sync\"",
+            ),
+            ("LATER", "{at: 1 s, output: true}", "output on at 0 s"),
+            (
+                "EVENTS",
+                "{at: 1 s, shape: sine, frequency: 1 kHz, amplitude: 1 V}",
+                "\"in\" is never switched on",
+            ),
+            (
+                "EVENTS",
+                "EVENTS, {at: 1.000003 s, offset: 1 V}",
+                "\"in\" has a change at 1.000003 s",
+            ),
+            (
+                "duration: 3 s",
+                "duration: 1.4 s",
+                "capture \"a\": with the longest",
+            ),
+        ] {
+            let error = synced(&[(from, to)]).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        // The other one could not be shown as it is before the step.
+        let not_connected = |at| {
+            synced(&[
+                ("signal: in, delay: 2 us", "signal: in"),
+                ("sync: {signal: in}, ", ""),
+                (
+                    "events: [EVENTS]",
+                    &format!("events: [{}]", EVENTS.replace("at: 0 s", at)),
+                ),
+                (
+                    "delay: 1 us}, time_per_div: 1 us",
+                    "delay: 1 us}, time_per_div: 1 ms",
+                ),
+            ])
+        };
+        not_connected("at: 1 s").unwrap();
+        let error = not_connected("at: 0 s").unwrap_err();
+        assert!(error.contains("\"in\" has a change at 0 s"), "{error}");
+        // On again, or with another frequency, its phase would be wrong.
+        let later = ("delay: 1 us}", "delay: 1 s}");
+        synced(&[later]).unwrap();
+        let change = ("EVENTS", "EVENTS, {at: 1.5 s, frequency: 2 kHz}");
+        let error = synced(&[later, change]).unwrap_err();
+        assert!(error.contains("\"in\" has a change at 1.5 s"), "{error}");
+        // The start and what it starts must not be torn apart.
+        let mut test = synced(&[]).unwrap().timed().unwrap();
+        let wait = |at| Wait {
+            at: Second(at),
+            signal: "in".into(),
+            voltage: None,
+            current: None,
+            hold: None,
+            timeout: Second(1.0),
+        };
+        for (at, is_good) in [(0.5, true), (1.0, false), (1.000_005, false), (2.0, true)] {
+            test.steps[0].wait_until = vec![wait(at)];
+            assert_eq!(test.steps[0].check_syncs().is_ok(), is_good, "{at}");
+        }
     }
 
     /// @relation(TST-003, TST-041, INS-029, scope=function)

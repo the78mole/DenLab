@@ -3,7 +3,7 @@
  *
  * @relation(TST-014, scope=file)
  */
-import { brief, frequency } from "./quantity";
+import { brief, frequency, shortTime } from "./quantity";
 
 /** The test that is running, or the last one, `TestRun` in `core/src/player.rs`. */
 export interface TestRun {
@@ -27,6 +27,42 @@ export interface TestRun {
   checks: Check[];
   waits: Wait[];
   variants: Variant[];
+  synced: Synced[];
+}
+
+/**
+ * What starts together with a signal, and the path of this trigger, `Synced` in
+ * `core/src/sync.rs`.
+ */
+export interface Synced {
+  step: number;
+  started: "signal" | "capture";
+  name: string;
+  signal: string;
+  /** In seconds. */
+  delay: number;
+  /** `null` if there is none. */
+  path: "internal" | null;
+  /** Why there is none. */
+  problem: string | null;
+  /** In seconds, `null` if it is unknown. */
+  time_error: number | null;
+}
+
+/**
+ * The path of a trigger in words, as in the report.
+ *
+ * @relation(SYN-007, SYN-011, scope=function)
+ */
+export function describeSynced(synced: Synced): string {
+  const { step, started, name, signal, delay, path, problem, time_error } = synced;
+  const start = delay > 0 ? `${shortTime(delay)} after` : "with";
+  const error = time_error === null ? "unknown" : `at most ${shortTime(time_error)}`;
+  const way =
+    path === null
+      ? `no trigger path: ${problem}`
+      : `trigger inside of the instrument, time error ${error}`;
+  return `Step ${step}, ${started} ${name} starts ${start} ${signal}: ${way}`;
 }
 
 /** A point at which a step has waited for a measured value. */

@@ -63,8 +63,17 @@ export interface Wait {
   timeout: string;
 }
 
+/** Starts something together with a signal, `Sync` in `core/src/test_file.rs`. */
+export interface Sync {
+  signal: string;
+  delay?: string;
+  max_time_error?: string;
+}
+
 export interface Capture {
-  at: string;
+  /** Missing with `sync`, until `timed` adds it. */
+  at?: string;
+  sync?: Sync;
   time_per_div: string;
   channels: Record<string, Channel>;
   trigger?: { channel: string; level: string; edge: "rising" | "falling"; timeout: string };
@@ -84,6 +93,8 @@ export interface Signal {
   hi: string;
   lo: string;
   instrument?: string;
+  /** The times of the events then count from the start of this signal. */
+  sync?: Sync;
   events: Event[];
 }
 
@@ -295,18 +306,150 @@ export function captures(
   );
 }
 
+/** A short time that the service has written, such as `500 us`, in seconds. */
+export const parseShortTime = (text = "0 s") =>
+  text.endsWith("ns") ? number(text) * 1e-9 : (parse(text, "s") ?? 0);
+
+/** When something starts, such as `500 us after input`. */
+export const describeSync = ({ signal, delay }: Sync) =>
+  parseShortTime(delay) > 0 ? `${delay} after ${signal}` : `with ${signal}`;
+
+/** Time in the step at which a signal is switched on, `null` if that is unknown. */
+function startOf(step: Step, name: string, followed = 0): number | null {
+  const signal = step.signals[name];
+  if (!signal || followed > Object.keys(step.signals).length) return null;
+  if (!signal.sync) {
+    const event = signal.events.find(({ output }) => output);
+    return event ? number(event.at) : null;
+  }
+  const start = startOf(step, signal.sync.signal, followed + 1);
+  return start === null ? null : start + parseShortTime(signal.sync.delay);
+}
+
+/** Time in the step from which the times of a signal count. */
+const zeroOf = (step: Step, name: string) =>
+  step.signals[name]?.sync ? (startOf(step, name) ?? 0) : 0;
+
+const later = (by: number) => (event: Event) => ({
+  ...event,
+  at: withUnit(number(event.at) + by, "s"),
+});
+
+/**
+ * The step with the times that the timeline shows, also for what starts together
+ * with a signal.
+ *
+ * @relation(SYN-011, scope=function)
+ */
+export function timed(step: Step): Step {
+  const signals = Object.entries(step.signals).map(([name, signal]) => {
+    const events = signal.events.map(later(zeroOf(step, name)));
+    return [name, signal.sync ? { ...signal, events } : signal];
+  });
+  const captures = Object.entries(step.captures ?? {}).map(([name, capture]) => {
+    const { at, sync } = capture;
+    const start = sync ? (startOf(step, sync.signal) ?? 0) + parseShortTime(sync.delay) : 0;
+    return [name, { ...capture, at: at ?? withUnit(start, "s") }];
+  });
+  return {
+    ...step,
+    signals: Object.fromEntries(signals),
+    ...(step.captures && { captures: Object.fromEntries(captures) }),
+  };
+}
+
+/** The signal `name` after a change that was made with the times of the timeline. */
+export function untimed(step: Step, name: string, update: (signal: Signal) => Signal) {
+  const old = step.signals[name]!;
+  if (!old.sync) return update(old);
+  const zero = zeroOf(step, name);
+  const shown = old.events.map(later(zero));
+  const own = (event: Event) => {
+    // An unchanged time must not be rounded.
+    const same = shown.findIndex(({ at }) => at === event.at);
+    const at = Math.max(0, number(event.at) - zero);
+    return { ...event, at: old.events[same]?.at ?? withUnit(at, "s") };
+  };
+  const signal = update({ ...old, events: shown });
+  return { ...signal, events: signal.events.map(own) };
+}
+
+/** Time in the step before which a signal cannot change, as the timeline shows it. */
+export const earliest = (step: Step, name: string) =>
+  number(withUnit(zeroOf(step, name), "s"));
+
+/**
+ * The step in which a signal starts with another one, or at its own time again.
+ * It stays where it is on the timeline if it does not start together.
+ *
+ * @relation(SYN-011, scope=function)
+ */
+export function withSync(step: Step, name: string, sync: Sync | null): Step {
+  const { sync: _, ...signal } = timed(step).signals[name]!;
+  if (!sync) return { ...step, signals: { ...step.signals, [name]: signal } };
+  const first = Math.max(0, signal.events.findIndex(({ output }) => output));
+  // Its first event switches it on, with all that was stated before.
+  const { transition: __, ...start } = Object.assign({}, ...signal.events.slice(0, first + 1));
+  const events = [start, ...signal.events.slice(first + 1)].map(later(-number(start.at ?? "0 s")));
+  return { ...step, signals: { ...step.signals, [name]: { ...signal, sync, events } } };
+}
+
+/**
+ * The step in which nothing starts together with `name` any more. Signals stay
+ * where the timeline shows them. A capture shows the same time as before if all
+ * signals are on by then, otherwise it begins later: without `sync`, a simulated
+ * one takes the signals as they are at its beginning.
+ */
+function withoutSyncs(step: Step, name: string): Step {
+  const freed = Object.keys(step.signals)
+    .filter((other) => step.signals[other]!.sync?.signal === name)
+    .reduce((step, other) => withSync(step, other, null), step);
+  const shown = timed(step).captures;
+  const captures = Object.entries(step.captures ?? {}).map(([key, capture]) => {
+    const { sync, ...rest } = capture;
+    if (sync?.signal !== name) return [key, capture];
+    // With `sync`, the start is in the middle of the screen of 10 divisions.
+    const half = 5 * parseShortTime(capture.time_per_div);
+    const middle = number(shown![key]!.at!);
+    const starts = Object.keys(step.signals)
+      .filter((other) => other !== name)
+      .map((other) => startOf(freed, other) ?? 0)
+      .filter((start) => start < middle + half);
+    const start = Math.max(0, middle - half, ...starts);
+    // Rounded up, because a signal can start between two times that are shown.
+    const at = Math.ceil(Number((start * 1e6).toFixed(3))) / 1e6;
+    return [key, { at: withUnit(at, "s"), ...rest }];
+  });
+  return { ...freed, ...(step.captures && { captures: Object.fromEntries(captures) }) };
+}
+
+/** Whether `name` starts with `other`, perhaps through more signals. */
+export function follows(step: Step, name: string, other: string): boolean {
+  const seen = new Set<string>();
+  for (let now: string | undefined = name; now && !seen.has(now); ) {
+    if (now === other) return true;
+    seen.add(now);
+    now = step.signals[now]?.sync?.signal;
+  }
+  return false;
+}
+
 /** What a capture does, in words. */
-export function describeCapture({ channels, time_per_div, trigger }: Capture): string {
+export function describeCapture({ channels, time_per_div, trigger, sync }: Capture): string {
   const names = Object.keys(channels).join(", ");
-  const start = trigger
-    ? `when ${trigger.channel} crosses ${trigger.level} ${trigger.edge}`
-    : "at once";
+  const start = sync
+    ? describeSync(sync)
+    : trigger
+      ? `when ${trigger.channel} crosses ${trigger.level} ${trigger.edge}`
+      : "at once";
   return `${names}, ${time_per_div} per division, starts ${start}`;
 }
 
 /** Times of the captures, in their order. */
 export const captureTimes = (step: Step): [string, Capture][] =>
-  Object.entries(step.captures ?? {}).sort(([, a], [, b]) => number(a.at) - number(b.at));
+  Object.entries(step.captures ?? {}).sort(
+    ([, a], [, b]) => number(a.at ?? "0 s") - number(b.at ?? "0 s"),
+  );
 
 export function withoutCapture(step: Step, name: string): Step {
   const { [name]: _, ...others } = step.captures ?? {};
@@ -368,13 +511,14 @@ export function withSignal(
     for (let i = 2; name in step.signals; i++) name = `${instrument} ${i}`;
   }
   const signal = update(old?.[1] ?? newSignal(instrument, names, setup, type));
-  const signals = { ...step.signals, [name]: signal };
-  if (signal.events.length > 0) return { ...step, signals };
-  delete signals[name];
+  if (signal.events.length > 0)
+    return { ...step, signals: { ...step.signals, [name]: signal } };
+  const alone = withoutSyncs(step, name);
+  const { [name]: _, ...signals } = alone.signals;
   const expected = step.expected?.filter((expected) => expected.signal !== name);
   const waits = step.wait_until?.filter((wait) => wait.signal !== name);
   const rest = {
-    ...step,
+    ...alone,
     signals,
     ...(expected && { expected }),
     ...(waits && { wait_until: waits }),

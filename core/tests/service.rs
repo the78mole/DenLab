@@ -731,7 +731,10 @@ fn web_ui_reads_checks_and_writes_tests() {
     // @relation(INS-013, scope=line)
     test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "11 V".into();
     let checked = json(lab.send("POST", "/api/v1/test/check", test));
-    assert_eq!(checked, json!({"problem": null, "unchecked": []}));
+    assert_eq!(
+        checked,
+        json!({"problem": null, "unchecked": [], "synced": []})
+    );
     test["steps"][0]["signals"]["a"]["events"][1]["voltage"] = "13 V".into();
     // It can be saved and changed later, but it does not run.
     let changed = json!({"version": stored["version"], "test": stored["test"]});
@@ -3913,6 +3916,100 @@ fn example_of_the_amplifier_passes() {
     assert_eq!(run["variants"][1]["name"], "input not terminated");
     let volt = run["variants"][1]["checks"][0]["highest"].as_f64().unwrap();
     assert!((volt - 2.0).abs() < 1e-6, "{volt}");
+}
+
+/// @relation(SYN-001, SYN-006, SYN-007, SYN-010, SYN-011, scope=function)
+#[test]
+fn example_with_triggers_passes() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let lab = Lab::new(&std::fs::read_to_string(examples.join("trigger.yaml")).unwrap());
+    let test = examples.join("trigger-test.yaml");
+    let output = lab.run(&["--json", "test", "run", test.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(run["verdict"], "passed", "{run}");
+    let volt = |check: usize| run["checks"][check]["highest"].as_f64().unwrap();
+    assert!(
+        (volt(0) - 2.5).abs() < 0.01 && (volt(3) - 1.25).abs() < 0.01,
+        "{run}"
+    );
+    let [signal, capture] = &run["synced"].as_array().unwrap()[..] else {
+        panic!("{run}")
+    };
+    // The generator cannot start before the trigger, but the test wants a delay.
+    assert_eq!(signal["name"], "input");
+    assert_eq!(
+        (&signal["path"], &signal["time_error"]),
+        (&json!("internal"), &json!(5e-9))
+    );
+    assert_eq!(capture["started"], "capture");
+    assert_eq!(
+        (&capture["path"], &capture["time_error"]),
+        (&json!("internal"), &json!(5e-9))
+    );
+    // Too exact for this trigger. The simulation runs anyway and says that.
+    let text = std::fs::read_to_string(&test).unwrap();
+    let file = lab.directory.path().join("test.yaml");
+    std::fs::write(
+        &file,
+        text.replace("max_time_error: 1 us", "max_time_error: 1 ns"),
+    )
+    .unwrap();
+    let output = lab.run(&["test", "run", file.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = "signal \"input\" starts 500 us after \"enable\": no trigger path: the trigger \
+        from combo.generator.ch1 to combo.generator.ch2 has a time error of up to 5 ns, but 1 ns \
+        are permitted";
+    assert!(text.contains(expected), "{text}");
+}
+
+/// @relation(SYN-007, SYN-010, scope=function)
+#[test]
+fn simulation_runs_without_a_trigger_path_and_says_so() {
+    let lab = Lab::new(
+        "instruments:\n  supply: {class: PowerSupply, driver: simulated}\n  \
+         scope: {class: Oscilloscope, driver: simulated}\n\
+         connections:\n  in: [supply.+, scope.CH1, dut.IN]\n  \
+         ground: [supply.-, scope.GND, dut.GND]\n",
+    );
+    let file = lab.directory.path().join("test.yaml");
+    let text = "name: Test\nsteps:\n- name: One\n  duration: 1 s\n  signals:\n    \
+        in: {type: dc_supply, hi: dut.IN, lo: dut.GND, events: [\
+        {at: 100 ms, voltage: 4 V, current_limit: 1 A, output: true}]}\n  \
+        captures: {edge: {sync: {signal: in}, time_per_div: 1 ms, channels: {in: {hi: dut.IN, \
+        lo: dut.GND, volt_per_div: 1 V, expected: {minimum: {max: 10 mV}, mean: {min: 1.9 V, \
+        max: 2.1 V}}}}}}\n  model: {}\n";
+    std::fs::write(&file, text).unwrap();
+    let output = lab.run(&["--json", "test", "run", file.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let run: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let synced = &run["synced"][0];
+    assert_eq!(
+        (&synced["path"], &synced["time_error"]),
+        (&json!(null), &json!(null))
+    );
+    let problem = "DenLab knows no trigger from supply to scope";
+    assert_eq!(synced["problem"], problem);
+    lab.ok(&["stop"]);
+
+    // Real instruments would not start together.
+    let path = lab.directory.path().join("denlab.yaml");
+    let setup = std::fs::read_to_string(&path).unwrap();
+    let program = env!("CARGO_BIN_EXE_denlab").replace('\\', "/");
+    let driver = format!("driver: [\"{program}\", driver, simulated]");
+    std::fs::write(&path, setup.replacen("driver: simulated", &driver, 1)).unwrap();
+    let error = lab.fails(4, &["test", "run", "--real", file.to_str().unwrap()]);
+    let expected = "capture \"edge\" starts with \"in\": DenLab cannot use triggers of real \
+        instruments yet, and supply is one";
+    assert!(error.contains(expected), "{error}");
+    assert!(!lab.instrument("supply").output_on);
+    // The editor says it before the start.
+    let test: Value = serde_yaml_ng::from_str(text).unwrap();
+    let answer = lab.send("POST", "/api/v1/test/check", &test);
+    let checked: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let problem = checked["problem"].as_str().unwrap();
+    assert!(problem.contains(expected), "{problem}");
 }
 
 /// The oscilloscope still waits for its trigger then.

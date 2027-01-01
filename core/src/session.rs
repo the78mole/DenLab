@@ -289,6 +289,7 @@ fn signal(name: &str, events: Vec<Event>, setup: &Setup) -> Signal {
         hi,
         lo,
         instrument: None,
+        sync: None,
         events,
     };
     if signal.instrument(setup).is_err() {

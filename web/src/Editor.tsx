@@ -19,7 +19,7 @@ import {
   type SignalDrafts,
 } from "./signal";
 import { OffsetField, ShapeField, SignalFields } from "./SignalPanel";
-import { QUANTITIES } from "./run";
+import { describeSynced, QUANTITIES, type Synced } from "./run";
 import {
   CommandContext,
   DraftsContext,
@@ -37,8 +37,10 @@ import {
   describeCapture,
   describeRange,
   describeWait,
+  earliest,
   eventAt,
   fileName,
+  follows,
   loadOf,
   marksOf,
   newStep,
@@ -48,12 +50,15 @@ import {
   settingsAt,
   signalOf,
   ticks,
+  timed,
+  untimed,
   waitAt,
   withLimit,
   withLoad,
   withNewStep,
   withNewVariant,
   withSignal,
+  withSync,
   withTransition,
   withUnit,
   withVariant,
@@ -69,6 +74,7 @@ import {
   type Signal,
   type Variant,
   type Step,
+  type Sync,
   type Test,
   type Wait,
 } from "./test";
@@ -313,7 +319,8 @@ function Editor(props: {
 }) {
   const { editor, open, setup } = props;
   const { test, time } = open;
-  const step = test.steps[open.step]!;
+  // With the times of the timeline. Only `editStep` changes the test.
+  const step = timed(test.steps[open.step]!);
   const names = props.instruments.map(({ name }) => name);
   const drafts = useState<Drafts>({});
   const signalDrafts = useState<SignalDrafts>({});
@@ -329,10 +336,21 @@ function Editor(props: {
     editStep((step) => {
       const instrument = props.instruments.find((instrument) => instrument.name === name);
       const type = instrument?.class === "FunctionGenerator" ? "waveform" : "dc_supply";
-      return withSignal(step, name, names, setup, update, type);
+      const own = signalOf(step, name, names, setup)?.[0];
+      const change = own === undefined ? update : () => untimed(step, own, update);
+      return withSignal(step, name, names, setup, change, type);
     });
-  const setAt = (name: string, settings: Omit<Event, "at">) =>
+  const setAt = (name: string, settings: Omit<Event, "at">) => {
+    const own = signalOf(step, name, names, setup)?.[0];
+    if (own !== undefined && time < earliest(step, own)) {
+      const start = seconds(earliest(step, own));
+      const other = step.signals[own]!.sync!.signal;
+      throw new Error(
+        `This signal starts at ${start} together with ${other}. Select that time or a later one.`,
+      );
+    }
     editSignal(name, (signal) => change(signal, time, settings));
+  };
 
   const used = (name: string) =>
     test.steps.some(
@@ -474,7 +492,7 @@ function Bar(props: {
 }) {
   const { editor, open, step, editStep, real } = props;
   const { test } = open;
-  const { problem, unchecked, checked } = useCheck(test);
+  const { problem, unchecked, synced, checked } = useCheck(test);
   /** The test for which the question about real instruments is shown. */
   const [asked, setAsked] = useState<Test | null>(null);
   async function run() {
@@ -633,6 +651,16 @@ function Bar(props: {
                 : "The values are checked."
           }`}
       </p>
+      {checked === test && synced.length > 0 && (
+        <ul className="note" aria-label="Triggers">
+          {synced.map((one, i) => (
+            <li key={i} data-missing={one.path === null}>
+              {describeSynced(one)}
+              {one.path === null && ". Only a simulation runs without it."}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -642,6 +670,8 @@ interface Check {
   problem: string | null;
   /** Instruments whose drivers have not checked the values. */
   unchecked: string[];
+  /** The paths of the triggers. */
+  synced: Synced[];
 }
 
 interface Checked extends Check {
@@ -658,6 +688,7 @@ function useCheck(test: Test): Checked {
   const [check, setCheck] = useState<Checked>({
     problem: null,
     unchecked: [],
+    synced: [],
     checked: null,
   });
   useEffect(() => {
@@ -668,7 +699,7 @@ function useCheck(test: Test): Checked {
         check = await post<Check>("test/check", test);
       } catch (reason) {
         const problem = `The test is not checked. ${(reason as Error).message}`;
-        check = { problem, unchecked: [] };
+        check = { problem, unchecked: [], synced: [] };
       }
       if (!ended) setCheck({ ...check, checked: test });
     }, 200);
@@ -750,7 +781,7 @@ function Timeline(props: {
   const marks = useMemo(() => marksOf(signals, chosen), [signals, chosen]);
   const waits = (step.wait_until ?? []).map(({ at }) => number(at));
   const taken = captureTimes(step);
-  const captured = taken.map(([, { at }]) => number(at));
+  const captured = taken.map(([, { at }]) => number(at!));
   const times = [...marks.map(([at]) => at), ...waits, ...captured];
   const before = Math.max(...times.filter((at) => at < time));
   const after = Math.min(...times.filter((at) => at > time));
@@ -762,7 +793,12 @@ function Timeline(props: {
   const kept =
     chosen !== null && !events.some(({ name }) => name === chosen)
       ? // A waveform has no ramps.
-        signals.find(({ name, signal }) => name === chosen && signal.type === "dc_supply")
+        signals.find(({ name, signal }) => 
+            name === chosen &&
+            signal.type === "dc_supply" &&
+            // Nothing can change before the start of a synced one.
+            !(signal.sync && time < number(signal.events[0]?.at ?? "0 s")),
+        )
       : undefined;
   const place = (at: number) => ({ left: `${(at / duration) * 100}%` });
 
@@ -824,7 +860,7 @@ function Timeline(props: {
           )}
           {taken.map(
             ([name, capture]) =>
-              number(capture.at) === time && (
+              number(capture.at!) === time && (
                 <li key={`capture ${name}`}>
                   <strong>Capture {name}</strong> {describeCapture(capture)}
                 </li>
@@ -992,7 +1028,7 @@ function Captures(props: {
             <button
               type="button"
               className="link"
-              onClick={() => select(number(capture.at))}
+              onClick={() => select(number(capture.at!))}
             >
               {capture.at}
             </button>
@@ -1050,6 +1086,77 @@ function WaveformSettings({ instrument, time }: { instrument: Instrument; time: 
         </button>
       </div>
     </form>
+  );
+}
+
+/** For a time such as `500 us`. It keeps the unit that was entered. */
+const readDelay = (text: string) => {
+  if (/^\s*0?\s*$/.test(text)) return "0 s";
+  const number = text.trim().replace(",", ".");
+  if (/^(\d+\.?\d*|\.\d+)$/.test(number)) return `${number} s`;
+  return /^(\d+\.?\d*|\.\d+)\s*[munµμ]?s$/.test(number) ? number : null;
+};
+
+/**
+ * Whether a signal starts at its own time or together with another one.
+ *
+ * @relation(SYN-006, SYN-011, scope=function)
+ */
+function Start(props: {
+  step: Step;
+  signal: [string, Signal];
+  editStep: (update: (step: Step) => Step) => void;
+}) {
+  const { step, editStep } = props;
+  const [name, { sync }] = props.signal;
+  const others = Object.keys(step.signals).filter((other) => !follows(step, other, name));
+  // One that is missing is an error, which must be visible.
+  if (sync && !others.includes(sync.signal)) others.push(sync.signal);
+  if (others.length === 0) return null;
+  const commit = (sync: Sync | null) => editStep((step) => withSync(step, name, sync));
+  return (
+    <div className="start">
+      <label>
+        Starts
+        <select
+          value={sync ? `with ${sync.signal}` : ""}
+          onChange={({ target }) => {
+            const signal = others.find((other) => target.value === `with ${other}`);
+            commit(signal === undefined ? null : { ...sync, signal });
+          }}
+        >
+          <option value="">at its own time</option>
+          {others.map((other) => (
+            <option key={other} value={`with ${other}`}>
+              with {other}
+            </option>
+          ))}
+        </select>
+      </label>
+      {sync && (
+        <Entry
+          label="Delay"
+          short
+          value={sync.delay ?? "0 s"}
+          hint="A time such as 500 us"
+          read={readDelay}
+          commit={(delay) => commit({ ...sync, delay })}
+        />
+      )}
+      {sync && (
+        <Entry
+          label="Largest time error, empty if any is good"
+          short
+          value={sync.max_time_error ?? ""}
+          hint="A time such as 1 us, or empty"
+          read={(text) => (text.trim() === "" ? "" : readDelay(text))}
+          commit={(max_time_error) => {
+            const { max_time_error: _, ...rest } = sync;
+            commit(max_time_error ? { ...rest, max_time_error } : rest);
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -1118,6 +1225,7 @@ function Events(props: {
       {props.instrument.class === "FunctionGenerator" && (
         <WaveformSettings instrument={props.instrument} time={time} />
       )}
+      {signal && <Start step={step} signal={signal} editStep={editStep} />}
       {list}
       {signal?.[1].type === "waveform" && (
         <>

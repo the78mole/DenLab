@@ -80,6 +80,22 @@ message Hello {
   Coupling coupling = 7;
   // What applies to the whole instrument with several outputs (INS-019).
   InstrumentRatings instrument = 8;
+  // Triggers that need no cable, because they are connected inside the
+  // instrument (SYN-001).
+  repeated TriggerConnection trigger_connections = 9;
+}
+
+// When an output is switched on, it starts another function of the same instrument
+// that was armed before: another output or a capture.
+message TriggerConnection {
+  // Name of the output, as in `Output`.
+  string from = 1;
+  // Name of an output or of the function of an oscilloscope.
+  string to = 2;
+  // Time from the event to the start. Missing if it is unknown.
+  optional double delay_second = 3;
+  // Largest deviation from this delay. Missing if it is unknown.
+  optional double jitter_second = 4;
 }
 
 // One of several functions of an instrument, such as a power supply and an
@@ -367,12 +383,19 @@ message SimulatedInputs {
   // The channels that are not here have 0 V. Without any, the instrument has the
   // signals again that it had at the beginning.
   repeated SimulatedInput channels = 1;
+  // An event triggers the next captures. It is in the middle of the screen, as
+  // with a trigger of the oscilloscope itself.
+  bool triggered = 2;
 }
 
 message SimulatedInput {
   uint32 channel = 1;
   // Not an own waveform.
   Signal signal = 2;
+  // Only with `triggered`: how much later than the event the signal starts. It
+  // begins with its phase 0 then, and has 0 V before. Missing if it is there all
+  // the time.
+  optional double start_second = 3;
 }
 
 message PowerSupplyState {

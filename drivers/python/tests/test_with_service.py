@@ -178,9 +178,9 @@ def test_values_are_checked_without_setting_them(tmp_path, instrument, connected
 
     try:
         lab.ok("status")
-        assert check(voltage="30 V") == {"problem": None, "unchecked": ["other"]}
+        assert check(voltage="30 V") == {"problem": None, "unchecked": ["other"], "synced": []}
         reason = 'step "On": signal "A": at 1 s: supply: 31 V is more than the 30 V of the instrument'
-        assert check("A", voltage="31 V") == {"problem": reason, "unchecked": []}
+        assert check("A", voltage="31 V") == {"problem": reason, "unchecked": [], "synced": []}
         # The service knows the ratings, also if the driver cannot check values.
         # @relation(INS-019, scope=line)
         only_other = check("B", voltage="31 V")

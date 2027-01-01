@@ -588,6 +588,7 @@ test("a running test can be stopped and its result is shown", async () => {
     checks: [] as object[],
     waits: [] as object[],
     variants: [] as object[],
+    synced: [] as object[],
   };
   const live = (change: Partial<typeof run>) =>
     act(() =>

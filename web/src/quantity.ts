@@ -48,3 +48,10 @@ export function frequency(hertz: number): string {
   const [factor, prefix] = hertz >= 1e6 ? [1e6, "M"] : hertz >= 1e3 ? [1e3, "k"] : [1, ""];
   return `${brief(hertz / factor, FREQUENCY_DIGITS)} ${prefix}Hz`;
 }
+
+/** Time with a unit that keeps the number short, such as `50 ns`. */
+export function shortTime(second: number): string {
+  const units = [[1, ""], [1e3, "m"], [1e6, "u"]] as const;
+  const [factor, prefix] = units.find(([f]) => second === 0 || second * f >= 1) ?? [1e9, "n"];
+  return `${brief(second * factor)} ${prefix}s`;
+}
