@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
+denlab-ea-ps-2000-b = "denlab_drivers.ea_ps_2000_b:main"
 denlab-fnirsi-dps-150 = "denlab_drivers.fnirsi_dps_150:main"
 
 [tool.hatch.build.targets.wheel]

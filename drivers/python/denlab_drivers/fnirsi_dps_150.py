@@ -294,12 +294,9 @@ def fits(port: Any) -> bool:
 
 def main() -> None:
     if sys.argv[1:] == ["list"]:
-        from serial.tools import list_ports
+        from denlab_drivers.serial_port import show
 
-        from denlab_drivers.serial_port import describe
-
-        found = [port for port in list_ports.comports() if fits(port)]
-        print(describe(found) if found else "No DPS-150 found")
+        show(fits, "DPS-150")
         return
     driver.main(Dps150)
 

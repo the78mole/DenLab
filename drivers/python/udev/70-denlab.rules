@@ -3,5 +3,8 @@
 #
 # Install: sudo cp 70-denlab.rules /etc/udev/rules.d/ && sudo udevadm control --reload
 
+# EA-PS 2000 B
+SUBSYSTEM=="tty", ATTRS{idVendor}=="232e", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"
+
 # FNIRSI DPS-150
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2e3c", ATTRS{idProduct}=="5740", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"

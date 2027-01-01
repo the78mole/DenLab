@@ -1,8 +1,8 @@
-"""Service and driver together, with a simulated DPS-150.
+"""Service and drivers together, with simulated instruments.
 
 Needs the program `denlab` from `cargo build`, or its path in DENLAB.
 
-@relation(INS-004, INS-015, scope=file)
+@relation(INS-004, INS-010, INS-015, scope=file)
 """
 
 import itertools
@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 import two_outputs
 from denlab_drivers.fnirsi_dps_150 import SET
+from simulated_dps_150 import SimulatedDps150
+from simulated_ea_ps import SimulatedEaPs
 
 ROOT = Path(__file__).parents[3]
 DRIVER = [sys.executable, "-m", "denlab_drivers.fnirsi_dps_150"]
@@ -103,9 +105,19 @@ class Lab:
         self.ok("on", "supply")
 
 
+@pytest.fixture(params=[SimulatedDps150, SimulatedEaPs])
+def instrument(request):
+    simulated = request.param()
+    yield simulated
+    simulated.close()
+
+
+ONLY_DPS_150 = pytest.mark.parametrize("instrument", [SimulatedDps150], indirect=True)
+
+
 @pytest.fixture
 def lab(tmp_path, instrument):
-    lab = Lab(tmp_path, instrument.port, DRIVER)
+    lab = Lab(tmp_path, instrument.port, [sys.executable, "-m", instrument.MODULE])
     yield lab
     lab.run("stop")
 
@@ -130,21 +142,26 @@ def time_until_off(instrument, limit=5.0):
 def test_operated_with_the_command_line(lab, instrument):
     view = lab.ok("status", "supply")
     assert view["connection"] == "connected", view
-    assert view["info"]["model"] == "DPS-150"
-    # The voltage that it can reach with its supply.
-    assert (view["ratings"]["max_volt"], view["ratings"]["max_watt"]) == (20, 150)
+    if isinstance(instrument, SimulatedDps150):
+        assert view["info"]["model"] == "DPS-150"
+        # The voltage that it can reach with its supply.
+        assert (view["ratings"]["max_volt"], view["ratings"]["max_watt"]) == (20, 150)
+    else:
+        assert view["info"]["model"] == "PS 2084-10B"
     # The values that were on the instrument before are above the limits.
     assert lab.run("on", "supply").returncode == 4
     lab.switch_on()
     assert instrument.on
     # @relation(SAF-003, scope=line)
-    assert [instrument.values[register] for register in (0xD1, 0xD2, 0xD3)] == [12.0, 1.0, 10.0]
+    assert instrument.protection == pytest.approx((12.0, 1.0, 10.0)[: len(instrument.protection)], abs=0.002)
     state = lab.ok("measure", "supply")["state"]
-    assert (state["volt"], state["ampere"], state["regulation"]) == (5.0, 0.5, "CV")
+    assert (state["volt"], state["ampere"]) == pytest.approx((5.0, 0.5), abs=0.002)
+    assert state["regulation"] == "CV"
     lab.ok("off", "supply")
     assert not instrument.on
 
 
+@ONLY_DPS_150
 @pytest.mark.parametrize("connected", [True, False])
 def test_values_are_checked_without_setting_them(tmp_path, instrument, connected):
     """@relation(INS-013, TST-035, scope=function)"""
@@ -192,6 +209,7 @@ def test_values_are_checked_without_setting_them(tmp_path, instrument, connected
         lab.run("stop")
 
 
+@ONLY_DPS_150
 def test_ratings_of_the_actual_instrument_apply(tmp_path, instrument):
     """@relation(INS-019, scope=function)"""
     variant = tmp_path / "variant.py"
@@ -477,6 +495,7 @@ def test_generated_messages_are_current(tmp_path):
     assert (tmp_path / "driver_pb2.py").read_text() == published.read_text()
 
 
+@ONLY_DPS_150
 @pytest.mark.parametrize("events", ["", ", {at: 0.2 s, output: false}"])
 def test_protection_that_trips_right_before_the_end_of_a_test(lab, instrument, events):
     """@relation(TST-006, TST-010, SAF-003, scope=function)"""

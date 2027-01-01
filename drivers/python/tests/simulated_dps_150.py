@@ -8,17 +8,18 @@ trip again until it is reset, and the output stays on when the connection ends.
 
 from __future__ import annotations
 
-import socketserver
 import struct
-import threading
 import time
 
 from denlab_drivers.fnirsi_dps_150 import FROM_INSTRUMENT, GET, SESSION, SET, TO_INSTRUMENT, frame
+from tcp_instrument import TcpInstrument
 
 FLOATS = {0xC1: 4, 0xC2: 8, 0xD1: 76, 0xD2: 80, 0xD3: 84}
 
 
-class SimulatedDps150:
+class SimulatedDps150(TcpInstrument):
+    MODULE = "denlab_drivers.fnirsi_dps_150"
+
     def __init__(self, load: float = 10.0) -> None:
         self.load = load
         #: Voltage of the USB-C supply. Only voltages 0.2 V below it are possible,
@@ -41,26 +42,11 @@ class SimulatedDps150:
         self.ignore_set = False
         #: A protection trips right before the output is switched off.
         self.trips_at_the_end = False
-        instrument = self
-
-        class Handler(socketserver.BaseRequestHandler):
-            def handle(self) -> None:
-                instrument.serve(self.request)
-
-        class Server(socketserver.ThreadingTCPServer):
-            daemon_threads = True
-            block_on_close = False
-
-        self.server = Server(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        super().__init__()
 
     @property
-    def port(self) -> str:
-        return f"socket://127.0.0.1:{self.server.server_address[1]}"
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+    def protection(self) -> tuple[float, ...]:
+        return self.values[0xD1], self.values[0xD2], self.values[0xD3]
 
     def measure(self) -> tuple[float, float]:
         if not self.on:

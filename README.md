@@ -15,10 +15,11 @@ runs in the browser.
 
 **Status:** In development. The service, the command line and a simple web UI
 operate a simulated power supply, see [Command line and service](docs/cli.md).
-There is a first driver for a real instrument, the [FNIRSI
-DPS-150](drivers/python/README.md), and one for the oscilloscope [Hantek
-6254BC](drivers/hantek-6254bc/README.md). What DenLab is meant to do is described in
-the [requirements](https://the78mole.github.io/DenLab/requirements/).
+There are [drivers](drivers/python/README.md) for the FNIRSI DPS-150 and, not
+tested with a real instrument yet, for the EA-PS 2084-10B, and one for the
+oscilloscope [Hantek 6254BC](drivers/hantek-6254bc/README.md). What DenLab is meant
+to do is described in the
+[requirements](https://the78mole.github.io/DenLab/requirements/).
 
 ## Layout
 

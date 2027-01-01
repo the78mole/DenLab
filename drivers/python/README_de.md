@@ -58,9 +58,32 @@ Gut zu wissen:
   [cho45/fnirsi-dps-150](https://github.com/cho45/fnirsi-dps-150) und eigenen
   Messungen, nicht vom Hersteller.
 
-Kopiere unter Linux [`udev/70-denlab.rules`](udev/70-denlab.rules) nach
-`/etc/udev/rules.d/`. Die Datei gibt Dir Zugriff auf den Port und hält den
-ModemManager davon ab, Befehle an das Gerät zu senden.
+## EA-PS 2084-10B
+
+Noch nicht mit einem echten Gerät getestet. Der Treiber soll auch zu den anderen
+Modellen der Serie EA-PS 2000 B mit einem Ausgang passen.
+
+1. Verbinde die USB-Buchse an der Vorderseite mit dem Rechner. Unter Windows
+   kann der Treiber des Herstellers nötig sein.
+2. Zeige Seriennummer und USB-Steckplatz: `denlab-ea-ps-2000-b list`
+3. Trage das Gerät wie das DPS-150 in den Aufbau ein, mit
+   `driver: [denlab-ea-ps-2000-b]`.
+
+Gut zu wissen:
+
+- Die Bedienung am Gerät ist gesperrt, sobald DenLab etwas einstellt oder
+  schaltet, noch nicht beim Verbinden. `denlab release supply` gibt sie frei.
+- Das Gerät hat keinen Schutz gegen zu hohe Leistung (OPP). DenLab lehnt
+  Sollwerte über dem Limit für die Leistung ab, aber das Gerät schaltet deswegen
+  nicht ab.
+- Das Protokoll stammt aus der Programmieranleitung des Herstellers. Sie
+  verlangt 50 ms zwischen zwei Telegrammen.
+
+## Linux
+
+Kopiere [`udev/70-denlab.rules`](udev/70-denlab.rules) nach
+`/etc/udev/rules.d/`. Die Datei gibt Dir Zugriff auf die Ports und hält den
+ModemManager davon ab, Befehle an die Geräte zu senden.
 
 ## Eigenen Treiber schreiben
 
@@ -83,5 +106,5 @@ pip install -r requirements-dev.txt -e drivers/python
 pytest drivers/python/tests
 ```
 
-Sie benutzen ein simuliertes DPS-150. Nach einer Änderung am Treiberprotokoll
+Sie benutzen simulierte Geräte. Nach einer Änderung am Treiberprotokoll
 erzeugt `drivers/python/generate.sh` die Nachrichten neu.
